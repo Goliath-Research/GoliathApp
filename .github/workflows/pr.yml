@@ -111,6 +111,7 @@ jobs:
           python -m pytest \
             workflow_engine/tests/test_connection.py \
             workflow_engine/tests/test_portal_db_tls.py \
+            workflow_engine/tests/test_inv_db_tls.py \
             workflow_engine/tests/test_gateway_reclaim_and_deploy.py \
             workflow_engine/tests/test_asgi.py \
             workflow_engine/tests/test_gateway_auth.py \
