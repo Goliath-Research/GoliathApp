@@ -77,3 +77,9 @@ Editor components and `classIconOverrides` are registered in the **child build m
 ```bash
 npm run test:e2e:host   # Playwright smoke (starts host if needed)
 ```
+
+## Security defaults
+
+- **HTTP headers & CSP:** Responses emit `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, restrictive `Permissions-Policy`, `Strict-Transport-Security: max-age=63072000; includeSubDomains` in production, `Cache-Control: no-store` on `/app`, `/api`, and `/login`, and a per-request nonce Content Security Policy (`Content-Security-Policy-Report-Only` by default; set `GOLIATH_PLATFORM_HOST_CSP_ENFORCE=1` to enforce).
+- **PostgreSQL TLS:** Portal database connections default to `sslmode=verify-full` (also accepting `verify-ca`) with `PGSSLROOTCERT` / `sslrootcert` wired into `pg.Pool`, rejecting unverified modes (`disable`, `allow`, `prefer`, `require`, `ssl=false`).
+- **Field encryption key providers:** `apps/platform-host/src/server/crypto/key-provider.ts` provides `LocalKeyProvider` (file-backed KEK JSON for dev/CI, explicitly refused when `GOLIATH_ENV`, `NODE_ENV`, or `APP_ENV` is `prod` or `production`) and `AzureKeyVaultKeyProvider` for production deployments.
