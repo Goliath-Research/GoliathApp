@@ -1945,6 +1945,58 @@ export async function portalSessionSecurity(
           );
           return { status: result.rows[0] ?? null };
         }
+        case "error_code.upsert": {
+          await client.query(
+            `SELECT portal.sp_session_upsert_error_code($1, $2::int, $3, $4, $5, $6::boolean)`,
+            [
+              sessionToken,
+              Number(body.errorCode),
+              String(body.codeKey ?? ""),
+              String(body.severity ?? "error"),
+              String(body.fixedMessage ?? ""),
+              body.active != null ? Boolean(body.active) : true,
+            ],
+          );
+          return { updated: true };
+        }
+        case "cluster.ip_bind_opt_out": {
+          await client.query(
+            `SELECT portal.sp_session_set_cluster_ip_bind_opt_out($1, $2, $3::boolean, $4)`,
+            [
+              sessionToken,
+              String(body.clusterKey ?? ""),
+              Boolean(body.optOut),
+              body.reason != null ? String(body.reason) : null,
+            ],
+          );
+          return { updated: true };
+        }
+        case "restore_drill.record": {
+          const result = await client.query(
+            `SELECT drill_obj_id, performed_at_utc
+             FROM portal.sp_session_restore_drill_record(
+               $1, $2, $3::timestamptz, $4::int, $5::int, $6, $7::boolean, $8::boolean, $9::boolean, $10::int, $11::int, $12::int, $13
+             )`,
+            [
+              sessionToken,
+              String(body.label ?? ""),
+              body.backupTakenAtUtc != null
+                ? String(body.backupTakenAtUtc)
+                : new Date().toISOString(),
+              Number(body.measuredRtoSeconds ?? 0),
+              Number(body.measuredRpoSeconds ?? 0),
+              String(body.result ?? "PASSED"),
+              Boolean(body.ledgerVerifyOk),
+              Boolean(body.anchorCompareOk),
+              Boolean(body.securityMetaVerifyOk),
+              body.shredKeysReplayed != null ? Number(body.shredKeysReplayed) : 0,
+              body.targetRtoSeconds != null ? Number(body.targetRtoSeconds) : null,
+              body.targetRpoSeconds != null ? Number(body.targetRpoSeconds) : null,
+              body.findings != null ? String(body.findings) : null,
+            ],
+          );
+          return { drill: result.rows[0] ?? null };
+        }
         default:
           throw new Error("unknown security action");
       }

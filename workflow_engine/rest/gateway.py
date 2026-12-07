@@ -51,6 +51,21 @@ from .worker_wake import NullWorkerWakePublisher, WorkerWakePublisher, bind_work
 from .worker_wake_hub import WorkerWakeHub, WorkerWakeWaitConflict
 
 
+_SAFE_FAIL_DETAIL_RE = re.compile(r"^[A-Za-z0-9 _.:/=\-,()#]+$")
+
+
+def sanitize_fail_task_message(message: Optional[str]) -> Optional[str]:
+    """Validate optional fail_task detail against character and length allow-lists (W16)."""
+    if message is None:
+        return None
+    cleaned = message.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 160 or not _SAFE_FAIL_DETAIL_RE.fullmatch(cleaned):
+        raise ValueError("error_message exceeds 160 characters or contains disallowed characters")
+    return cleaned
+
+
 class RestGateway:
     def __init__(
         self,
@@ -181,12 +196,15 @@ class RestGateway:
         if method == "POST" and m:
             if worker_auth is None:
                 return 401, {"error": "worker session auth required"}
+            safe_detail = sanitize_fail_task_message(
+                str(body["error_message"]) if body.get("error_message") is not None else None
+            )
             worker_fail_task(
                 self.db,
                 int(m.group(1)),
                 worker_auth,
                 int(body["error_code"]),
-                body.get("error_message"),
+                safe_detail,
             )
             return 204, None
 

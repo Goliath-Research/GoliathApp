@@ -35,6 +35,7 @@ nav:
       - Layered security model: platform-layered-security.md
       - History and audit: history-and-audit.md
       - Security groundwork plan: security/enterprise-security-groundwork-plan.md
+      - Backup and restore runbook: security/backup-and-restore-runbook.md
       - Architecture: architecture.md
       - Platform visualization (UI): visualization.md
       - Feature catalog: feature-catalog.md

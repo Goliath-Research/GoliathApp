@@ -134,6 +134,9 @@ BEGIN
   END LOOP;
 END $$;
 
+REVOKE EXECUTE ON FUNCTION wf.fn_sanitize_worker_error(integer, text) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.fn_validate_worker_output_json(bigint, jsonb) FROM PUBLIC, goliath_portal, goliath_gateway;
+
 REVOKE ALL ON ALL TABLES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 

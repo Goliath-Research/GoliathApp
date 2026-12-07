@@ -491,6 +491,12 @@ Vendor BAA availability, as reported by the input audit from the vendors' offici
   - **W13:** `cfg.credential` ciphertext columns (`secret_ciphertext_json`, `data_key_id`), step-up credential rotation (`sp_session_credential_rotate`), and secret-free `workflow_engine/cfg/storage_expand.py` output (`credential_ref` + `auditRequired: true`).
   - **W14:** `workflow_engine/sql_pg/platform_retention_shredding.sql` adds `PurgeExpiredObjects` and `ShredSubject`, registered append-only `portal.shred_ledger`, and `sp_replay_shred_ledger()` for backup restores without breaking ledger hash chains.
   - **W15:** `workflow_engine/sql_pg/platform_ledger_anchors.sql` and `goliath_app/security/anchoring.py` model `platform/LedgerAnchorTarget` / `platform/LedgerAnchor`, compute SHA-256 ledger checkpoints, detect chain rewrites against stored anchors, and flag overdue anchor cadences.
+- **Phase 3 (W16–W18) implemented:**
+  - **W16:** `workflow_engine/sql_pg/platform_worker_hardening.sql` adds `wf.error_code_catalog` / `platform/wf/ErrorCode` and `wf.fn_sanitize_worker_error` in `wf.sp_worker_fail_task`; `workflow_engine/rest/gateway.py` validates optional detail length/characters; `workflow_engine/rest/asgi.py` replaces raw exception strings with fixed messages and per-request correlation ids.
+  - **W17:** `goliath_app/actions/output_schema_policy.py` and `schemas/actions/output_schema_exemptions.json` enforce `additionalProperties: false` and bounded string fields in `goliath-export-action-schemas --check`, while `wf.fn_validate_worker_output_json` rejects undeclared or unbounded worker outputs at `wf.sp_worker_submit_result`.
+  - **W18:** `workflow_engine/rest/auth.py` enables `worker_ip_bind` by default with step-up audited cluster opt-out (`portal.sp_session_set_cluster_ip_bind_opt_out`), enforces Arc attestation automatically when `cluster.attestation_kind = 'azure_arc'`, and `wf.sp_worker_enroll` enforces single-use expiring enrollments.
+- **Phase 4 (W19) implemented:**
+  - **W19:** Added [backup-and-restore-runbook.md](backup-and-restore-runbook.md), `platform/RestoreDrill` / `portal.sp_session_restore_drill_record` (`workflow_engine/sql_pg/platform_restore_drill.sql`), automated verifier `scripts/ci/restore_drill_verify.py`, and CI job `.github/workflows/restore-drill.yml`.
 
 ## Related docs
 

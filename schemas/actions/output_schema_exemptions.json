@@ -1,0 +1,20 @@
+{
+  "exempt_open_outputs": {},
+  "exempt_properties": {
+    "validation.plan_iterations.projectPath": {
+      "reason": "Generic directory path echo from local validation plan helper; bounded path string outside PHI records."
+    },
+    "workflow.const_path.value": {
+      "reason": "Generic path-literal workflow constant node; carries caller-supplied static filesystem path only."
+    },
+    "workflow.const_string.value": {
+      "reason": "Generic string-literal workflow constant node; carries static template constants."
+    },
+    "workflow.device_adapter.command.detail": {
+      "reason": "Generic device command status string returned by hardware adapter transport."
+    },
+    "workflow.json_path_string.value": {
+      "reason": "Generic JSON path string extractor node over workflow configuration/state payloads."
+    }
+  }
+}

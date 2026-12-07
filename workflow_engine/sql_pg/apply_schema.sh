@@ -165,6 +165,8 @@ SCRIPTS=(
   platform_key_management.sql
   platform_retention_shredding.sql
   platform_ledger_anchors.sql
+  platform_worker_hardening.sql
+  platform_restore_drill.sql
   database_gateway_roles.sql
 )
 
