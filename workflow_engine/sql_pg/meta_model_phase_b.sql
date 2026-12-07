@@ -3,6 +3,13 @@
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+-- "Sensitivity" is owned by platform_access_audit.sql (which also adds its CHECK constraint and
+-- redefines this view identically). It is added here too so this view always has the same columns
+-- in the same order: CREATE OR REPLACE VIEW cannot drop a column, so a narrower definition here
+-- would make a second apply_schema.sh run fail with "cannot drop columns from view".
+ALTER TABLE "Meta"."Fields"
+  ADD COLUMN IF NOT EXISTS "Sensitivity" varchar(16) NOT NULL DEFAULT 'none';
+
 CREATE OR REPLACE VIEW "Meta"."VClassFieldsResolved" AS
 SELECT DISTINCT ON (cc."DescendantID", f."Name")
   cc."DescendantID" AS "ClassID",
@@ -13,7 +20,8 @@ SELECT DISTINCT ON (cc."DescendantID", f."Name")
   f."Required",
   f."IsHot",
   f."Description",
-  cc."Depth" AS "DefinedAtDepth"
+  cc."Depth" AS "DefinedAtDepth",
+  f."Sensitivity"
 FROM "Meta"."ClassClosure" cc
 JOIN "Meta"."Fields" f ON f."ClassID" = cc."AncestorID"
 ORDER BY cc."DescendantID", f."Name", cc."Depth" DESC;

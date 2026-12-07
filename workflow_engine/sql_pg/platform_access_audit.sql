@@ -35,6 +35,7 @@ $field_sens_ck$;
 ALTER TABLE "Meta"."Classes"
   ADD COLUMN IF NOT EXISTS "AuditReads" boolean NOT NULL DEFAULT false;
 
+-- Keep identical to the definition in meta_model_phase_b.sql (same columns, same order).
 CREATE OR REPLACE VIEW "Meta"."VClassFieldsResolved" AS
 SELECT DISTINCT ON (cc."DescendantID", f."Name")
   cc."DescendantID" AS "ClassID",

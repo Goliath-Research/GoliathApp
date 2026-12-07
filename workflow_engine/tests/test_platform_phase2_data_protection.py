@@ -6,6 +6,7 @@ import os
 import subprocess
 import uuid
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
@@ -19,6 +20,13 @@ from workflow_engine.tests.pg_require_ci import require_postgres_reachable, requ
 
 SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
 APPLY_SH = SQL_PG / "apply_schema.sh"
+
+
+def _fetch_scalar(cur: psycopg.Cursor[Any]) -> Any:
+    """First column of the single row a query must return; fails the test if there is no row."""
+    row = cur.fetchone()
+    assert row is not None, "query returned no row"
+    return row[0]
 
 
 def _pg_env() -> dict[str, str]:
@@ -76,11 +84,11 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
 
     with psycopg.connect(conninfo, autocommit=True) as conn:
         admin_user = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Users" ("FullName", email, "Active")
                    VALUES (%s, %s, 1) RETURNING "ID" """,
                 (f"Sec Admin {suffix}", f"p2-{suffix}@test.example"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         org_row = conn.execute(
             "SELECT * FROM portal.sp_organization_create(%s)",
@@ -91,11 +99,11 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
         grant_organization_admin(psql, org_id, admin_user)
 
         sec_role = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Roles" ("Name", "BypassScope")
                    VALUES (%s, false) RETURNING "ID" """,
                 (f"p2_admin_{suffix}",),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         for perm in (
             "platform.security.admin",
@@ -118,16 +126,16 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
 
         # W11/W12: Register subject DEK & enforce restricted field ciphertext trigger
         entity_cls = int(
-            conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Entity'""").fetchone()[0]  # type: ignore[index]
+            _fetch_scalar(conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Entity'"""))
         )
         text_dt = int(
-            conn.execute("""SELECT id FROM wf.data_type WHERE name = 'platform/security/Text' AND version = '1.0'""").fetchone()[0]  # type: ignore[index]
+            _fetch_scalar(conn.execute("""SELECT id FROM wf.data_type WHERE name = 'platform/security/Text' AND version = '1.0'"""))
         )
         subj_cls = f"test/ProtectedSubject_{suffix}"
         conn.execute("""INSERT INTO "Meta"."Classes" ("Name", "ParentID") VALUES (%s, %s)""", (subj_cls, entity_cls))
         conn.execute("""SELECT "Meta".sp_backfill_all_class_hierarchies()""")
         subj_cls_id = int(
-            conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = %s""", (subj_cls,)).fetchone()[0]  # type: ignore[index]
+            _fetch_scalar(conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = %s""", (subj_cls,)))
         )
         conn.execute(
             """INSERT INTO "Meta"."Fields" ("ClassID", "Name", "TypeID", "Required", "Sensitivity")
@@ -159,21 +167,21 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
         import json
 
         obj_id = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
                 (tok, subj_cls, json.dumps(enc_doc)),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         assert obj_id > 0
 
         # No plaintext in ObjValues or ObjValuesHistory
-        leaks = conn.execute(
+        leaks = _fetch_scalar(conn.execute(
             """SELECT count(*) FROM "Meta"."ObjValues" WHERE "Data"::text LIKE '%999-00-1234%'"""
-        ).fetchone()[0]  # type: ignore[index]
-        hist_leaks = conn.execute(
+        ))
+        hist_leaks = _fetch_scalar(conn.execute(
             """SELECT count(*) FROM "Meta"."ObjValuesHistory"
                WHERE COALESCE("DataAfter"::text, '') LIKE '%999-00-1234%'"""
-        ).fetchone()[0]  # type: ignore[index]
+        ))
         assert int(leaks) == 0 and int(hist_leaks) == 0
 
         # Keyed blind index lookup
@@ -207,7 +215,7 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
             "UPDATE portal.data_key SET status = 'ACTIVE', wrapped_key_b64 = 'restored' WHERE data_key_id = %s",
             (dek_id,),
         )
-        replayed = int(conn.execute("SELECT portal.sp_replay_shred_ledger()").fetchone()[0])  # type: ignore[index]
+        replayed = int(_fetch_scalar(conn.execute("SELECT portal.sp_replay_shred_ledger()")))
         assert replayed == 1
         status_after = conn.execute(
             "SELECT status, wrapped_key_b64 FROM portal.data_key WHERE data_key_id = %s",
