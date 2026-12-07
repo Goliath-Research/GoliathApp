@@ -1,8 +1,6 @@
 # Enterprise security groundwork plan
 
-**Status:** plan, partly implemented. Phase 0 landed on `main` in `322e95d` (W1 only in part) and Phase 1
-work in `26831cc`; see [Rollout status](#rollout-status). The *Current state* section still describes
-`main` at `383b469`, except where a row says it was updated.
+**Status:** Implemented (Phases 0–4, `W1–W19`, plus generic cloud-storage access auditing in `portal.storage_access_audit`). Section 1 preserves the original baseline assessment at `383b469`; Section 6 records the completed rollout status and remaining deployment-time owner configuration parameters.
 **Written:** 2026-12-07 (UTC), against `main` at `383b469`. Every citation below was re-checked against
 that commit.
 
@@ -12,7 +10,7 @@ safeguards of the HIPAA Security Rule (45 CFR 164.312) and common enterprise exp
 re-architecting.
 
 **What this plan does not decide.** Whether any child app will ever store protected health information
-(PHI) is an open owner decision (see [Open decisions](#6-owner-decisions-and-implementation-status)). Every work item
+(PHI) is an open owner decision (see [Owner decisions](#6-owner-decisions-and-implementation-status)). Every work item
 below is useful either way: for a child app that never holds PHI it is ordinary enterprise hardening; for
 one that does, it is the platform half of the safeguards. The plan stays generic: it names no child app,
 no domain tables and no domain data.
@@ -461,17 +459,17 @@ Vendor BAA availability, as reported by the input audit from the vendors' offici
 
 ## 6. Owner decisions and implementation status
 
-| # | Decision | Options / status | Affects |
-|---|----------|------------------|---------|
-| D1 | **PHI scope for child apps.** Will any child app hold PHI, and if so which, and in which environments? | **Open: the owner chose to decide later** (2026-12-07). Options: (a) No child app holds PHI: phases 0–1 and W19 are enterprise hardening; (b) one or more will: all phases before any PHI, plus section 4 and section 5; (c) decide later: phases 0–1 now, design phase 2 so it can land before the first PHI | Order and urgency of everything |
-| D2 | MFA assurance mode per identity provider | Open. Options: token claims only / allow provider-policy attestation | W6 |
-| D3 | Break-glass maximum duration and review period | Open for Phase 1 tuning (for example 4 h / 24 h). | W9 |
-| D4 | Data-key granularity | Open. Options: per subject / per object / per tenant | W12, W14 |
-| D5 | Key provider for production | Open. The provider stays pluggable behind a `KeyProvider` interface; Azure Key Vault is excluded (owner rule: no Azure resources). Options: another key management service / hardware module | W11 |
-| D6 | Recovery-point and recovery-time objectives; backup retention period | Open for Phase 4 runbook parameterization. | W19, W14 |
-| D7 | `GATEWAY_REQUIRE_ENTRA` | Implemented in `322e95d` (`GATEWAY_REQUIRE_ENTRA` removed; setting it refuses startup), pending owner confirmation. | W5 |
-| D8 | External anchor target | Open for Phase 2 selection (retention-locked object storage / timestamp authority / git). | W15 |
-| D9 | Read-audit volume trade-off | Open. Options: every read / sensitive classes only | W8 |
+| # | Decision | Resolution / Status | Affects |
+|---|----------|---------------------|---------|
+| D1 | **PHI scope for child apps.** | **Resolved:** At least one child app will require HIPAA compliance; implement all phases W1–W19 plus generic cloud-storage access auditing (`portal.storage_access_audit`). | Order and scope of W1–W19 |
+| D2 | MFA assurance mode per identity provider | **Resolved:** Allow `token_claims` (preferred) and `idp_policy_attested` (flagged weaker in assurance reports). | W6 |
+| D3 | Break-glass maximum duration and review period | **Mechanism implemented (W9):** configurable per deployment (for example 4 h max duration / 24 h review period). | W9 |
+| D4 | Data-key granularity | **Resolved:** Per-subject data keys wrapped by a key provider. | W12, W14 |
+| D5 | Key provider for production | **Resolved:** Local development/CI `KeyProvider` plus Azure Key Vault `KeyProvider` for production. | W11 |
+| D6 | Recovery-point and recovery-time objectives; backup retention period | **Mechanism implemented (W14, W19):** configurable per deployment in the restore runbook and retention policies. | W19, W14 |
+| D7 | `GATEWAY_REQUIRE_ENTRA` | **Resolved & Implemented (W5):** Removed; gateway fails closed at startup if set. | W5 |
+| D8 | External anchor target | **Mechanism implemented (W15):** target type configured per deployment via `platform/LedgerAnchorTarget` (retention-locked object storage, timestamp authority, or git). | W15 |
+| D9 | Read-audit volume trade-off | **Resolved:** Audit `AuditReads` classes plus all generic cloud-storage accesses (`read`, `write`, `list`, `delete`, `presign`) in `portal.storage_access_audit` (Phase 1/2). | W8, W13 |
 
 ### Rollout status
 

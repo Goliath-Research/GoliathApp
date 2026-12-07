@@ -117,3 +117,10 @@ The derivation is idempotent and never deletes anything.
 | `known_duplicate` | One method on a `platform/*` class plus duplicates elsewhere. Tolerated: the platform class is the owner, and removing the duplicates is an owner decision. |
 
 Global or class-less actions (`no_owner`) are invalid. `workflow_engine/scripts/verify_action_owners.sh` lists them after a schema apply and exits non-zero when any exist.
+
+## Closed output schemas (W17)
+
+Action output schemas follow a closed-schema policy (`additionalProperties: false` and bounded string fields):
+
+- **CI verification:** `goliath_app/actions/output_schema_policy.py` checks `schemas/actions/platform_catalog.json` during `goliath-export-action-schemas --check`, allowing only explicitly reviewed entries in `schemas/actions/output_schema_exemptions.json`.
+- **Runtime database enforcement:** `wf.fn_validate_worker_output_json` validates submitted worker results inside `wf.sp_worker_submit_result`, rejecting undeclared properties or unbounded strings.

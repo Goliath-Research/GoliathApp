@@ -98,8 +98,8 @@ Problems:
 **Threat model.** The guards stop every application role and every ordinary mistake. A database owner
 can still disable triggers; the hash chain then exposes any edit or deletion on the next verification.
 To make even a rewritten chain detectable, store `portal.fn_ledger_checkpoint()` output outside the
-database on a schedule (for example in your document management system or object storage with
-retention lock) and compare later checkpoints against it.
+database on a schedule (automated via `platform_ledger_anchors.sql` and `goliath_app/security/anchoring.py`;
+see [Section 10](#10-external-ledger-checkpoint-anchoring)) and compare later checkpoints against it.
 
 ```sql
 SELECT * FROM portal.fn_ledger_verify_all();   -- expect no rows
@@ -262,6 +262,30 @@ owner. Sessions use the `sp_session_*` functions.
 
 **Follow-up.** The portal screens for signing (with the re-authentication prompt) and for showing
 signatures on a record are not part of this change; the session API above is what they call.
+
+## 8. Read-access and cloud-storage auditing
+
+`workflow_engine/sql_pg/platform_access_audit.sql` extends audit logging beyond writes:
+
+- **Meta and semantic read auditing (`portal.access_audit`):** `"Meta"."Classes"` supports `AuditReads` (inherited along class hierarchies). Reads through `portal.sp_session_meta_obj_get`, `portal.sp_session_meta_obj_list`, `portal.sp_session_meta_obj_history`, and `portal.sp_run_semantic_request` append to `portal.access_audit` with actor, session, role, scope, class, object ids, `BreakGlassGrantID` (when active), and UTC timestamp.
+- **Cloud-storage access auditing (`portal.storage_access_audit`):** Every cloud-storage access (`read`, `write`, `list`, `delete`, `presign`, `head`, `copy`) is recorded in `portal.storage_access_audit` — via `portal.sp_session_storage_access_record` for portal users and via `POST /v1/workers/storage/audit` (`wf.sp_worker_record_storage_access`) for distributed workers.
+
+## 9. Object retention and subject crypto-shredding
+
+`workflow_engine/sql_pg/platform_retention_shredding.sql` implements verifiable subject erasure alongside ledger immutability:
+
+- `PurgeExpiredObjects` and `ShredSubject` revoke/destroy the subject's `platform/DataKey` (`DestroyKey`) so ciphertext in encrypted `restricted` Meta fields cannot be decrypted even in older backups.
+- Destruction events append to `portal.shred_ledger`, storing the destroyed data-key id, SHA-256 subject hash, policy, actor, and UTC timestamp **with no personal data**.
+- After restoring a PostgreSQL backup, run `sp_replay_shred_ledger()` as documented in [Backup and restore runbook](security/backup-and-restore-runbook.md) so key destruction state stays enforced without breaking ledger hash chains.
+
+## 10. External ledger checkpoint anchoring
+
+`workflow_engine/sql_pg/platform_ledger_anchors.sql` and `goliath_app/security/anchoring.py` automate external checkpoint verification:
+
+- `platform/LedgerAnchorTarget` configures external storage destinations; `platform/LedgerAnchor` and immutable `portal.ledger_anchor` record periodic SHA-256 checkpoint bundles computed by `fn_compute_ledger_checkpoint_bundle`.
+- `sp_session_ledger_anchor_compare` compares live ledger state against stored external anchors to detect tampered or rewritten chains even if database triggers were temporarily disabled.
+- `sp_session_ledger_anchor_check_missed` surfaces overdue anchoring cadences.
+- The `sp_session_ledger_anchor_*` procs are schema owner only: they are revoked from `goliath_portal` and `PUBLIC` in `database_gateway_roles.sql`, so anchoring and comparison run as an operator task, not from the web portal.
 
 ## Timestamps are stored as UTC
 
