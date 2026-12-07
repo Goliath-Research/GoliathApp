@@ -27,6 +27,7 @@ The live GoliathApp platform host is [https://app.goliathresearch.com](https://a
 - [Actions](actions.md) — user-defined actions and data types
 - [Workers](workers.md) — enrollment, claim, and fleet control
 - [RBAC](rbac.md) — users, roles, scopes, and the portal façade
+- [Security groundwork plan](security/enterprise-security-groundwork-plan.md) — current safeguards mapped to 45 CFR 164.312, ranked gaps, and phased work items every child app inherits
 - [Meta model](meta-model.md) — inheritance, links, JSON Schema, trees
 - [Catalogs as Meta classes](meta-catalogs.md) — semantic, workflow and cfg catalogs as Meta objects (Meta authoritative, tables as the read surface)
 - [Semantic layer](semantic-layer.md) — portal registry, runner, and Python client
