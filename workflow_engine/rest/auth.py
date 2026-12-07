@@ -46,7 +46,7 @@ class GatewayConfigError(RuntimeError):
 
 @dataclass(frozen=True)
 class GatewayAuthConfig:
-    worker_ip_bind: bool = False
+    worker_ip_bind: bool = True
     require_arc_attest: bool = False
     trusted_proxy_cidrs: tuple[str, ...] = ("127.0.0.1/32", "::1/128")
 
@@ -54,6 +54,9 @@ class GatewayAuthConfig:
     def from_env(cls) -> GatewayAuthConfig:
         def _truthy(name: str) -> bool:
             return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+        def _falsy(name: str) -> bool:
+            return os.environ.get(name, "").strip().lower() in ("0", "false", "no")
 
         if _truthy("GATEWAY_REQUIRE_ENTRA"):
             msg = (
@@ -63,10 +66,14 @@ class GatewayAuthConfig:
             _log.error(msg)
             raise GatewayConfigError(msg)
 
+        ip_bind = not _falsy("GATEWAY_WORKER_IP_BIND")
+        if not ip_bind:
+            _log.warning("GATEWAY_WORKER_IP_BIND explicitly disabled; worker source IP checks relaxed")
+
         proxy_raw = os.environ.get("GATEWAY_TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128")
         proxies = tuple(c.strip() for c in proxy_raw.split(",") if c.strip())
         return cls(
-            worker_ip_bind=_truthy("GATEWAY_WORKER_IP_BIND"),
+            worker_ip_bind=ip_bind,
             require_arc_attest=_truthy("GATEWAY_REQUIRE_ARC_ATTEST"),
             trusted_proxy_cidrs=proxies,
         )
@@ -192,11 +199,15 @@ def check_worker_ip_bind(
     db: GatewayDb,
     worker_id: int,
     client_ip: str,
+    *,
+    security: Optional[Mapping[str, Any]] = None,
 ) -> None:
-    security = db.get_worker_cluster_security(worker_id)
-    if not security:
+    sec = security if security is not None else db.get_worker_cluster_security(worker_id)
+    if not sec:
         raise AuthForbidden("worker cluster security metadata missing while worker IP binding is enabled")
-    raw = security.get("allowed_source_cidrs")
+    if bool(sec.get("ip_bind_opt_out")):
+        return
+    raw = sec.get("allowed_source_cidrs")
     if not raw:
         raise AuthForbidden("worker cluster allowed_source_cidrs missing while worker IP binding is enabled")
     if isinstance(raw, str):
@@ -227,11 +238,13 @@ def check_worker_arc_attest(
     db: GatewayDb,
     worker_id: int,
     headers: Sequence[tuple[bytes, bytes]],
+    *,
+    security: Optional[Mapping[str, Any]] = None,
 ) -> None:
-    security = db.get_worker_cluster_security(worker_id)
-    if not security:
+    sec = security if security is not None else db.get_worker_cluster_security(worker_id)
+    if not sec:
         raise AuthForbidden("worker cluster security metadata missing while Arc attestation is required")
-    expected = security.get("arc_resource_id")
+    expected = sec.get("arc_resource_id")
     if not expected or not str(expected).strip():
         raise AuthForbidden("worker cluster arc_resource_id missing while Arc attestation is required")
     header_val = _header_value(headers, "x-arc-resource-id")
@@ -269,10 +282,12 @@ def authorize_request(
         build_worker_call_auth(headers, body, client_ip)
         if body.get("worker_id") is not None:
             wid = int(body["worker_id"])
+            sec = db.get_worker_cluster_security(wid)
             if config.worker_ip_bind:
-                check_worker_ip_bind(db, wid, client_ip)
-            if config.require_arc_attest:
-                check_worker_arc_attest(db, wid, headers)
+                check_worker_ip_bind(db, wid, client_ip, security=sec)
+            arc_kind = str((sec or {}).get("attestation_kind") or "").strip().lower()
+            if config.require_arc_attest or arc_kind == "azure_arc":
+                check_worker_arc_attest(db, wid, headers, security=sec)
         return None
 
     if tier == RouteTier.WORKER:
@@ -283,10 +298,12 @@ def authorize_request(
             build_worker_call_auth(headers, body, client_ip)
         if body.get("worker_id") is not None:
             wid = int(body["worker_id"])
+            sec = db.get_worker_cluster_security(wid)
             if config.worker_ip_bind:
-                check_worker_ip_bind(db, wid, client_ip)
-            if config.require_arc_attest:
-                check_worker_arc_attest(db, wid, headers)
+                check_worker_ip_bind(db, wid, client_ip, security=sec)
+            arc_kind = str((sec or {}).get("attestation_kind") or "").strip().lower()
+            if config.require_arc_attest or arc_kind == "azure_arc":
+                check_worker_arc_attest(db, wid, headers, security=sec)
         return None
 
     return None

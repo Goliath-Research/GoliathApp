@@ -111,8 +111,10 @@ The claim and heartbeat bodies include `desired_state` (`ACTIVE`, `DRAINING`, `S
 
 Optional environment flags on the gateway:
 
-- `GATEWAY_WORKER_IP_BIND` — enforces that the client IP matches the cluster `allowed_source_cidrs`; fails closed with HTTP 403 if cluster security metadata or CIDRs are missing or empty.
-- `GATEWAY_REQUIRE_ARC_ATTEST` — enforces that `X-Arc-Resource-Id` matches the cluster `arc_resource_id`; fails closed with HTTP 403 if cluster security metadata or `arc_resource_id` is missing or empty. The client sends `ARC_RESOURCE_ID`, or the value in `GOLIATH_ARC_ENV` (legacy `/etc/goliath/arc.env`).
+- `GATEWAY_WORKER_IP_BIND` — enabled by default (`true`); enforces that the client IP matches the cluster `allowed_source_cidrs` (fails closed with HTTP 403 unless explicitly opted out per cluster via `ip_bind_opt_out`). Set `GATEWAY_WORKER_IP_BIND=0` only when explicitly relaxing source checks.
+- `GATEWAY_REQUIRE_ARC_ATTEST` — enforces that `X-Arc-Resource-Id` matches the cluster `arc_resource_id` (also enforced automatically whenever `cluster.attestation_kind = 'azure_arc'`); fails closed with HTTP 403 if cluster security metadata or `arc_resource_id` is missing or empty. The client sends `ARC_RESOURCE_ID`, or the value in `GOLIATH_ARC_ENV` (legacy `/etc/goliath/arc.env`).
+
+Enrollment allowlist tokens are single-use and expire after 24 hours by default (`wf.worker_enrollment.expires_at_utc`). Gateway HTTP error responses return fixed messages plus a `correlation_id`; internal exceptions stay in server logs only. `fail_task` error codes must be active entries in `wf.error_code_catalog`, and `submit` outputs are validated against closed action schemas (`additionalProperties: false`).
 
 `GATEWAY_REQUIRE_ENTRA` has been removed from the worker-only gateway and fails startup if set (`GatewayConfigError`).
 

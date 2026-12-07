@@ -59,10 +59,11 @@ The request's `capability` field narrows inside that set. It cannot add a capabi
 
 While `desired_state` is `DRAINING` or `STOPPING`, the response has `has_task` false and `command` `DRAIN` or `STOP`. Heartbeat returns the same control fields (`rows_updated`, `desired_state`, `command`). An empty poll may omit `has_task` or send a null `node_execution_id`; the client treats that as idle.
 
-Optional checks, off unless the environment flag is set:
+Security defaults and checks on the gateway:
 
-- `GATEWAY_WORKER_IP_BIND` — enforces that the client IP falls in the cluster `allowed_source_cidrs`, failing closed (`403`) if cluster security metadata or CIDRs are missing or empty.
-- `GATEWAY_REQUIRE_ARC_ATTEST` — enforces that `X-Arc-Resource-Id` matches the cluster `arc_resource_id`, failing closed (`403`) if cluster security metadata or `arc_resource_id` is missing or empty. The client sends the header from `ARC_RESOURCE_ID` or from `GOLIATH_ARC_ENV` (default `/etc/goliath/arc.env`).
+- `GATEWAY_WORKER_IP_BIND` — enabled by default (`true`); client IP must fall in the cluster `allowed_source_cidrs` unless the cluster has an audited `ip_bind_opt_out`, failing closed (`403`) if metadata or CIDRs are missing or empty.
+- `GATEWAY_REQUIRE_ARC_ATTEST` — `X-Arc-Resource-Id` must equal the cluster `arc_resource_id`, enabled automatically when `cluster.attestation_kind = 'azure_arc'` and failing closed (`403`) if cluster metadata or `arc_resource_id` is missing or empty. The client sends the header from `ARC_RESOURCE_ID` or from `GOLIATH_ARC_ENV` (default `/etc/goliath/arc.env`).
+- Single-use expiring enrollments (`wf.worker_enrollment.expires_at_utc`), catalog error codes (`wf.error_code_catalog`), closed output schema checks on `sp_worker_submit_result`, and sanitized gateway HTTP responses with `correlation_id`. See [backup and restore runbook](security/backup-and-restore-runbook.md) for worker key rotation.
 
 `GATEWAY_REQUIRE_ENTRA` is no longer accepted on the worker-only gateway; setting it raises `GatewayConfigError` at startup. Workers authenticate with `worker_token`.
 

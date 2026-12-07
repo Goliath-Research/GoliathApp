@@ -166,6 +166,73 @@ class AuthorizeRequestTests(unittest.TestCase):
             with self.assertRaises(GatewayConfigError):
                 GatewayAuthConfig.from_env()
 
+    def test_worker_ip_bind_enabled_by_default_and_supports_audited_opt_out(self) -> None:
+        import os
+
+        with patch.dict(os.environ, {}, clear=True):
+            cfg = GatewayAuthConfig.from_env()
+        self.assertTrue(cfg.worker_ip_bind)
+
+        opt_out_db = type(
+            "_OptOutDb",
+            (),
+            {
+                "get_worker_cluster_security": staticmethod(
+                    lambda wid: {
+                        "allowed_source_cidrs": [],
+                        "ip_bind_opt_out": True,
+                        "attestation_kind": "none",
+                        "arc_resource_id": None,
+                    }
+                )
+            },
+        )()
+        headers = [
+            (b"x-real-ip", b"198.51.100.50"),
+            (b"authorization", b"Bearer session-token"),
+            (b"x-goliath-worker-token", b"identity-token"),
+        ]
+        authorize_request(
+            cast(GatewayDb, opt_out_db),
+            cfg,
+            "POST",
+            "/v1/workers/tasks/request",
+            headers,
+            {"worker_id": 7},
+            {"client": ("127.0.0.1", 0)},
+        )
+
+    def test_cluster_attestation_kind_enforces_arc_automatically(self) -> None:
+        arc_db = type(
+            "_ArcDb",
+            (),
+            {
+                "get_worker_cluster_security": staticmethod(
+                    lambda wid: {
+                        "allowed_source_cidrs": ["10.0.0.0/8"],
+                        "ip_bind_opt_out": False,
+                        "attestation_kind": "azure_arc",
+                        "arc_resource_id": "/subscriptions/sub/rg/vm-1",
+                    }
+                )
+            },
+        )()
+        cfg = GatewayAuthConfig()
+        with self.assertRaises(AuthForbidden):
+            authorize_request(
+                cast(GatewayDb, arc_db),
+                cfg,
+                "POST",
+                "/v1/workers/tasks/request",
+                [
+                    (b"x-real-ip", b"10.1.2.3"),
+                    (b"authorization", b"Bearer session-token"),
+                    (b"x-goliath-worker-token", b"identity-token"),
+                ],
+                {"worker_id": 7},
+                {"client": ("127.0.0.1", 0)},
+            )
+
 
 class AsgiEnrollTests(unittest.IsolatedAsyncioTestCase):
     async def test_enroll_success_returns_token(self) -> None:

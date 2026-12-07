@@ -993,7 +993,12 @@ class PostgresGatewayDb(GatewayDbBase):
     def get_worker_cluster_security(self, worker_id: int) -> Optional[dict[str, Any]]:
         return self._fetch_one(
             f"""
-            SELECT c.allowed_source_cidrs, c.entra_client_id, c.arc_resource_id
+            SELECT
+                c.allowed_source_cidrs,
+                c.entra_client_id,
+                c.arc_resource_id,
+                COALESCE(c.ip_bind_opt_out, false) AS ip_bind_opt_out,
+                c.attestation_kind
             FROM {self._qual('worker')} AS w
             INNER JOIN {self._qual('cluster')} AS c ON c.id = w.cluster_id
             WHERE w.id = %s
