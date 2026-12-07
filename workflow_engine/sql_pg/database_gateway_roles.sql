@@ -81,6 +81,8 @@ BEGIN
 END $$;
 
 -- History ledger and signature internals (docs/history-and-audit.md): schema owner only; sessions use sp_session_*.
+-- Ledger anchor procs (platform_ledger_anchors.sql) take a session token but read the full ledger
+-- checkpoint, so they are schema owner only too: anchoring is an operator task, not a web portal action.
 DO $$
 DECLARE
   v_sig regprocedure;
@@ -92,7 +94,8 @@ BEGIN
     WHERE n.nspname = 'portal'
       AND p.prokind = 'f'
       AND (p.proname LIKE 'fn\_ledger\_%' OR p.proname LIKE 'sp\_ledger\_%'
-           OR p.proname LIKE 'fn\_signature\_%')
+           OR p.proname LIKE 'fn\_signature\_%'
+           OR p.proname LIKE 'sp\_session\_ledger\_anchor\_%')
   LOOP
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, goliath_portal', v_sig);
   END LOOP;

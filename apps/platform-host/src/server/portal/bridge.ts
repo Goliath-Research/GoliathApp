@@ -1916,35 +1916,8 @@ export async function portalSessionSecurity(
           );
           return { shredded: result.rows };
         }
-        case "ledger_anchor.record": {
-          const result = await client.query(
-            `SELECT anchor_id, checkpoint_hash_sha256, taken_at_utc
-             FROM portal.sp_session_ledger_anchor_record($1, $2, $3, $4)`,
-            [
-              sessionToken,
-              String(body.targetName ?? "default"),
-              String(body.targetKind ?? "object_storage_worm"),
-              body.externalReceipt != null ? String(body.externalReceipt) : null,
-            ],
-          );
-          return { anchor: result.rows[0] ?? null };
-        }
-        case "ledger_anchor.compare": {
-          const result = await client.query(
-            `SELECT ledger_name, anchored_seq, anchored_hash_hex, current_hash_at_seq_hex, status
-             FROM portal.sp_session_ledger_anchor_compare($1, $2::bigint)`,
-            [sessionToken, Number(body.anchorId)],
-          );
-          return { comparisons: result.rows };
-        }
-        case "ledger_anchor.check_missed": {
-          const result = await client.query(
-            `SELECT is_overdue, last_anchor_id, last_taken_at_utc, hours_since_last
-             FROM portal.sp_session_ledger_anchor_check_missed($1, $2::int)`,
-            [sessionToken, body.maxAgeHours != null ? Number(body.maxAgeHours) : 24],
-          );
-          return { status: result.rows[0] ?? null };
-        }
+        // ledger_anchor.* actions were removed: portal.sp_session_ledger_anchor_* are schema owner
+        // only (database_gateway_roles.sql), so the goliath_portal pool cannot call them.
         case "error_code.upsert": {
           await client.query(
             `SELECT portal.sp_session_upsert_error_code($1, $2::int, $3, $4, $5, $6::boolean)`,

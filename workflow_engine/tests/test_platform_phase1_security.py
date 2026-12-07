@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,24 @@ from workflow_engine.tests.pg_require_ci import require_postgres_reachable, requ
 
 SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
 APPLY_SH = SQL_PG / "apply_schema.sh"
+
+
+def _fetch_scalar(cur: psycopg.Cursor[Any]) -> Any:
+    """First column of the single row a query must return; fails the test if there is no row."""
+    row = cur.fetchone()
+    assert row is not None, "query returned no row"
+    return row[0]
+
+
+@contextmanager
+def _raises_semantic(sqlstate: str, match: str) -> Generator[None, None, None]:
+    """Expect a portal.fn_semantic_raise error: custom SQLSTATE (GSnnn) plus message text.
+
+    psycopg maps unknown SQLSTATEs such as GS403 to psycopg.DatabaseError, not RaiseException.
+    """
+    with pytest.raises(psycopg.Error, match=match) as exc_info:
+        yield
+    assert exc_info.value.sqlstate == sqlstate, (exc_info.value.sqlstate, str(exc_info.value))
 
 
 def _pg_env() -> dict[str, str]:
@@ -77,18 +97,18 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
     with psycopg.connect(conninfo, autocommit=True) as conn:
         sec_user = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Users" ("FullName", email, "Active")
                    VALUES (%s, %s, 1) RETURNING "ID" """,
                 (f"Sec Admin {suffix}", f"sec-{suffix}@test.example"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         op_user = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Users" ("FullName", email, "Active")
                    VALUES (%s, %s, 1) RETURNING "ID" """,
                 (f"Operator {suffix}", f"op-{suffix}@test.example"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         org_row = conn.execute(
             "SELECT * FROM portal.sp_organization_create(%s)",
@@ -99,11 +119,11 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
         grant_organization_admin(psql, org_id, sec_user)
 
         sec_role = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Roles" ("Name", "BypassScope")
                    VALUES (%s, false) RETURNING "ID" """,
                 (f"sec_admin_{suffix}",),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         for perm in (
             "platform.security.admin",
@@ -125,12 +145,12 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
         # W6: OIDC provider MFA policy + claim enforcement + security_admin_audit
         idp_id = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."IdentityProviders"
                    ("Name", "ProviderType", "Issuer", "Active", "CreatedAtUtc")
                    VALUES (%s, 'oidc', %s, true, now()) RETURNING "ProviderID" """,
                 (f"IdP-{suffix}", f"https://idp.example/{suffix}"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         conn.execute(
             """INSERT INTO "RBAC"."ScopeIdentityProviders" ("ScopeID", "ProviderID", "Active", "CreatedAtUtc")
@@ -143,14 +163,14 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
             (op_user, idp_id, f"sub-{suffix}"),
         )
 
-        sec_tok = open_session_token(psql, sec_user, scope_id=scope_id)
+        sec_tok = open_session_token(psql, sec_user, scope_id=scope_id, role_id=sec_role)
         conn.execute(
             "SELECT portal.sp_session_update_idp_assurance_policy(%s, %s, 'token_claims', ARRAY['mfa']::text[], ARRAY[]::text[], 300)",
             (sec_tok, idp_id),
         )
 
         # Missing mfa AMR rejected
-        with pytest.raises(psycopg.errors.RaiseException):
+        with _raises_semantic("GS403", "mfa_assurance_failed: id_token missing required amr claim"):
             conn.execute(
                 "SELECT * FROM portal.sp_session_open_for_scope_identity(%s, %s, %s, NULL, ARRAY['pwd']::text[], NULL, now())",
                 (scope_id, f"https://idp.example/{suffix}", f"sub-{suffix}"),
@@ -158,7 +178,7 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
         # Stale auth_time rejected
         stale = datetime.now(timezone.utc) - timedelta(seconds=900)
-        with pytest.raises(psycopg.errors.RaiseException):
+        with _raises_semantic("GS403", "mfa_assurance_failed: id_token auth_time exceeds MaxAuthAgeSeconds"):
             conn.execute(
                 "SELECT * FROM portal.sp_session_open_for_scope_identity(%s, %s, %s, NULL, ARRAY['mfa']::text[], NULL, %s)",
                 (scope_id, f"https://idp.example/{suffix}", f"sub-{suffix}", stale),
@@ -177,12 +197,11 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
             """UPDATE "RBAC"."Sessions" SET "AuthenticatedAtUtc" = now() - interval '600 seconds' WHERE "ID" = %s""",
             (op_sid,),
         )
-        with pytest.raises(psycopg.errors.RaiseException) as exc_info:
+        with _raises_semantic("GS428", "step_up_required"):
             conn.execute(
                 "SELECT portal.sp_session_assert_method_step_up(%s, 'platform/RoleGrant', 'Grant')",
                 (op_tok,),
             )
-        assert "GS428" in str(exc_info.value) or "step_up_required" in str(exc_info.value)
 
         stepped = conn.execute(
             "SELECT * FROM portal.sp_session_record_step_up(%s, ARRAY['mfa']::text[], 'phr', now())",
@@ -197,7 +216,7 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
         # W8: AuditReads class logs once per get/list; non-audited class logs none; ledger verifies
         entity_cls = int(
-            conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Entity'""").fetchone()[0]  # type: ignore[index]
+            _fetch_scalar(conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Entity'"""))
         )
         audited_cls = f"test/Audited_{suffix}"
         plain_cls = f"test/Plain_{suffix}"
@@ -206,16 +225,16 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
         conn.execute("SELECT portal.sp_session_set_class_audit_reads(%s, %s, true)", (sec_tok, audited_cls))
 
         aud_obj = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 "SELECT portal.sp_session_meta_obj_insert(%s, %s, '{}'::jsonb)",
                 (sec_tok, audited_cls),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         pln_obj = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 "SELECT portal.sp_session_meta_obj_insert(%s, %s, '{}'::jsonb)",
                 (sec_tok, plain_cls),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         conn.execute("SELECT * FROM portal.sp_session_meta_obj_get(%s, %s)", (op_tok, aud_obj)).fetchall()
         conn.execute("SELECT * FROM portal.sp_session_meta_obj_list(%s, %s, false, 50, 0)", (op_tok, audited_cls)).fetchall()
@@ -235,18 +254,18 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
         # Generic cloud-storage audit ledger
         st_id = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """SELECT portal.sp_session_storage_access_record(
                      %s, 's3-primary', 's3', 'read', 'regulated-bucket', 'subj-1/file.tsv', 'allowed', 'v1', 1024, 'abcd'
                    )""",
                 (op_tok,),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         assert st_id > 0
         assert conn.execute("SELECT * FROM portal.fn_ledger_verify('portal.storage_access_audit')").fetchall() == []
 
         # W9: break_glass non-escalation trigger + activate + non-self review + revoke
-        with pytest.raises(psycopg.Error):
+        with _raises_semantic("GS409", "break_glass role may never hold platform.model.architect"):
             conn.execute(
                 """INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
                    SELECT r."ID", p."ID"
@@ -259,10 +278,13 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
         ).fetchone()
         assert bg is not None
         grant_id = int(bg[0])
-        with pytest.raises(psycopg.errors.RaiseException):
+        # Activation narrows op_tok to the break_glass role, so the grantee needs a second
+        # security-admin session to reach the non-self review guard.
+        op_admin_tok = open_session_token(psql, op_user, scope_id=scope_id, role_id=sec_role)
+        with _raises_semantic("GS403", "break-glass grantee cannot review their own grant"):
             conn.execute(
                 "SELECT portal.sp_session_break_glass_review(%s, %s, 'approved', 'self')",
-                (op_tok, grant_id),
+                (op_admin_tok, grant_id),
             )
         conn.execute(
             "SELECT portal.sp_session_break_glass_review(%s, %s, 'approved', 'Verified emergency ticket')",
@@ -284,5 +306,5 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
             (sec_tok, inc_id, audited_cls),
         ).fetchone()
         assert ev is not None and int(ev[0]) >= 2 and int(ev[1]) >= 1
-        with pytest.raises(psycopg.Error):
+        with _raises_semantic("GS409", "security incident .* cannot be deleted"):
             conn.execute("""DELETE FROM "Meta"."Objs" WHERE "ID" = %s""", (inc_id,))

@@ -285,6 +285,7 @@ signatures on a record are not part of this change; the session API above is wha
 - `platform/LedgerAnchorTarget` configures external storage destinations; `platform/LedgerAnchor` and immutable `portal.ledger_anchor` record periodic SHA-256 checkpoint bundles computed by `fn_compute_ledger_checkpoint_bundle`.
 - `sp_session_ledger_anchor_compare` compares live ledger state against stored external anchors to detect tampered or rewritten chains even if database triggers were temporarily disabled.
 - `sp_session_ledger_anchor_check_missed` surfaces overdue anchoring cadences.
+- The `sp_session_ledger_anchor_*` procs are schema owner only: they are revoked from `goliath_portal` and `PUBLIC` in `database_gateway_roles.sql`, so anchoring and comparison run as an operator task, not from the web portal.
 
 ## Timestamps are stored as UTC
 
