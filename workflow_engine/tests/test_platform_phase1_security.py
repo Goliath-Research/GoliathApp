@@ -22,6 +22,13 @@ SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
 APPLY_SH = SQL_PG / "apply_schema.sh"
 
 
+def _fetch_scalar(cur: psycopg.Cursor[Any]) -> Any:
+    """First column of the single row a query must return; fails the test if there is no row."""
+    row = cur.fetchone()
+    assert row is not None, "query returned no row"
+    return row[0]
+
+
 def _pg_env() -> dict[str, str]:
     env = os.environ.copy()
     env.setdefault("PGHOST", os.environ.get("POSTGRES_HOST", "localhost"))
@@ -77,18 +84,18 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
     with psycopg.connect(conninfo, autocommit=True) as conn:
         sec_user = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Users" ("FullName", email, "Active")
                    VALUES (%s, %s, 1) RETURNING "ID" """,
                 (f"Sec Admin {suffix}", f"sec-{suffix}@test.example"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         op_user = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Users" ("FullName", email, "Active")
                    VALUES (%s, %s, 1) RETURNING "ID" """,
                 (f"Operator {suffix}", f"op-{suffix}@test.example"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         org_row = conn.execute(
             "SELECT * FROM portal.sp_organization_create(%s)",
@@ -99,11 +106,11 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
         grant_organization_admin(psql, org_id, sec_user)
 
         sec_role = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Roles" ("Name", "BypassScope")
                    VALUES (%s, false) RETURNING "ID" """,
                 (f"sec_admin_{suffix}",),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         for perm in (
             "platform.security.admin",
@@ -125,12 +132,12 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
         # W6: OIDC provider MFA policy + claim enforcement + security_admin_audit
         idp_id = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."IdentityProviders"
                    ("Name", "ProviderType", "Issuer", "Active", "CreatedAtUtc")
                    VALUES (%s, 'oidc', %s, true, now()) RETURNING "ProviderID" """,
                 (f"IdP-{suffix}", f"https://idp.example/{suffix}"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         conn.execute(
             """INSERT INTO "RBAC"."ScopeIdentityProviders" ("ScopeID", "ProviderID", "Active", "CreatedAtUtc")
@@ -197,7 +204,7 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
         # W8: AuditReads class logs once per get/list; non-audited class logs none; ledger verifies
         entity_cls = int(
-            conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Entity'""").fetchone()[0]  # type: ignore[index]
+            _fetch_scalar(conn.execute("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Entity'"""))
         )
         audited_cls = f"test/Audited_{suffix}"
         plain_cls = f"test/Plain_{suffix}"
@@ -206,16 +213,16 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
         conn.execute("SELECT portal.sp_session_set_class_audit_reads(%s, %s, true)", (sec_tok, audited_cls))
 
         aud_obj = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 "SELECT portal.sp_session_meta_obj_insert(%s, %s, '{}'::jsonb)",
                 (sec_tok, audited_cls),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         pln_obj = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 "SELECT portal.sp_session_meta_obj_insert(%s, %s, '{}'::jsonb)",
                 (sec_tok, plain_cls),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         conn.execute("SELECT * FROM portal.sp_session_meta_obj_get(%s, %s)", (op_tok, aud_obj)).fetchall()
         conn.execute("SELECT * FROM portal.sp_session_meta_obj_list(%s, %s, false, 50, 0)", (op_tok, audited_cls)).fetchall()
@@ -235,12 +242,12 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
 
         # Generic cloud-storage audit ledger
         st_id = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """SELECT portal.sp_session_storage_access_record(
                      %s, 's3-primary', 's3', 'read', 'regulated-bucket', 'subj-1/file.tsv', 'allowed', 'v1', 1024, 'abcd'
                    )""",
                 (op_tok,),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         assert st_id > 0
         assert conn.execute("SELECT * FROM portal.fn_ledger_verify('portal.storage_access_audit')").fetchall() == []
