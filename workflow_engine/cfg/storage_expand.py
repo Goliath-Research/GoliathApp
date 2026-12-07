@@ -3,14 +3,58 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from .store import ConfigStore
 
 
+_REFERENCE_AUTH_MODES = frozenset(
+    {
+        "azure_key_vault",
+        "encrypted_file",
+        "instance_profile",
+        "default_credential",
+        "application_default",
+        "workload_identity",
+        "credential_ref",
+    }
+)
+
+_SENSITIVE_CREDENTIAL_KEYS = frozenset(
+    {
+        "secretAccessKey",
+        "accessKeyId",
+        "sasToken",
+        "connectionString",
+        "password",
+        "clientSecret",
+        "privateKey",
+        "apiKey",
+        "token",
+        "applicationKey",
+        "ciphertext_b64",
+        "nonce_b64",
+        "$goliath_enc",
+    }
+)
+
+
 def redact_credential(secret: Dict[str, Any]) -> Dict[str, Any]:
-    """Return authMode-only view for list/portal APIs."""
-    return {"authMode": secret.get("authMode", "unknown")}
+    """Return non-secret authMode/reference summary for list/portal APIs."""
+    out: Dict[str, Any] = {"authMode": secret.get("authMode", "unknown")}
+    if secret.get("data_key_id"):
+        out["dataKeyId"] = secret["data_key_id"]
+    if secret.get("$goliath_enc") == "v1":
+        out["encrypted"] = True
+    return out
+
+
+def _strip_sensitive_fields(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    return {
+        k: v
+        for k, v in raw.items()
+        if k not in _SENSITIVE_CREDENTIAL_KEYS and not k.lower().endswith("secret")
+    }
 
 
 def assemble_storage_location(
@@ -25,14 +69,15 @@ def assemble_storage_location(
     auth_hint: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Build typed ``fastqSource`` / destination JSON for workers.
+    Build typed storage location JSON for workers without leaking plaintext secrets (W13).
 
-    Concrete secrets are embedded for transfer modes. Vault / encrypted_file
-    refs stay as references (workers resolve locally). Always attach change
-    tokens ``credentialName`` / ``credentialVersion`` / ``contentHash`` when
-    a named credential is used so dumb workers can refresh node-local caches.
+    Reference auth modes (``azure_key_vault``, ``encrypted_file``, managed identity /
+    ``instance_profile``, ``default_credential``, ``application_default``) pass only non-secret
+    reference attributes. Stored concrete or encrypted credentials emit a ``credential_ref``
+    descriptor so workers obtain short-lived scoped credentials locally and log access via
+    ``POST /v1/workers/storage/audit``.
     """
-    out = deepcopy(location)
+    out = _strip_sensitive_fields(deepcopy(location))
     out["type"] = provider
 
     if prefix is not None:
@@ -42,11 +87,11 @@ def assemble_storage_location(
     out.pop("credential_name", None)
     out.pop("authMode", None)
 
+    if isinstance(out.get("credentials"), dict):
+        out["credentials"] = _strip_sensitive_fields(out["credentials"])
+
     if secret is not None:
         auth = str(secret.get("authMode") or "")
-        # Vault / encrypted refs stay as references — workers resolve with
-        # MI / Fernet / node-local cache. Do not pull Key Vault secrets into
-        # the planner / task JSON.
         if auth in ("azure_key_vault", "encrypted_file"):
             out["credentials"] = {
                 k: v
@@ -63,11 +108,22 @@ def assemble_storage_location(
                     "encrypted_file_path",
                 )
             }
+        elif auth in _REFERENCE_AUTH_MODES:
+            out["credentials"] = {"authMode": auth}
         else:
-            out["credentials"] = deepcopy(secret)
+            ref_creds: Dict[str, Any] = {
+                "authMode": "credential_ref",
+                "provider": provider,
+                "auditRequired": True,
+            }
+            if secret.get("data_key_id"):
+                ref_creds["dataKeyId"] = secret["data_key_id"]
+            if auth:
+                ref_creds["underlyingAuthMode"] = auth
+            out["credentials"] = ref_creds
     elif provider in ("file",):
         pass
-    elif auth_hint in ("instance_profile", "default_credential", "application_default"):
+    elif auth_hint in ("instance_profile", "default_credential", "application_default", "workload_identity"):
         out["credentials"] = {"authMode": auth_hint}
     elif "credentials" not in out:
         if provider == "s3":
@@ -91,7 +147,11 @@ def assemble_storage_location(
                 creds["credentialVersion"] = credential_version
             if content_hash is not None:
                 creds["contentHash"] = content_hash
+            creds["auditRequired"] = True
             out["credentials"] = creds
+
+    if provider != "file":
+        out["auditRequired"] = True
 
     return out
 

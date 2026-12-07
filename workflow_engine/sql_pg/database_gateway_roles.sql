@@ -121,7 +121,12 @@ BEGIN
           'fn_guard_break_glass_role_permissions',
           'sp_break_glass_expire_due',
           'fn_security_incident_class_id',
-          'fn_security_incident_no_delete'
+          'fn_security_incident_no_delete',
+          'fn_validate_restricted_ciphertext',
+          'fn_trg_meta_objvalues_restricted_ciphertext',
+          'sp_replay_shred_ledger',
+          'fn_compute_ledger_checkpoint_bundle',
+          'fn_ledger_anchor_guard'
         ]
       )
   LOOP

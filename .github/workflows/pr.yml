@@ -175,6 +175,8 @@ jobs:
             workflow_engine/tests/test_worker_api_tls.py \
             workflow_engine/tests/test_worker_storage_audit.py \
             workflow_engine/tests/test_platform_phase1_security.py \
+            workflow_engine/tests/test_storage_credential_encryption.py \
+            workflow_engine/tests/test_platform_phase2_data_protection.py \
             -q
         env:
           POSTGRES_HOST: localhost
