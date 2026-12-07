@@ -1,6 +1,6 @@
 # Enterprise security groundwork plan
 
-**Status:** Implemented (Phases 0–4, `W1–W19`, plus generic cloud-storage access auditing in `portal.storage_access_audit`). Section 1 preserves the original baseline assessment at `383b469`; Section 6 records the completed rollout status and remaining deployment-time owner configuration parameters.
+**Status:** Implemented across Phases 0–4 (`W3–W19` plus generic cloud-storage access auditing in `portal.storage_access_audit`; `W1` partial and `W2` CSP report-only — see Section 6 Rollout status). Section 1 preserves the original baseline assessment at `383b469`; Section 6 records the owner decisions and rollout status.
 **Written:** 2026-12-07 (UTC), against `main` at `383b469`. Every citation below was re-checked against
 that commit.
 
@@ -461,15 +461,15 @@ Vendor BAA availability, as reported by the input audit from the vendors' offici
 
 | # | Decision | Resolution / Status | Affects |
 |---|----------|---------------------|---------|
-| D1 | **PHI scope for child apps.** | **Resolved:** At least one child app will require HIPAA compliance; implement all phases W1–W19 plus generic cloud-storage access auditing (`portal.storage_access_audit`). | Order and scope of W1–W19 |
-| D2 | MFA assurance mode per identity provider | **Resolved:** Allow `token_claims` (preferred) and `idp_policy_attested` (flagged weaker in assurance reports). | W6 |
+| D1 | **PHI scope for child apps.** Will any child app hold PHI, and if so which, and in which environments? | **Open (owner chose to decide later).** Options: `(a)` no child app holds PHI (phases 0–1 and W19 as enterprise hardening); `(b)` one or more will (all phases before any PHI, plus sections 4–5); `(c)` decide later (design phase 2 so it can land before the first PHI). Platform groundwork W1–W19 and `portal.storage_access_audit` are implemented (`W1` partial, `W2` CSP report-only). | Order and scope of W1–W19 |
+| D2 | MFA assurance mode per identity provider | **Open.** Options: token claims only / allow provider-policy attestation. Mechanism implemented (`W6`) supporting `token_claims`, `idp_policy_attested`, and `none`. | W6 |
 | D3 | Break-glass maximum duration and review period | **Mechanism implemented (W9):** configurable per deployment (for example 4 h max duration / 24 h review period). | W9 |
-| D4 | Data-key granularity | **Resolved:** Per-subject data keys wrapped by a key provider. | W12, W14 |
-| D5 | Key provider for production | **Resolved:** Local development/CI `KeyProvider` plus Azure Key Vault `KeyProvider` for production. | W11 |
+| D4 | Data-key granularity | **Open.** Options: per subject / per object / per tenant. Mechanism implemented (`W12`, `W14`) with `platform/DataKey`. | W12, W14 |
+| D5 | Key provider for production | **Open (Azure Key Vault excluded — no Azure resources; provider remains pluggable).** Options: another key management service / hardware module via pluggable `platform/KeyProvider` (`LocalKeyProvider` dev/CI only). | W11 |
 | D6 | Recovery-point and recovery-time objectives; backup retention period | **Mechanism implemented (W14, W19):** configurable per deployment in the restore runbook and retention policies. | W19, W14 |
-| D7 | `GATEWAY_REQUIRE_ENTRA` | **Resolved & Implemented (W5):** Removed; gateway fails closed at startup if set. | W5 |
+| D7 | `GATEWAY_REQUIRE_ENTRA` | **Implemented in `322e95d` (W5), pending owner confirmation.** Original options: implement / remove; removed and fails closed at startup if set. | W5 |
 | D8 | External anchor target | **Mechanism implemented (W15):** target type configured per deployment via `platform/LedgerAnchorTarget` (retention-locked object storage, timestamp authority, or git). | W15 |
-| D9 | Read-audit volume trade-off | **Resolved:** Audit `AuditReads` classes plus all generic cloud-storage accesses (`read`, `write`, `list`, `delete`, `presign`) in `portal.storage_access_audit` (Phase 1/2). | W8, W13 |
+| D9 | Read-audit volume trade-off | **Open.** Options: every read / sensitive classes only. Mechanism implemented (`W8`, `W13`) supporting per-class `AuditReads` (`portal.access_audit`) plus generic cloud-storage auditing (`portal.storage_access_audit`). | W8, W13 |
 
 ### Rollout status
 
