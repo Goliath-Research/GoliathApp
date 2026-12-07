@@ -117,7 +117,7 @@ async function getPool(): Promise<Pool> {
   }
   let pool = pools.get(cfg.productId);
   if (!pool) {
-    pool = new PgPool({ connectionString: cfg.connString, max: 5 });
+    pool = new PgPool({ connectionString: cfg.connString, ssl: cfg.ssl, max: 5 });
     pools.set(cfg.productId, pool);
   }
   return pool;

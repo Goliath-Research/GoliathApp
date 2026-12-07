@@ -5,7 +5,7 @@ Workers never open the database. They call the REST gateway defined in `contract
 Clusters and workers live in GoliathApp's `wf` schema (`wf.cluster`, `wf.worker`, enrollment, session, and token tables). Child applications do not own these tables. In the Meta model, the only classes related to `platform/Site` are Cluster and Worker; a child-app class such as a lab or organization must not subclass or relate to Site. Operators edit clusters and workers on the portal **Workers and clusters** grid.
 
 
-Default base URL is `GOLIATH_API_BASE`, or `http://localhost:8080/v1`.
+Default base URL is `GOLIATH_API_BASE`, or `https://localhost:8080/v1`. Non-loopback URLs must use `https://`; loopback `http://` is permitted only with `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1`.
 
 ## Enrollment
 
@@ -60,10 +60,10 @@ While `desired_state` is `DRAINING` or `STOPPING`, the response has `has_task` f
 
 Optional checks, off unless the environment flag is set:
 
-- `GATEWAY_WORKER_IP_BIND` — client IP must fall in the cluster `allowed_source_cidrs` when that list is non-empty.
-- `GATEWAY_REQUIRE_ARC_ATTEST` — `X-Arc-Resource-Id` must equal the cluster `arc_resource_id` when one is stored. The client sends the header from `ARC_RESOURCE_ID` or from `GOLIATH_ARC_ENV` (default `/etc/goliath/arc.env`).
+- `GATEWAY_WORKER_IP_BIND` — enforces that the client IP falls in the cluster `allowed_source_cidrs`, failing closed (`403`) if cluster security metadata or CIDRs are missing or empty.
+- `GATEWAY_REQUIRE_ARC_ATTEST` — enforces that `X-Arc-Resource-Id` matches the cluster `arc_resource_id`, failing closed (`403`) if cluster security metadata or `arc_resource_id` is missing or empty. The client sends the header from `ARC_RESOURCE_ID` or from `GOLIATH_ARC_ENV` (default `/etc/goliath/arc.env`).
 
-`GATEWAY_REQUIRE_ENTRA` is read into the auth config and does not gate worker routes. Workers authenticate with `worker_token`.
+`GATEWAY_REQUIRE_ENTRA` is no longer accepted on the worker-only gateway; setting it raises `GatewayConfigError` at startup. Workers authenticate with `worker_token`.
 
 `WorkflowRestClient` also defines `create_workflow_instance`, `get_workflow_instance`, and `list_actions`. The gateway routes in this tree do not implement those paths.
 

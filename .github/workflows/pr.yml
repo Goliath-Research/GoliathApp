@@ -171,6 +171,8 @@ jobs:
             workflow_engine/tests/test_wf_run_history_retention.py \
             workflow_engine/tests/test_platform_electronic_signatures.py \
             workflow_engine/tests/test_platform_utc_timestamps.py \
+            workflow_engine/tests/test_security_audit_ci.py \
+            workflow_engine/tests/test_worker_api_tls.py \
             -q
         env:
           POSTGRES_HOST: localhost
@@ -313,7 +315,7 @@ jobs:
           CI: "1"
           PLAYWRIGHT_AUTH_E2E: "1"
           GOLIATH_PLATFORM_HOST_E2E_INTEGRATION: "1"
-          PGSSLMODE: disable
+          PGSSLMODE: verify-full
           PLAYWRIGHT_SCREENSHOT_DIR: ${{ github.workspace }}/playwright-artifacts
 
       - name: Upload authenticated E2E screenshots

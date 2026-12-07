@@ -457,19 +457,28 @@ Vendor BAA availability, as reported by the input audit from the vendors' offici
 | Backblaze B2 | Offered to covered entities |
 | QNAP | Unverified |
 
-## 6. Open decisions for the owner
+## 6. Owner decisions and implementation status
 
-| # | Decision | Options | Affects |
-|---|----------|---------|---------|
-| D1 | **PHI scope for child apps.** Will any child app hold PHI, and if so which, and in which environments? | (a) No child app holds PHI: phases 0–1 and W19 are enterprise hardening; (b) one or more will: all phases before any PHI, plus section 4 and section 5; (c) decide later: phases 0–1 now, design phase 2 so it can land before the first PHI | Order and urgency of everything |
-| D2 | MFA assurance mode per identity provider | Token claims only / allow provider-policy attestation | W6 |
-| D3 | Break-glass maximum duration and review period | For example 4 h / 24 h | W9 |
-| D4 | Data-key granularity | Per subject / per object / per tenant | W12, W14 |
-| D5 | Key provider for production | Existing optional Azure Key Vault path / another key management service / hardware module | W11 |
-| D6 | Recovery-point and recovery-time objectives; backup retention period | — | W19, W14 (backups older than a shred) |
-| D7 | `GATEWAY_REQUIRE_ENTRA` | Implement / remove | W5 |
-| D8 | External anchor target | Object storage with retention lock / timestamp authority / git | W15 |
-| D9 | Read-audit volume trade-off | Every read / sensitive classes only | W8 |
+| # | Decision | Resolution / Status | Affects |
+|---|----------|---------------------|---------|
+| D1 | **PHI scope for child apps.** | **Resolved:** At least one child app will require HIPAA compliance; implement all phases W1–W19 plus generic cloud-storage access auditing (`portal.storage_access_audit`). | Order and scope of W1–W19 |
+| D2 | MFA assurance mode per identity provider | **Resolved:** Allow `token_claims` (preferred) and `idp_policy_attested` (flagged weaker in assurance reports). | W6 |
+| D3 | Break-glass maximum duration and review period | Open for Phase 1 tuning (for example 4 h / 24 h). | W9 |
+| D4 | Data-key granularity | **Resolved:** Per-subject data keys wrapped by a key provider. | W12, W14 |
+| D5 | Key provider for production | **Resolved:** Local development/CI `KeyProvider` plus Azure Key Vault `KeyProvider` for production. | W11 |
+| D6 | Recovery-point and recovery-time objectives; backup retention period | Open for Phase 4 runbook parameterization. | W19, W14 |
+| D7 | `GATEWAY_REQUIRE_ENTRA` | **Resolved & Implemented (W5):** Removed; gateway fails closed at startup if set. | W5 |
+| D8 | External anchor target | Open for Phase 2 selection (retention-locked object storage / timestamp authority / git). | W15 |
+| D9 | Read-audit volume trade-off | **Resolved:** Audit `AuditReads` classes plus all generic cloud-storage accesses (`read`, `write`, `list`, `delete`, `presign`) in `portal.storage_access_audit` (Phase 1/2). | W8, W13 |
+
+### Rollout status
+
+- **Phase 0 (W1–W5) implemented:**
+  - **W1:** `.github/dependabot.yml`, `.github/security-exceptions.json`, `scripts/ci/security_audit.py`, and `.github/workflows/security.yml` validate time-bounded UTC exceptions and enforce pip/npm vulnerability checks.
+  - **W2:** `apps/platform-host` emits baseline security headers, per-request nonce CSP (report-only by default, `GOLIATH_PLATFORM_HOST_CSP_ENFORCE=1` opt-in), HSTS in production, and `no-store` cache headers on `/app`, `/api`, and `/login`.
+  - **W3:** `apps/platform-host` PostgreSQL connections default to `sslmode=verify-full`, refuse unverified modes (`disable`, `allow`, `prefer`, `require`), and wire `PGSSLROOTCERT` / `sslrootcert` CA bundles into `pg.Pool`.
+  - **W4:** `goliath_worker` defaults `resolve_api_base` to `https://localhost:8080/v1` and rejects non-HTTPS gateway URLs unless loopback `http://` is explicitly enabled via `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1`.
+  - **W5:** `workflow_engine/rest/auth.py` removes `GATEWAY_REQUIRE_ENTRA` (failing closed at startup if set) and fails closed when `GATEWAY_WORKER_IP_BIND` or `GATEWAY_REQUIRE_ARC_ATTEST` is enabled without populated cluster security metadata.
 
 ## Related docs
 

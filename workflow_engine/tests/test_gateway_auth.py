@@ -17,6 +17,7 @@ from rest.asgi import create_app  # noqa: E402
 from rest.auth import (  # noqa: E402
     AuthForbidden,
     GatewayAuthConfig,
+    GatewayConfigError,
     RouteTier,
     authorize_request,
     classify_route,
@@ -42,6 +43,12 @@ class _StubDb:
                 "allowed_source_cidrs": ["10.0.0.0/8"],
                 "entra_client_id": None,
                 "arc_resource_id": "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.HybridCompute/machines/gpu-west-01",
+            }
+        if worker_id == 43:
+            return {
+                "allowed_source_cidrs": [],
+                "entra_client_id": None,
+                "arc_resource_id": "",
             }
         return None
 
@@ -110,6 +117,54 @@ class AuthorizeRequestTests(unittest.TestCase):
 
     def test_enroll_route_is_worker_tier(self) -> None:
         self.assertEqual(classify_route("POST", "/v1/workers/enroll"), RouteTier.WORKER)
+
+    def test_worker_ip_bind_fails_closed_when_cluster_metadata_missing_or_empty(self) -> None:
+        config = GatewayAuthConfig(worker_ip_bind=True, trusted_proxy_cidrs=("127.0.0.1/32",))
+        scope = {"client": ("127.0.0.1", 0)}
+        headers = [
+            (b"x-real-ip", b"10.1.2.3"),
+            (b"authorization", b"Bearer session-token"),
+            (b"x-goliath-worker-token", b"identity-token"),
+        ]
+        for worker_id in (999, 43):
+            with self.assertRaises(AuthForbidden):
+                authorize_request(
+                    _stub_db(),
+                    config,
+                    "POST",
+                    "/v1/workers/tasks/request",
+                    headers,
+                    {"worker_id": worker_id},
+                    scope,
+                )
+
+    def test_worker_arc_attest_fails_closed_when_cluster_metadata_missing_or_empty(self) -> None:
+        config = GatewayAuthConfig(require_arc_attest=True, trusted_proxy_cidrs=("127.0.0.1/32",))
+        scope = {"client": ("127.0.0.1", 0)}
+        headers = [
+            (b"x-real-ip", b"10.1.2.3"),
+            (b"authorization", b"Bearer session-token"),
+            (b"x-goliath-worker-token", b"identity-token"),
+            (b"x-arc-resource-id", b"/subscriptions/sub/resourceGroups/rg/providers/Microsoft.HybridCompute/machines/gpu-west-01"),
+        ]
+        for worker_id in (999, 43):
+            with self.assertRaises(AuthForbidden):
+                authorize_request(
+                    _stub_db(),
+                    config,
+                    "POST",
+                    "/v1/workers/tasks/request",
+                    headers,
+                    {"worker_id": worker_id},
+                    scope,
+                )
+
+    def test_gateway_require_entra_fails_closed_at_startup(self) -> None:
+        import os
+
+        with patch.dict(os.environ, {"GATEWAY_REQUIRE_ENTRA": "1"}, clear=True):
+            with self.assertRaises(GatewayConfigError):
+                GatewayAuthConfig.from_env()
 
 
 class AsgiEnrollTests(unittest.IsolatedAsyncioTestCase):
@@ -204,9 +259,9 @@ class AsgiEnrollTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("does not match", response.json()["error"])
 
 
-class AsgiEntraMiddlewareTests(unittest.IsolatedAsyncioTestCase):
+class AsgiWorkerAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_admin_route_404_without_handler(self) -> None:
-        config = GatewayAuthConfig(require_entra=True, tenant_id="t", audience="api://test")
+        config = GatewayAuthConfig()
         app = create_app(RestGateway(_stub_db()), auth_config=config)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -214,7 +269,7 @@ class AsgiEntraMiddlewareTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 404)
 
     async def test_worker_route_requires_session_headers(self) -> None:
-        config = GatewayAuthConfig(require_entra=True, tenant_id="t", audience="api://test")
+        config = GatewayAuthConfig()
         gateway = RestGateway(_stub_db())
         app = create_app(gateway, auth_config=config)
         transport = httpx.ASGITransport(app=app)

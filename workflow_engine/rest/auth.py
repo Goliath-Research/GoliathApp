@@ -7,6 +7,7 @@ Workers authenticate with ``Authorization: Bearer <session>``, header
 from __future__ import annotations
 
 import ipaddress
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from enum import Enum
 from typing import Any, Mapping, Optional, Sequence
 
 from .db.base import GatewayDb, WorkerCallAuth
+
+_log = logging.getLogger(__name__)
 
 WORKER_IDENTITY_HEADER = "x-goliath-worker-token"
 EVENT_INGEST_API_KEY_HEADER = "x-goliath-event-ingest-key"
@@ -37,11 +40,12 @@ class AuthForbidden(AuthError):
     """Authorization failure (403)."""
 
 
+class GatewayConfigError(RuntimeError):
+    """Invalid or unsupported gateway startup configuration."""
+
+
 @dataclass(frozen=True)
 class GatewayAuthConfig:
-    require_entra: bool = False
-    tenant_id: str = ""
-    audience: str = ""
     worker_ip_bind: bool = False
     require_arc_attest: bool = False
     trusted_proxy_cidrs: tuple[str, ...] = ("127.0.0.1/32", "::1/128")
@@ -51,12 +55,17 @@ class GatewayAuthConfig:
         def _truthy(name: str) -> bool:
             return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
 
+        if _truthy("GATEWAY_REQUIRE_ENTRA"):
+            msg = (
+                "GATEWAY_REQUIRE_ENTRA is removed on the worker-only gateway; "
+                "fail-closed instead of silently ignoring user auth."
+            )
+            _log.error(msg)
+            raise GatewayConfigError(msg)
+
         proxy_raw = os.environ.get("GATEWAY_TRUSTED_PROXY_CIDRS", "127.0.0.1/32,::1/128")
         proxies = tuple(c.strip() for c in proxy_raw.split(",") if c.strip())
         return cls(
-            require_entra=_truthy("GATEWAY_REQUIRE_ENTRA"),
-            tenant_id=os.environ.get("AZURE_TENANT_ID", "").strip(),
-            audience=os.environ.get("GATEWAY_ENTRA_AUDIENCE", "").strip(),
             worker_ip_bind=_truthy("GATEWAY_WORKER_IP_BIND"),
             require_arc_attest=_truthy("GATEWAY_REQUIRE_ARC_ATTEST"),
             trusted_proxy_cidrs=proxies,
@@ -186,10 +195,10 @@ def check_worker_ip_bind(
 ) -> None:
     security = db.get_worker_cluster_security(worker_id)
     if not security:
-        return
+        raise AuthForbidden("worker cluster security metadata missing while worker IP binding is enabled")
     raw = security.get("allowed_source_cidrs")
     if not raw:
-        return
+        raise AuthForbidden("worker cluster allowed_source_cidrs missing while worker IP binding is enabled")
     if isinstance(raw, str):
         import json
 
@@ -200,7 +209,7 @@ def check_worker_ip_bind(
     else:
         cidrs = raw
     if not isinstance(cidrs, list) or not cidrs:
-        return
+        raise AuthForbidden("worker cluster allowed_source_cidrs empty while worker IP binding is enabled")
     try:
         addr = ipaddress.ip_address(client_ip)
     except ValueError:
@@ -221,10 +230,10 @@ def check_worker_arc_attest(
 ) -> None:
     security = db.get_worker_cluster_security(worker_id)
     if not security:
-        return
+        raise AuthForbidden("worker cluster security metadata missing while Arc attestation is required")
     expected = security.get("arc_resource_id")
-    if not expected:
-        return
+    if not expected or not str(expected).strip():
+        raise AuthForbidden("worker cluster arc_resource_id missing while Arc attestation is required")
     header_val = _header_value(headers, "x-arc-resource-id")
     if not header_val or header_val.strip() != str(expected).strip():
         raise AuthForbidden("worker Arc resource id does not match cluster registration")

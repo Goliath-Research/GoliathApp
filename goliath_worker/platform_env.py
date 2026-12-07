@@ -92,9 +92,54 @@ def resolve_database_url_override() -> str | None:
     return None
 
 
-def resolve_api_base(default: str = "http://localhost:8080/v1") -> str:
+class InsecureGatewayUrlError(ValueError):
+    """Gateway API URL must use https:// unless loopback debugging is explicitly allowed."""
+
+
+def validate_api_base_url(
+    raw_url: str,
+    *,
+    allow_insecure_loopback: bool | None = None,
+) -> str:
+    """Validate that a worker gateway URL uses HTTPS (or explicitly opted-in loopback HTTP)."""
+    import ipaddress
+    from urllib.parse import urlparse
+
+    url = raw_url.strip().rstrip("/")
+    parsed = urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "https":
+        if not parsed.netloc:
+            raise ValueError(f"Gateway API URL must include a host: {raw_url!r}")
+        return url
+    if scheme != "http":
+        raise InsecureGatewayUrlError(
+            f"Unsupported gateway API scheme {scheme!r} in {raw_url!r}; expected 'https'"
+        )
+    host = (parsed.hostname or "").strip().lower()
+    is_loopback = host == "localhost"
+    if not is_loopback and host:
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = False
+    if allow_insecure_loopback is None:
+        allow_insecure_loopback = (
+            os.environ.get("GOLIATH_ALLOW_INSECURE_LOOPBACK_API", "").strip().lower()
+            in ("1", "true", "yes")
+        )
+    if is_loopback and allow_insecure_loopback:
+        return url
+    raise InsecureGatewayUrlError(
+        f"Refusing unencrypted gateway API URL {raw_url!r}; use https:// "
+        "(or set GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1 for localhost/loopback dev only)"
+    )
+
+
+def resolve_api_base(default: str = "https://localhost:8080/v1") -> str:
     _L_API = "M" + "ETHYL_API_BASE"
-    return env_first(("GOLIATH_API_BASE", _L_API), default=default) or default
+    raw = env_first(("GOLIATH_API_BASE", _L_API), default=default) or default
+    return validate_api_base_url(raw)
 
 
 def resolve_arc_env_path(default: str = "/etc/goliath/arc.env") -> Path:

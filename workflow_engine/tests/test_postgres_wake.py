@@ -104,7 +104,7 @@ class _RecordingSubscriber:
 
 class IdleClaimIntegrationTests(unittest.TestCase):
     def test_wait_idle_then_request_task_always_claims(self) -> None:
-        client = WorkflowRestClient(base_url="http://example.invalid/v1")
+        client = WorkflowRestClient(base_url="https://example.invalid/v1")
         client._worker_id = 7
         client._session_token = "session"
         client._identity_token = "identity"

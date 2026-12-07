@@ -47,7 +47,7 @@ Paths below are under the `/v1` prefix the gateway serves. The OpenAPI document 
 2. From that public IP, `POST /v1/workers/enroll` with `cluster_key`, `external_worker_key`, and an optional `capabilities` array. The gateway reads the client address from the connection (or from `X-Real-IP` / the last `X-Forwarded-For` hop when the peer is a trusted proxy). It mints `worker_token` (`secrets.token_hex(32)`), stores the SHA-256 digest, and returns `worker_id` and the plaintext token once.
 3. A missing allowlist row, a revoked row, or an IP that does not match the preregistered address is HTTP 403. The client in this repository does not fall back to SQL.
 
-`goliath_worker.client.WorkflowRestClient.enroll` performs step 2. The default base URL is `GOLIATH_API_BASE` (legacy `METH` + `YL_API_BASE`), or `http://localhost:8080/v1`.
+`goliath_worker.client.WorkflowRestClient.enroll` performs step 2. The default base URL is `GOLIATH_API_BASE` (legacy `METH` + `YL_API_BASE`), or `https://localhost:8080/v1`. Non-loopback URLs require `https://`; loopback `http://` requires `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1`.
 
 ## Push wake (notify only)
 
@@ -110,10 +110,10 @@ The claim and heartbeat bodies include `desired_state` (`ACTIVE`, `DRAINING`, `S
 
 Optional environment flags on the gateway:
 
-- `GATEWAY_WORKER_IP_BIND` — when the cluster has `allowed_source_cidrs`, the client IP must fall in that list.
-- `GATEWAY_REQUIRE_ARC_ATTEST` — `X-Arc-Resource-Id` must match the cluster `arc_resource_id` when one is stored. The client sends `ARC_RESOURCE_ID`, or the value in `GOLIATH_ARC_ENV` (legacy `/etc/goliath/arc.env`).
+- `GATEWAY_WORKER_IP_BIND` — enforces that the client IP matches the cluster `allowed_source_cidrs`; fails closed with HTTP 403 if cluster security metadata or CIDRs are missing or empty.
+- `GATEWAY_REQUIRE_ARC_ATTEST` — enforces that `X-Arc-Resource-Id` matches the cluster `arc_resource_id`; fails closed with HTTP 403 if cluster security metadata or `arc_resource_id` is missing or empty. The client sends `ARC_RESOURCE_ID`, or the value in `GOLIATH_ARC_ENV` (legacy `/etc/goliath/arc.env`).
 
-`GATEWAY_REQUIRE_ENTRA` is loaded and does not gate these routes.
+`GATEWAY_REQUIRE_ENTRA` has been removed from the worker-only gateway and fails startup if set (`GatewayConfigError`).
 
 ## Result codes
 

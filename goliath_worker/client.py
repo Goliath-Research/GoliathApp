@@ -10,7 +10,7 @@ from typing import Any, Dict, Iterable, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from goliath_worker.platform_env import resolve_api_base, resolve_arc_env_path
+from goliath_worker.platform_env import resolve_api_base, resolve_arc_env_path, validate_api_base_url
 from goliath_worker.http_wake import resolve_http_worker_wake_subscriber
 from goliath_worker.wake import (
     WorkerWakeSubscriber,
@@ -97,7 +97,7 @@ class WorkflowRestClient:
         arc_resource_id: Optional[str] = None,
     ) -> None:
         raw = base_url or resolve_api_base()
-        self.base_url = raw.rstrip("/")
+        self.base_url = validate_api_base_url(raw)
         self.timeout_seconds = timeout_seconds
         self.arc_resource_id = arc_resource_id if arc_resource_id is not None else _load_arc_resource_id()
         self._worker_id: Optional[int] = None
