@@ -491,6 +491,63 @@ class PostgresGatewayDb(GatewayDbBase):
             "ignored_count": int(row["ignored_count"]),
         }
 
+    def worker_record_storage_access(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        provider: str,
+        operation: str,
+        bucket_or_container: str,
+        object_key: str,
+        outcome: str = "allowed",
+        object_version_id: Optional[str] = None,
+        bytes_transferred: Optional[int] = None,
+        content_sha256: Optional[str] = None,
+        error_code: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+        workflow_instance_id: Optional[int] = None,
+        node_execution_id: Optional[int] = None,
+    ) -> dict[str, Any]:
+        try:
+            row = self._fetch_one(
+                f"""
+                SELECT audit_id, recorded_at_utc
+                FROM {self._qual('sp_worker_record_storage_access')}(
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    auth.worker_id,
+                    auth.session_token,
+                    auth.identity_token,
+                    auth.client_ip,
+                    storage_endpoint_name,
+                    provider,
+                    operation,
+                    bucket_or_container,
+                    object_key,
+                    outcome,
+                    object_version_id,
+                    bytes_transferred,
+                    content_sha256,
+                    error_code,
+                    correlation_id,
+                    workflow_instance_id,
+                    node_execution_id,
+                ),
+            )
+        except Exception as exc:
+            if self._is_auth_error(exc):
+                raise WorkerAuthError(str(exc)) from exc
+            raise
+        if not row:
+            raise RuntimeError("wf.sp_worker_record_storage_access returned no row")
+        return {
+            "audit_id": int(row["audit_id"]),
+            "recorded_at_utc": str(row["recorded_at_utc"]),
+        }
+
     def fetch_worker_wake_hints_for_event(self, event_id: int) -> list[Any]:
         from rest.worker_wake import WorkerWakeHint
 

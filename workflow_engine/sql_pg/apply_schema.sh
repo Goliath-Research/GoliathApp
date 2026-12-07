@@ -157,6 +157,11 @@ SCRIPTS=(
   wf_run_history_retention.sql
   platform_electronic_signatures.sql
   platform_utc_timestamps.sql
+  platform_mfa_assurance.sql
+  platform_step_up_auth.sql
+  platform_access_audit.sql
+  platform_break_glass.sql
+  platform_security_incident.sql
   database_gateway_roles.sql
 )
 

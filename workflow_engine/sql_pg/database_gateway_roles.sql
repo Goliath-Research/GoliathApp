@@ -100,6 +100,35 @@ END $$;
 
 REVOKE EXECUTE ON FUNCTION portal.sp_platform_god_architect_class_acl_sync() FROM PUBLIC, goliath_portal;
 
+-- Phase 1 internal security/audit helpers: callable only by SECURITY DEFINER session procs or schema owner.
+DO $$
+DECLARE
+  v_sig regprocedure;
+BEGIN
+  FOR v_sig IN
+    SELECT p.oid::regprocedure
+    FROM pg_proc p
+    INNER JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'portal'
+      AND p.prokind = 'f'
+      AND p.proname = ANY (
+        ARRAY[
+          'fn_evaluate_idp_assurance',
+          'fn_session_assert_step_up',
+          'fn_access_audit_append',
+          'fn_class_audits_reads',
+          'fn_active_break_glass_grant_id',
+          'fn_guard_break_glass_role_permissions',
+          'sp_break_glass_expire_due',
+          'fn_security_incident_class_id',
+          'fn_security_incident_no_delete'
+        ]
+      )
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, goliath_portal', v_sig);
+  END LOOP;
+END $$;
+
 REVOKE ALL ON ALL TABLES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 

@@ -43,6 +43,7 @@ Idle workers use the claim loop below as the **safety net**. **Wakes** are hints
 | Submit | `POST /v1/workers/tasks/{id}/submit` | `wf.sp_worker_submit_result` |
 | Heartbeat | `POST /v1/workers/tasks/{id}/heartbeat` | `wf.sp_worker_heartbeat` |
 | Fail | `POST /v1/workers/tasks/{id}/fail` | `wf.sp_worker_fail_task` (HTTP 204) |
+| Storage audit | `POST /v1/workers/storage/audit` | `wf.sp_worker_record_storage_access` (`portal.storage_access_audit`) |
 
 Request JSON always includes `worker_id` and `worker_token`. Claim accepts optional `capability` and `max_lease_seconds` (default 300, or `WORKER_LEASE_SECONDS` on the client). Submit sends `result_code` and optional `output_json`.
 

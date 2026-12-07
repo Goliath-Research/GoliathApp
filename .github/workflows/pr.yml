@@ -173,6 +173,8 @@ jobs:
             workflow_engine/tests/test_platform_utc_timestamps.py \
             workflow_engine/tests/test_security_audit_ci.py \
             workflow_engine/tests/test_worker_api_tls.py \
+            workflow_engine/tests/test_worker_storage_audit.py \
+            workflow_engine/tests/test_platform_phase1_security.py \
             -q
         env:
           POSTGRES_HOST: localhost

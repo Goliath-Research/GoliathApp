@@ -89,6 +89,7 @@ Subscribing to wakes **through the gateway** requires an authenticated **worker 
 | Submit | `POST /v1/workers/tasks/{nodeExecutionId}/submit` |
 | Heartbeat | `POST /v1/workers/tasks/{nodeExecutionId}/heartbeat` |
 | Fail | `POST /v1/workers/tasks/{nodeExecutionId}/fail` |
+| Storage access audit | `POST /v1/workers/storage/audit` |
 
 Every call except enroll sends `worker_id` and `worker_token` in the JSON body. Claim accepts optional `capability` and `max_lease_seconds` (default 300). Submit sends `result_code` and optional `output_json`.
 

@@ -13,3 +13,15 @@ export function resolvePortalForbiddenBody(message: string): string {
   }
   return message;
 }
+
+export const STEP_UP_REQUIRED_CODE = "STEP_UP_REQUIRED";
+
+export function buildStepUpRequiredBody(message: string): {
+  error: string;
+  code: typeof STEP_UP_REQUIRED_CODE;
+} {
+  return {
+    error: message || "step-up authentication required",
+    code: STEP_UP_REQUIRED_CODE,
+  };
+}

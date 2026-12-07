@@ -42,6 +42,7 @@ from .db_client import (
     worker_fail_task,
     worker_heartbeat,
     worker_open_session,
+    worker_record_storage_access,
     worker_request_task,
     worker_submit_result,
 )
@@ -188,6 +189,50 @@ class RestGateway:
                 body.get("error_message"),
             )
             return 204, None
+
+        if method == "POST" and path == "/v1/workers/storage/audit":
+            if worker_auth is None:
+                return 401, {"error": "worker session auth required"}
+            storage_endpoint_name = str(body.get("storage_endpoint_name") or "").strip()
+            provider = str(body.get("provider") or "").strip()
+            operation = str(body.get("operation") or "").strip().lower()
+            bucket_or_container = str(body.get("bucket_or_container") or "").strip()
+            object_key = str(body.get("object_key") or "").strip()
+            if not operation:
+                raise KeyError("operation")
+            if not bucket_or_container:
+                raise KeyError("bucket_or_container")
+            if not object_key:
+                raise KeyError("object_key")
+            raw_bytes = body.get("bytes_transferred")
+            raw_inst = body.get("workflow_instance_id")
+            raw_node = body.get("node_execution_id")
+            result = worker_record_storage_access(
+                self.db,
+                worker_auth,
+                storage_endpoint_name=storage_endpoint_name or "unspecified",
+                provider=provider or "unspecified",
+                operation=operation,
+                bucket_or_container=bucket_or_container,
+                object_key=object_key,
+                outcome=str(body.get("outcome") or "allowed").strip().lower(),
+                object_version_id=(
+                    str(body["object_version_id"])
+                    if body.get("object_version_id") is not None
+                    else None
+                ),
+                bytes_transferred=int(raw_bytes) if raw_bytes is not None else None,
+                content_sha256=(
+                    str(body["content_sha256"]) if body.get("content_sha256") is not None else None
+                ),
+                error_code=str(body["error_code"]) if body.get("error_code") is not None else None,
+                correlation_id=(
+                    str(body["correlation_id"]) if body.get("correlation_id") is not None else None
+                ),
+                workflow_instance_id=int(raw_inst) if raw_inst is not None else None,
+                node_execution_id=int(raw_node) if raw_node is not None else None,
+            )
+            return 200, result
 
         if method == "POST" and path == "/v1/events":
             event_type = str(body.get("event_type") or "").strip()

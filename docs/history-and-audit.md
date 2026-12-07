@@ -32,7 +32,9 @@ Registered by the platform:
 |--------|-------|---------|
 | `portal.record_editor_audit` | `portal.record_editor_audit` | Record editor saves, deletes, fleet and run actions |
 | `portal.model_authoring_audit` | `portal.model_authoring_audit` | Child-namespace model authoring |
-| `portal.security_admin_audit` | `portal.security_admin_audit` | Users, roles, grants, class and object ACLs |
+| `portal.security_admin_audit` | `portal.security_admin_audit` | Users, roles, grants, class and object ACLs, IdP assurance policy, break-glass & incident admin actions |
+| `portal.access_audit` | `portal.access_audit` | Read-access ledger for `AuditReads` Meta classes (actor, session, role, scope, class, object ids, break-glass grant id, UTC time) |
+| `portal.storage_access_audit` | `portal.storage_access_audit` | Cloud-storage access ledger across portal users and workers (`read`, `write`, `list`, `delete`, `presign`, `head`, `copy`) |
 | `portal.god_architect_audit` | `portal.god_architect_audit` | `platform/*` catalog changes and God Architect grants |
 | `portal.session_active_role_audit` | `portal.session_active_role_audit` | Active role per session |
 | `portal.external_identity_link_audit` | `portal.external_identity_link_audit` | External identity links at first sign-in |

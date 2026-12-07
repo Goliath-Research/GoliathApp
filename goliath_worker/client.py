@@ -441,3 +441,52 @@ class WorkflowRestClient:
         if occurred_at_utc is not None:
             body["occurred_at_utc"] = occurred_at_utc
         return self._post_json("/events", body)
+
+    def record_storage_access(
+        self,
+        worker_id: int,
+        worker_token: str,
+        *,
+        storage_endpoint_name: str,
+        provider: str,
+        operation: str,
+        bucket_or_container: str,
+        object_key: str,
+        outcome: str = "allowed",
+        object_version_id: Optional[str] = None,
+        bytes_transferred: Optional[int] = None,
+        content_sha256: Optional[str] = None,
+        error_code: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+        workflow_instance_id: Optional[int] = None,
+        node_execution_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """POST /v1/workers/storage/audit — record cloud-storage read/write/list/delete/presign."""
+        self._ensure_worker_session(worker_token)
+        if not self._session_token:
+            raise RuntimeError("worker session not open; call enroll or open_session")
+
+        body: Dict[str, Any] = {
+            "worker_id": worker_id,
+            "storage_endpoint_name": storage_endpoint_name,
+            "provider": provider,
+            "operation": operation,
+            "bucket_or_container": bucket_or_container,
+            "object_key": object_key,
+            "outcome": outcome,
+        }
+        if object_version_id is not None:
+            body["object_version_id"] = object_version_id
+        if bytes_transferred is not None:
+            body["bytes_transferred"] = bytes_transferred
+        if content_sha256 is not None:
+            body["content_sha256"] = content_sha256
+        if error_code is not None:
+            body["error_code"] = error_code
+        if correlation_id is not None:
+            body["correlation_id"] = correlation_id
+        if workflow_instance_id is not None:
+            body["workflow_instance_id"] = workflow_instance_id
+        if node_execution_id is not None:
+            body["node_execution_id"] = node_execution_id
+        return self._post_json("/workers/storage/audit", body)
