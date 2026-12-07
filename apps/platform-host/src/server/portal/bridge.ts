@@ -1830,6 +1830,121 @@ export async function portalSessionSecurity(
           );
           return { incidents: result.rows };
         }
+        case "data_key.register": {
+          const result = await client.query(
+            `SELECT data_key_id, status, created_at_utc
+             FROM portal.sp_session_data_key_register($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [
+              sessionToken,
+              String(body.dataKeyId ?? ""),
+              body.subjectRef != null ? String(body.subjectRef) : null,
+              String(body.purpose ?? "meta_field"),
+              String(body.providerKind ?? "local"),
+              String(body.providerRef ?? ""),
+              String(body.kekVersion ?? "v1"),
+              String(body.wrappedKeyB64 ?? ""),
+            ],
+          );
+          return { dataKey: result.rows[0] ?? null };
+        }
+        case "data_key.get": {
+          const result = await client.query(
+            `SELECT data_key_id, subject_ref, purpose, provider_kind, provider_ref, kek_version, wrapped_key_b64, status
+             FROM portal.sp_session_data_key_get($1, $2)`,
+            [sessionToken, String(body.dataKeyId ?? "")],
+          );
+          return { dataKey: result.rows[0] ?? null };
+        }
+        case "data_key.rewrap": {
+          await client.query(
+            `SELECT portal.sp_session_data_key_rewrap($1, $2, $3, $4)`,
+            [
+              sessionToken,
+              String(body.dataKeyId ?? ""),
+              String(body.newKekVersion ?? ""),
+              String(body.newWrappedKeyB64 ?? ""),
+            ],
+          );
+          return { rewrapped: true };
+        }
+        case "data_key.destroy": {
+          const result = await client.query(
+            `SELECT portal.sp_session_data_key_destroy($1, $2, $3) AS destroyed`,
+            [sessionToken, String(body.dataKeyId ?? ""), String(body.reason ?? "manual key destruction")],
+          );
+          return { destroyed: Boolean(result.rows[0]?.destroyed) };
+        }
+        case "credential.rotate": {
+          const result = await client.query(
+            `SELECT portal.sp_session_credential_rotate($1, $2, $3, $4, $5, $6::jsonb, $7) AS id`,
+            [
+              sessionToken,
+              String(body.credentialName ?? ""),
+              String(body.newVersion ?? "2"),
+              String(body.provider ?? "s3"),
+              String(body.authMode ?? "credential_ref"),
+              JSON.stringify(body.newCiphertextJson ?? {}),
+              String(body.newDataKeyId ?? ""),
+            ],
+          );
+          return { id: Number(result.rows[0]?.id) };
+        }
+        case "retention.purge_objects": {
+          const ids = Array.isArray(body.objIds) ? body.objIds.map(Number) : [];
+          const result = await client.query(
+            `SELECT obj_id, purged, reason
+             FROM portal.sp_session_purge_expired_objects($1, $2::int, $3::int[], $4)`,
+            [
+              sessionToken,
+              Number(body.policyObjId),
+              ids,
+              body.reason != null ? String(body.reason) : null,
+            ],
+          );
+          return { results: result.rows };
+        }
+        case "retention.shred_subject": {
+          const result = await client.query(
+            `SELECT data_key_id, shred_id, shredded_at_utc
+             FROM portal.sp_session_shred_subject($1, $2, $3::int, $4)`,
+            [
+              sessionToken,
+              String(body.subjectRef ?? ""),
+              body.policyObjId != null ? Number(body.policyObjId) : null,
+              String(body.reason ?? "subject erasure"),
+            ],
+          );
+          return { shredded: result.rows };
+        }
+        case "ledger_anchor.record": {
+          const result = await client.query(
+            `SELECT anchor_id, checkpoint_hash_sha256, taken_at_utc
+             FROM portal.sp_session_ledger_anchor_record($1, $2, $3, $4)`,
+            [
+              sessionToken,
+              String(body.targetName ?? "default"),
+              String(body.targetKind ?? "object_storage_worm"),
+              body.externalReceipt != null ? String(body.externalReceipt) : null,
+            ],
+          );
+          return { anchor: result.rows[0] ?? null };
+        }
+        case "ledger_anchor.compare": {
+          const result = await client.query(
+            `SELECT ledger_name, anchored_seq, anchored_hash_hex, current_hash_at_seq_hex, status
+             FROM portal.sp_session_ledger_anchor_compare($1, $2::bigint)`,
+            [sessionToken, Number(body.anchorId)],
+          );
+          return { comparisons: result.rows };
+        }
+        case "ledger_anchor.check_missed": {
+          const result = await client.query(
+            `SELECT is_overdue, last_anchor_id, last_taken_at_utc, hours_since_last
+             FROM portal.sp_session_ledger_anchor_check_missed($1, $2::int)`,
+            [sessionToken, body.maxAgeHours != null ? Number(body.maxAgeHours) : 24],
+          );
+          return { status: result.rows[0] ?? null };
+        }
         default:
           throw new Error("unknown security action");
       }

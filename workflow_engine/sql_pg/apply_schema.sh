@@ -162,6 +162,9 @@ SCRIPTS=(
   platform_access_audit.sql
   platform_break_glass.sql
   platform_security_incident.sql
+  platform_key_management.sql
+  platform_retention_shredding.sql
+  platform_ledger_anchors.sql
   database_gateway_roles.sql
 )
 
