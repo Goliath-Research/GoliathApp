@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 import subprocess
 import uuid
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,17 @@ def _fetch_scalar(cur: psycopg.Cursor[Any]) -> Any:
     row = cur.fetchone()
     assert row is not None, "query returned no row"
     return row[0]
+
+
+@contextmanager
+def _raises_semantic(sqlstate: str, match: str) -> Generator[None, None, None]:
+    """Expect a portal.fn_semantic_raise error: custom SQLSTATE (GSnnn) plus message text.
+
+    psycopg maps unknown SQLSTATEs such as GS403 to psycopg.DatabaseError, not RaiseException.
+    """
+    with pytest.raises(psycopg.Error, match=match) as exc_info:
+        yield
+    assert exc_info.value.sqlstate == sqlstate, (exc_info.value.sqlstate, str(exc_info.value))
 
 
 def _pg_env() -> dict[str, str]:
@@ -122,7 +135,7 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
                VALUES (%s, %s, 'SCOPED', %s, true, now())""",
             (admin_user, sec_role, scope_id),
         )
-        tok = open_session_token(psql, admin_user, scope_id=scope_id)
+        tok = open_session_token(psql, admin_user, scope_id=scope_id, role_id=sec_role)
 
         # W11/W12: Register subject DEK & enforce restricted field ciphertext trigger
         entity_cls = int(
@@ -144,7 +157,7 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
         )
 
         # Plaintext write to restricted field must be refused
-        with pytest.raises(psycopg.errors.RaiseException):
+        with _raises_semantic("GS400", "restricted field SecretId must store AES-256-GCM ciphertext envelope"):
             conn.execute(
                 "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
                 (tok, subj_cls, '{"SecretId":"PLAINTEXT-SSN-123"}'),
@@ -234,17 +247,20 @@ def test_w11_to_w15_end_to_end(phase2_db: tuple[dict[str, str], str]) -> None:
             "SELECT status FROM portal.sp_session_ledger_anchor_compare(%s, %s)",
             (tok, anchor_id),
         ).fetchall()
-        assert all(str(r[0]) == "MATCH" for r in comp_ok)
+        assert comp_ok and all(str(r[0]) == "MATCH" for r in comp_ok)
 
-        # Tamper shred_ledger row hash directly after disabling triggers, then verify Compare detects it
-        conn.execute("ALTER TABLE portal.shred_ledger DISABLE TRIGGER ALL")
-        conn.execute(
-            "UPDATE portal.shred_ledger SET row_hash = decode(repeat('00', 32), 'hex') WHERE data_key_id = %s",
-            (dek_id,),
-        )
-        conn.execute("ALTER TABLE portal.shred_ledger ENABLE TRIGGER ALL")
-        comp_bad = conn.execute(
-            "SELECT ledger_name, status FROM portal.sp_session_ledger_anchor_compare(%s, %s) WHERE ledger_name = 'portal.shred_ledger'",
-            (tok, anchor_id),
-        ).fetchone()
-        assert comp_bad is not None and comp_bad[1] in ("REWRITTEN", "CHAIN_BROKEN")
+        # Tamper shred_ledger row hash directly after disabling triggers, then verify Compare detects it.
+        # Rolled back afterwards (as in test_platform_history_ledger.py) so the shared test DB keeps a valid chain.
+        with conn.transaction(force_rollback=True):
+            conn.execute("ALTER TABLE portal.shred_ledger DISABLE TRIGGER ALL")
+            conn.execute(
+                "UPDATE portal.shred_ledger SET row_hash = decode(repeat('00', 32), 'hex') WHERE data_key_id = %s",
+                (dek_id,),
+            )
+            conn.execute("ALTER TABLE portal.shred_ledger ENABLE TRIGGER ALL")
+            comp_bad = conn.execute(
+                "SELECT ledger_name, status FROM portal.sp_session_ledger_anchor_compare(%s, %s) WHERE ledger_name = 'portal.shred_ledger'",
+                (tok, anchor_id),
+            ).fetchone()
+            assert comp_bad is not None and comp_bad[1] in ("REWRITTEN", "CHAIN_BROKEN")
+        assert conn.execute("SELECT * FROM portal.fn_ledger_verify_all()").fetchall() == []

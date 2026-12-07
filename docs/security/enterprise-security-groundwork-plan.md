@@ -494,7 +494,7 @@ Vendor BAA availability, as reported by the input audit from the vendors' offici
   - **W12:** Enforces AES-256-GCM `$goliath_enc=v1` ciphertext envelopes for `restricted` Meta fields via trigger on `"Meta"."ObjValues"`, keyed blind indexes in `portal.restricted_blind_index`, and migration detection of plaintext rows (`sp_session_find_unencrypted_restricted_rows`).
   - **W13:** `cfg.credential` ciphertext columns (`secret_ciphertext_json`, `data_key_id`), step-up credential rotation (`sp_session_credential_rotate`), and secret-free `workflow_engine/cfg/storage_expand.py` output (`credential_ref` + `auditRequired: true`).
   - **W14:** `workflow_engine/sql_pg/platform_retention_shredding.sql` adds `PurgeExpiredObjects` and `ShredSubject`, registered append-only `portal.shred_ledger`, and `sp_replay_shred_ledger()` for backup restores without breaking ledger hash chains.
-  - **W15:** `workflow_engine/sql_pg/platform_ledger_anchors.sql` and `goliath_app/security/anchoring.py` model `platform/LedgerAnchorTarget` / `platform/LedgerAnchor`, compute SHA-256 ledger checkpoints, detect chain rewrites against stored anchors, and flag overdue anchor cadences.
+  - **W15:** `workflow_engine/sql_pg/platform_ledger_anchors.sql` and `goliath_app/security/anchoring.py` model `platform/LedgerAnchorTarget` / `platform/LedgerAnchor`, compute SHA-256 ledger checkpoints, detect chain rewrites against stored anchors, and flag overdue anchor cadences. The `portal.sp_session_ledger_anchor_*` procs are schema owner only (revoked from `goliath_portal` and `PUBLIC` in `database_gateway_roles.sql`), so anchoring runs as an operator task; the web portal has no anchor action.
 
 ## Related docs
 
