@@ -1,6 +1,8 @@
 # Enterprise security groundwork plan
 
-**Status:** plan only. Nothing on this page is implemented yet unless the *Current state* section says so.
+**Status:** plan, partly implemented. Phase 0 landed on `main` in `322e95d` (W1 only in part) and Phase 1
+work in `26831cc`; see [Rollout status](#rollout-status). The *Current state* section still describes
+`main` at `383b469`, except where a row says it was updated.
 **Written:** 2026-12-07 (UTC), against `main` at `383b469`. Every citation below was re-checked against
 that commit.
 
@@ -10,7 +12,7 @@ safeguards of the HIPAA Security Rule (45 CFR 164.312) and common enterprise exp
 re-architecting.
 
 **What this plan does not decide.** Whether any child app will ever store protected health information
-(PHI) is an open owner decision (see [Open decisions](#6-open-decisions-for-the-owner)). Every work item
+(PHI) is an open owner decision (see [Open decisions](#6-owner-decisions-and-implementation-status)). Every work item
 below is useful either way: for a child app that never holds PHI it is ordinary enterprise hardening; for
 one that does, it is the platform half of the safeguards. The plan stays generic: it names no child app,
 no domain tables and no domain data.
@@ -59,7 +61,7 @@ either way.
 | **(c)(1) Integrity** | Ledger guards refuse UPDATE, TRUNCATE and unauthorized DELETE; authorized purges leave tombstones so the chain still verifies (`workflow_engine/sql_pg/platform_history_ledger.sql:5-8,41-58,144-176`). `portal.fn_ledger_verify` / `fn_ledger_verify_all` recompute chains. | A database owner can disable triggers. The threat model already says to store `fn_ledger_checkpoint()` output outside the database (`docs/history-and-audit.md:95-99`), but nothing automates it. |
 | (c)(2) Mechanism to authenticate ePHI — A | Hash chains per ledger; `platform/ElectronicSignature` binds signer, meaning, time and a SHA-256 content hash to a record, requires re-authentication within 300 s, and signed records cannot be deleted or purged (`workflow_engine/sql_pg/platform_electronic_signatures.sql:1-15,312`). | Portal signing screens not built (`docs/history-and-audit.md:260-261`). |
 | **(d) Person or entity authentication** — R | OIDC authorization code with PKCE S256, state and nonce (`apps/platform-host/src/server/auth/oidc.ts:11-21,31-36`). Portal and worker tokens are stored as SHA-256 hashes (`workflow_engine/sql_pg/portal_session_api.sql:97-102`, `workflow_engine/sql_pg/wf_worker_session_api.sql:186-187`). Workers: enrollment token + bearer session + enrolled source IP, locked after 3 failures (`workflow_engine/sql_pg/wf_worker_session_api.sql:189-210,287-297`, `workflow_engine/sql_pg/rbac_session_tokens.sql:61`). Dev login refused in production unless the E2E flag is set (`apps/platform-host/src/server/portal/env.ts:20-32`). | No MFA assurance: `amr` / `acr` are neither read nor stored (`apps/platform-host/src/server/auth/oidc.ts:37-58`). No step-up except the signature re-auth window. |
-| **(e)(1) Transmission security** | Every Python database client requires `sslmode=verify-full` or `verify-ca` and refuses anything weaker (`goliath_worker/pg_tls.py:10-49`, `workflow_engine/rest/connection.py:44-75`, `docs/platform.md:43-45`); CI runs PostgreSQL with TLS and clients on `verify-full` (`.github/workflows/pr.yml`). Session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` in production (`apps/platform-host/src/server/session/cookies.ts:11-32`). | Platform-host database connections default to `sslmode=prefer` (`apps/platform-host/src/server/product/portal-db.ts:36`). Worker client defaults to `http://` and accepts any scheme (`goliath_worker/platform_env.py:95-97`). No HSTS. |
+| **(e)(1) Transmission security** | Every Python database client requires `sslmode=verify-full` or `verify-ca` and refuses anything weaker (`goliath_worker/pg_tls.py:10-49`, `workflow_engine/rest/connection.py:44-75`, `docs/platform.md:43-45`); CI runs PostgreSQL with TLS and clients on `verify-full` (`.github/workflows/pr.yml`). Session cookie is `HttpOnly`, `SameSite=Lax`, `Secure` in production (`apps/platform-host/src/server/session/cookies.ts:11-32`). | Updated for `322e95d`: the platform host now defaults to `sslmode=verify-full` and refuses weaker modes, including in override URLs (`apps/platform-host/src/server/product/pg-tls.ts`); the worker client requires `https://` except loopback with `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1` (`goliath_worker/platform_env.py`); HSTS is sent in production (`apps/platform-host/src/server/http/security-headers.ts`). Still open: the gateway serves plain HTTP on loopback, and the TLS terminator expected in front of it is not documented. |
 | (e)(2)(i) Integrity controls — A | TLS where used; hash chains for stored history. | Same as (e)(1). |
 | (e)(2)(ii) Encryption — A | As (e)(1). | Same as (e)(1). |
 
@@ -459,23 +461,25 @@ Vendor BAA availability, as reported by the input audit from the vendors' offici
 
 ## 6. Owner decisions and implementation status
 
-| # | Decision | Resolution / Status | Affects |
-|---|----------|---------------------|---------|
-| D1 | **PHI scope for child apps.** | **Resolved:** At least one child app will require HIPAA compliance; implement all phases W1–W19 plus generic cloud-storage access auditing (`portal.storage_access_audit`). | Order and scope of W1–W19 |
-| D2 | MFA assurance mode per identity provider | **Resolved:** Allow `token_claims` (preferred) and `idp_policy_attested` (flagged weaker in assurance reports). | W6 |
+| # | Decision | Options / status | Affects |
+|---|----------|------------------|---------|
+| D1 | **PHI scope for child apps.** Will any child app hold PHI, and if so which, and in which environments? | **Open: the owner chose to decide later** (2026-12-07). Options: (a) No child app holds PHI: phases 0–1 and W19 are enterprise hardening; (b) one or more will: all phases before any PHI, plus section 4 and section 5; (c) decide later: phases 0–1 now, design phase 2 so it can land before the first PHI | Order and urgency of everything |
+| D2 | MFA assurance mode per identity provider | Open. Options: token claims only / allow provider-policy attestation | W6 |
 | D3 | Break-glass maximum duration and review period | Open for Phase 1 tuning (for example 4 h / 24 h). | W9 |
-| D4 | Data-key granularity | **Resolved:** Per-subject data keys wrapped by a key provider. | W12, W14 |
-| D5 | Key provider for production | **Resolved:** Local development/CI `KeyProvider` plus Azure Key Vault `KeyProvider` for production. | W11 |
+| D4 | Data-key granularity | Open. Options: per subject / per object / per tenant | W12, W14 |
+| D5 | Key provider for production | Open. The provider stays pluggable behind a `KeyProvider` interface; Azure Key Vault is excluded (owner rule: no Azure resources). Options: another key management service / hardware module | W11 |
 | D6 | Recovery-point and recovery-time objectives; backup retention period | Open for Phase 4 runbook parameterization. | W19, W14 |
-| D7 | `GATEWAY_REQUIRE_ENTRA` | **Resolved & Implemented (W5):** Removed; gateway fails closed at startup if set. | W5 |
+| D7 | `GATEWAY_REQUIRE_ENTRA` | Implemented in `322e95d` (`GATEWAY_REQUIRE_ENTRA` removed; setting it refuses startup), pending owner confirmation. | W5 |
 | D8 | External anchor target | Open for Phase 2 selection (retention-locked object storage / timestamp authority / git). | W15 |
-| D9 | Read-audit volume trade-off | **Resolved:** Audit `AuditReads` classes plus all generic cloud-storage accesses (`read`, `write`, `list`, `delete`, `presign`) in `portal.storage_access_audit` (Phase 1/2). | W8, W13 |
+| D9 | Read-audit volume trade-off | Open. Options: every read / sensitive classes only | W8 |
 
 ### Rollout status
 
-- **Phase 0 (W1–W5) implemented:**
+- **Phase 0 (W1–W5), `322e95d`:** W2–W5 implemented; W1 partial.
   - **W1:** `.github/dependabot.yml`, `.github/security-exceptions.json`, `scripts/ci/security_audit.py`, and `.github/workflows/security.yml` validate time-bounded UTC exceptions and enforce pip/npm vulnerability checks.
+    **Partial.** Still missing: CodeQL, a CycloneDX SBOM per release, a Dependabot ignore rule for Next.js major upgrades, and an audit on every PR (on pull requests the audit runs only when dependency files change; it also runs weekly and on demand). `npm audit` runs with `--omit=dev`.
   - **W2:** `apps/platform-host` emits baseline security headers, per-request nonce CSP (report-only by default, `GOLIATH_PLATFORM_HOST_CSP_ENFORCE=1` opt-in), HSTS in production, and `no-store` cache headers on `/app`, `/api`, and `/login`.
+    CSP is still report-only (W2 asks for enforcement after one release, with the E2E suite passing under it), and the E2E header checks cover only `/api/health`, not `/login` or `/app`.
   - **W3:** `apps/platform-host` PostgreSQL connections default to `sslmode=verify-full`, refuse unverified modes (`disable`, `allow`, `prefer`, `require`), and wire `PGSSLROOTCERT` / `sslrootcert` CA bundles into `pg.Pool`.
   - **W4:** `goliath_worker` defaults `resolve_api_base` to `https://localhost:8080/v1` and rejects non-HTTPS gateway URLs unless loopback `http://` is explicitly enabled via `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1`.
   - **W5:** `workflow_engine/rest/auth.py` removes `GATEWAY_REQUIRE_ENTRA` (failing closed at startup if set) and fails closed when `GATEWAY_WORKER_IP_BIND` or `GATEWAY_REQUIRE_ARC_ATTEST` is enabled without populated cluster security metadata.
