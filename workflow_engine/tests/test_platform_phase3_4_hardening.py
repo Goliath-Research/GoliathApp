@@ -7,6 +7,7 @@ import os
 import subprocess
 import uuid
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
@@ -19,6 +20,13 @@ from workflow_engine.tests.pg_require_ci import require_postgres_reachable, requ
 
 SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
 APPLY_SH = SQL_PG / "apply_schema.sh"
+
+
+def _fetch_scalar(cur: psycopg.Cursor[Any]) -> Any:
+    """First column of the single row a query must return; fails the test if there is no row."""
+    row = cur.fetchone()
+    assert row is not None, "query returned no row"
+    return row[0]
 
 
 def _pg_env() -> dict[str, str]:
@@ -76,7 +84,7 @@ def test_w16_w17_w18_w19_postgres(phase3_db: tuple[dict[str, str], str]) -> None
 
     with psycopg.connect(conninfo, autocommit=True) as conn:
         # W16: Sanitize worker error catalog
-        assert conn.execute("SELECT wf.fn_sanitize_worker_error(-1, 'timeout=30s')").fetchone()[0] == "Task execution failed [timeout=30s]"  # type: ignore[index]
+        assert _fetch_scalar(conn.execute("SELECT wf.fn_sanitize_worker_error(-1, 'timeout=30s')")) == "Task execution failed [timeout=30s]"
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             conn.execute("SELECT wf.fn_sanitize_worker_error(-999999, 'unknown code')")
         with pytest.raises(psycopg.errors.InvalidParameterValue):
@@ -86,7 +94,7 @@ def test_w16_w17_w18_w19_postgres(phase3_db: tuple[dict[str, str], str]) -> None
         act_name = f"test.closed_{suffix}"
         dt_name = f"test/ClosedOut_{suffix}"
         dt_id = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO wf.data_type (name, version, status, kind, schema_json, content_hash)
                    VALUES (%s, '1', 'published', 'object', %s::jsonb, 'h')
                    RETURNING id""",
@@ -94,20 +102,20 @@ def test_w16_w17_w18_w19_postgres(phase3_db: tuple[dict[str, str], str]) -> None
                     dt_name,
                     '{"type":"object","additionalProperties":false,"required":["status"],"properties":{"status":{"type":"string","enum":["OK","WARN"]}}}',
                 ),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         act_id = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO wf.workflow_action (action_name, capability, output_type_id)
                    VALUES (%s, 'cap-test', %s) RETURNING id""",
                 (act_name, dt_id),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
-        wf_def = int(conn.execute("""INSERT INTO wf.workflow_def (name) VALUES (%s) RETURNING id""", (f"wf_{suffix}",)).fetchone()[0])  # type: ignore[index]
-        wf_ver = int(conn.execute("""INSERT INTO wf.workflow_version (workflow_def_id, version_major, version_minor, status, is_active) VALUES (%s, 1, 0, 'PUBLISHED', true) RETURNING id""", (wf_def,)).fetchone()[0])  # type: ignore[index]
-        wn_id = int(conn.execute("""INSERT INTO wf.workflow_node (workflow_version_id, node_key, node_type, workflow_action_id) VALUES (%s, 'n1', 'ACTION', %s) RETURNING id""", (wf_ver, act_id)).fetchone()[0])  # type: ignore[index]
-        wi_id = int(conn.execute("""INSERT INTO wf.workflow_instance (workflow_version_id, status) VALUES (%s, 'RUNNING') RETURNING id""", (wf_ver,)).fetchone()[0])  # type: ignore[index]
-        ne_id = int(conn.execute("""INSERT INTO wf.node_execution (workflow_instance_id, workflow_node_id, status, attempt_no) VALUES (%s, %s, 'RUNNING', 1) RETURNING id""", (wi_id, wn_id)).fetchone()[0])  # type: ignore[index]
+        wf_def = int(_fetch_scalar(conn.execute("""INSERT INTO wf.workflow_def (name) VALUES (%s) RETURNING id""", (f"wf_{suffix}",))))
+        wf_ver = int(_fetch_scalar(conn.execute("""INSERT INTO wf.workflow_version (workflow_def_id, version_major, version_minor, is_active) VALUES (%s, 1, 0, true) RETURNING id""", (wf_def,))))
+        wn_id = int(_fetch_scalar(conn.execute("""INSERT INTO wf.workflow_node (workflow_version_id, node_key, node_type, workflow_action_id) VALUES (%s, 'n1', 'ACTION', %s) RETURNING id""", (wf_ver, act_id))))
+        wi_id = int(_fetch_scalar(conn.execute("""INSERT INTO wf.workflow_instance (workflow_version_id, status) VALUES (%s, 'RUNNING') RETURNING id""", (wf_ver,))))
+        ne_id = int(_fetch_scalar(conn.execute("""INSERT INTO wf.node_execution (workflow_instance_id, workflow_node_id, status, attempt_no) VALUES (%s, %s, 'RUNNING', 1) RETURNING id""", (wi_id, wn_id))))
 
         with pytest.raises(psycopg.errors.InvalidParameterValue):
             conn.execute(
@@ -119,10 +127,10 @@ def test_w16_w17_w18_w19_postgres(phase3_db: tuple[dict[str, str], str]) -> None
         # W18: Single-use and expired enrollments refused
         c_key = f"cluster-{suffix}"
         c_id = int(
-            conn.execute(
-                """INSERT INTO wf.cluster (cluster_key, display_name, status) VALUES (%s, %s, 'ACTIVE') RETURNING id""",
+            _fetch_scalar(conn.execute(
+                """INSERT INTO wf.cluster (cluster_key, name, status) VALUES (%s, %s, 'ACTIVE') RETURNING id""",
                 (c_key, c_key),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         w_key = f"worker-{suffix}"
         tok_hex = hashlib.sha256(b"enroll-secret").hexdigest()
@@ -144,17 +152,17 @@ def test_w16_w17_w18_w19_postgres(phase3_db: tuple[dict[str, str], str]) -> None
 
         # W19: RestoreDrill recording
         admin_user = int(
-            conn.execute(
+            _fetch_scalar(conn.execute(
                 """INSERT INTO "RBAC"."Users" ("FullName", email, "Active")
                    VALUES (%s, %s, 1) RETURNING "ID" """,
                 (f"Drill Admin {suffix}", f"p3-{suffix}@test.example"),
-            ).fetchone()[0]  # type: ignore[index]
+            ))
         )
         org_row = conn.execute("SELECT * FROM portal.sp_organization_create(%s)", (f"Phase3Org-{suffix}",)).fetchone()
         assert org_row is not None
         org_id, scope_id = int(org_row[0]), int(org_row[1])
         grant_organization_admin(psql, org_id, admin_user)
-        sec_role = int(conn.execute("""INSERT INTO "RBAC"."Roles" ("Name", "BypassScope") VALUES (%s, false) RETURNING "ID" """, (f"p3_sec_{suffix}",)).fetchone()[0])  # type: ignore[index]
+        sec_role = int(_fetch_scalar(conn.execute("""INSERT INTO "RBAC"."Roles" ("Name", "BypassScope") VALUES (%s, false) RETURNING "ID" """, (f"p3_sec_{suffix}",))))
         conn.execute(
             """INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
                SELECT %s, p."ID" FROM "RBAC"."Permissions" p WHERE p."Name" = 'platform.security.admin' ON CONFLICT DO NOTHING""",
@@ -165,7 +173,7 @@ def test_w16_w17_w18_w19_postgres(phase3_db: tuple[dict[str, str], str]) -> None
                VALUES (%s, %s, 'SCOPED', %s, true, now())""",
             (admin_user, sec_role, scope_id),
         )
-        tok = open_session_token(psql, admin_user, scope_id=scope_id)
+        tok = open_session_token(psql, admin_user, scope_id=scope_id, role_id=sec_role)
 
         drill = conn.execute(
             """SELECT drill_obj_id FROM portal.sp_session_restore_drill_record(
