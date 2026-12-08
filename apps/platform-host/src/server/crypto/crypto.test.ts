@@ -136,3 +136,68 @@ describe("Phase 2 crypto (W11, W12, W14)", () => {
     expect(h1).toHaveLength(64);
   });
 });
+
+describe("pluggable key providers (GP-32 B)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function fakeBao() {
+    let version = 1;
+    const calls: Array<{ url: string; body: any; headers: Record<string, string> }> = [];
+    const impl = (async (url: string | URL | Request, init?: RequestInit) => {
+      const path = String(url).split("/v1/")[1];
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url: path, body, headers: (init?.headers ?? {}) as Record<string, string> });
+      const json = (status: number, doc: unknown) => new Response(JSON.stringify(doc), { status });
+      if (path === "auth/approle/login") return json(200, { auth: { client_token: "tok", lease_duration: 3600 } });
+      if (path.startsWith("transit/encrypt/")) return json(200, { data: { ciphertext: `vault:v${version}:${body.plaintext}` } });
+      if (path.startsWith("transit/decrypt/")) return json(200, { data: { plaintext: body.ciphertext.split(":")[2] } });
+      if (path.endsWith("/rotate")) {
+        version += 1;
+        return new Response(null, { status: 204 });
+      }
+      if (path.startsWith("transit/keys/")) return json(200, { data: { latest_version: version } });
+      return json(404, { errors: [] });
+    }) as typeof fetch;
+    return { impl, calls };
+  }
+
+  it("defaults to openbao and refuses local in production", async () => {
+    const { keyProviderFromEnv, keyProviderKinds, registerKeyProvider } = await import("./key-provider-registry");
+    expect(keyProviderKinds().openbao.productionAllowed).toBe(true);
+    expect(keyProviderKinds().local.productionAllowed).toBe(false);
+    expect(() => keyProviderFromEnv({})).toThrow(/GOLIATH_OPENBAO_ADDR/);
+    vi.stubEnv("GOLIATH_ENV", "production");
+    expect(() => keyProviderFromEnv({ GOLIATH_KEY_PROVIDER: "local", GOLIATH_LOCAL_KEK_FILE: "/x" })).toThrow(
+      /not allowed in production/,
+    );
+    expect(() => registerKeyProvider("local", () => { throw new Error(); }, { productionAllowed: true, replace: true })).toThrow(
+      /never be allowed in production/,
+    );
+  });
+
+  it("wraps with Transit, binds AAD, tracks versions and rotates", async () => {
+    const { OpenBaoTransitKeyProvider, ciphertextVersion } = await import("./openbao-key-provider");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goliath-bao-"));
+    const sid = path.join(dir, "sid");
+    fs.writeFileSync(sid, "secret-id", { mode: 0o600 });
+    const { impl, calls } = fakeBao();
+    expect(() => new OpenBaoTransitKeyProvider({ addr: "http://bao:8200", roleId: "r", secretIdFile: sid })).toThrow(/https/);
+    const kp = new OpenBaoTransitKeyProvider({ addr: "https://bao:8200", roleId: "r", secretIdFile: sid, namespace: "goliath", fetchImpl: impl });
+    const dek = randomBytes(32);
+    const wrapped = await kp.wrapKey(dek, Buffer.from("dk-1"));
+    expect(wrapped.kekVersion).toBe("v1");
+    expect(ciphertextVersion(wrapped.wrappedKeyB64)).toBe("v1");
+    const enc = calls.find((c) => c.url.startsWith("transit/encrypt/"));
+    expect(enc?.body.associated_data).toBe(Buffer.from("dk-1").toString("base64"));
+    expect(enc?.headers["X-Vault-Namespace"]).toBe("goliath");
+    expect((await kp.unwrapKey(wrapped.wrappedKeyB64, "v1", "dk-1", Buffer.from("dk-1"))).equals(dek)).toBe(true);
+    await expect(kp.unwrapKey(wrapped.wrappedKeyB64, "v2")).rejects.toThrow(/does not match/);
+    expect(await kp.rotateKek()).toBe("v2");
+    const moved = await kp.rewrapKey(wrapped.wrappedKeyB64, "v1", "dk-1", Buffer.from("dk-1"));
+    expect(moved.kekVersion).toBe("v2");
+    await kp.destroyKey("dk-1");
+    await expect(kp.unwrapKey(moved.wrappedKeyB64, "v2", "dk-1")).rejects.toThrow(DestroyedKeyError);
+  });
+});

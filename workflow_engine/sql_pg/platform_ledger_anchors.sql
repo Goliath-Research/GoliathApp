@@ -44,7 +44,7 @@ BEGIN
     SELECT v_target, f.name, f.type_id, f.req, f.descr
     FROM (VALUES
       ('Label', v_text, true, 'Display label'),
-      ('TargetKind', v_text, true, 'object_storage_worm, timestamp_authority, or git_repository'),
+      ('TargetKind', v_text, true, 'Registered portal.ledger_anchor_target_kind (object_storage_worm, timestamp_authority, git_repository, openbao_kv)'),
       ('TargetUri', v_text, true, 'External anchor destination URI'),
       ('CredentialName', v_text, false, 'Optional stored cfg.credential name'),
       ('ScheduleIntervalHours', v_int, true, 'Maximum hours between anchors (default 24)'),
@@ -94,10 +94,45 @@ CREATE TABLE IF NOT EXISTS portal.ledger_anchor (
   checkpoint_snapshot jsonb NOT NULL,
   external_receipt text NULL,
   actor_user_id integer NULL,
-  taken_at_utc timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT "CK_portal_ledger_anchor_target_kind"
-    CHECK (target_kind IN ('object_storage_worm', 'timestamp_authority', 'git_repository'))
+  taken_at_utc timestamptz NOT NULL DEFAULT now()
 );
+
+-- Anchor destinations are a registry (GP-32 B adds openbao_kv: anchors kept in OpenBao
+-- KV v2, outside the database). Deployments register their own kinds.
+CREATE TABLE IF NOT EXISTS portal.ledger_anchor_target_kind (
+  kind text PRIMARY KEY,
+  description text NULL,
+  registered_by text NOT NULL DEFAULT 'platform',
+  created_at_utc timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_portal_latk_kind CHECK (kind ~ '^[a-z][a-z0-9_]{1,62}$')
+);
+
+REVOKE ALL ON portal.ledger_anchor_target_kind FROM PUBLIC;
+
+INSERT INTO portal.ledger_anchor_target_kind (kind, description)
+VALUES
+  ('object_storage_worm', 'WORM object storage'),
+  ('timestamp_authority', 'RFC 3161 timestamp authority'),
+  ('git_repository', 'Signed git repository'),
+  ('openbao_kv', 'OpenBao KV v2, create-only path outside the database')
+ON CONFLICT (kind) DO NOTHING;
+
+DO $anchor_kind_upgrade$
+BEGIN
+  INSERT INTO portal.ledger_anchor_target_kind (kind, description, registered_by)
+  SELECT DISTINCT la.target_kind, 'registered from existing anchors', 'migration'
+  FROM portal.ledger_anchor la
+  WHERE la.target_kind ~ '^[a-z][a-z0-9_]{1,62}$'
+  ON CONFLICT (kind) DO NOTHING;
+
+  ALTER TABLE portal.ledger_anchor DROP CONSTRAINT IF EXISTS "CK_portal_ledger_anchor_target_kind";
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_portal_ledger_anchor_target_kind') THEN
+    ALTER TABLE portal.ledger_anchor
+      ADD CONSTRAINT fk_portal_ledger_anchor_target_kind
+      FOREIGN KEY (target_kind) REFERENCES portal.ledger_anchor_target_kind (kind);
+  END IF;
+END
+$anchor_kind_upgrade$;
 
 CREATE INDEX IF NOT EXISTS "IX_portal_ledger_anchor_time"
   ON portal.ledger_anchor (taken_at_utc DESC);
@@ -186,7 +221,7 @@ DECLARE
 BEGIN
   SELECT * INTO v_ctx FROM portal.fn_session_security_admin_require(p_session_token, NULL) LIMIT 1;
 
-  IF v_kind NOT IN ('object_storage_worm', 'timestamp_authority', 'git_repository') THEN
+  IF NOT EXISTS (SELECT 1 FROM portal.ledger_anchor_target_kind k WHERE k.kind = v_kind) THEN
     PERFORM portal.fn_semantic_raise('GS400', 'invalid ledger anchor target_kind');
   END IF;
 

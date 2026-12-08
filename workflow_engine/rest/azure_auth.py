@@ -27,11 +27,11 @@ _cache: Optional[_CachedToken] = None
 
 def _fetch_access_token() -> _CachedToken:
     try:
-        from azure.identity import DefaultAzureCredential
+        from azure.identity import DefaultAzureCredential  # type: ignore[import-not-found]
     except ImportError as exc:
         raise RuntimeError(
             "azure-identity is required when WF_USE_MANAGED_IDENTITY=1 "
-            "(pip install goliath-gateway with azure-identity)"
+            "(pip install 'goliath-gateway[azure]')"
         ) from exc
 
     client_id = os.environ.get("AZURE_CLIENT_ID", "").strip() or None

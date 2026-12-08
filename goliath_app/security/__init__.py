@@ -1,4 +1,4 @@
-"""Platform security primitives: KeyProvider (W11), envelope encryption (W12), anchoring (W15)."""
+"""Platform security primitives: pluggable key/secret providers (OpenBao default), envelope encryption, anchoring."""
 
 from .anchoring import AnchorComparison, compute_checkpoint_hash, compare_checkpoint_against_anchor
 from .envelope import (
@@ -20,9 +20,39 @@ from .key_providers import (
     KeyProviderSecurityError,
     LocalKeyProvider,
     WrappedKeyResult,
+    is_production_env,
+)
+from .providers import (
+    DEFAULT_PROVIDER_KIND,
+    DatabaseCredential,
+    IssuedSecret,
+    LocalSecretProvider,
+    SecretProvider,
+    SecretProviderError,
+    enforce_provider_policy,
+    key_provider_from_env,
+    key_provider_kinds,
+    register_key_provider,
+    register_secret_provider,
+    secret_provider_from_env,
+    secret_provider_kinds,
 )
 
 __all__ = [
+    "DEFAULT_PROVIDER_KIND",
+    "DatabaseCredential",
+    "IssuedSecret",
+    "LocalSecretProvider",
+    "SecretProvider",
+    "SecretProviderError",
+    "enforce_provider_policy",
+    "is_production_env",
+    "key_provider_from_env",
+    "key_provider_kinds",
+    "register_key_provider",
+    "register_secret_provider",
+    "secret_provider_from_env",
+    "secret_provider_kinds",
     "AnchorComparison",
     "AzureKeyVaultKeyProvider",
     "DestroyedKeyError",

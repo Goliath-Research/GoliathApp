@@ -1,6 +1,6 @@
 {
   "contract": "goliathapp-security",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "policy": "docs/compatibility-and-inheritance.md",
   "features": {
     "access_ledger": {
@@ -489,6 +489,41 @@
         }
       ]
     },
+    "issued_database_logins": {
+      "description": "The gateway and workers connect with short-lived database logins issued by the secret provider, and production refuses superuser or schema-owner logins.",
+      "since": "1.1.0",
+      "checks": [
+        {
+          "id": "owner_refusal",
+          "type": "source_contains",
+          "path": "goliath_app/security/db_credentials.py",
+          "pattern": "def enforce_non_owner_login"
+        },
+        {
+          "id": "gateway_pool_check",
+          "type": "source_contains",
+          "path": "workflow_engine/rest/db/postgres.py",
+          "pattern": "configure=_check_login"
+        },
+        {
+          "id": "worker_check",
+          "type": "source_contains",
+          "path": "goliath_worker/postgres_wake.py",
+          "pattern": "enforce_non_owner_login"
+        },
+        {
+          "id": "issuer_role_sql",
+          "type": "file_exists",
+          "path": "deploy/openbao/postgres_issuer_role.sql"
+        },
+        {
+          "id": "issued_login_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_openbao_vault_integration.py",
+          "name": "test_gateway_runs_on_short_lived_issued_logins"
+        }
+      ]
+    },
     "ledger_anchors": {
       "description": "Ledger checkpoints are anchored and compared to detect rewrites; anchor writes are not open to the portal role.",
       "since": "1.0.0",
@@ -624,6 +659,109 @@
           "type": "test_exists",
           "path": "workflow_engine/tests/test_goliathapp_no_child_app_tokens.py",
           "name": "test_guard_detects_split_tokens"
+        }
+      ]
+    },
+    "pluggable_vault_providers": {
+      "description": "Key and secret providers are a registry: openbao is the default, local is development-only, and deployments add or override kinds through entry points without patching the platform.",
+      "since": "1.1.0",
+      "checks": [
+        {
+          "id": "key_provider_registry",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "portal.key_provider_kind"
+        },
+        {
+          "id": "openbao_production_allowed",
+          "type": "sql_true",
+          "sql": "SELECT COALESCE((SELECT production_allowed FROM portal.key_provider_kind WHERE kind = 'openbao'), false)",
+          "description": "openbao is a registered production-allowed key provider"
+        },
+        {
+          "id": "data_key_kind_fk",
+          "type": "sql_true",
+          "sql": "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_portal_data_key_provider_kind')",
+          "description": "portal.data_key.provider_kind references the registry"
+        },
+        {
+          "id": "python_default_openbao",
+          "type": "source_contains",
+          "path": "goliath_app/security/providers.py",
+          "pattern": "DEFAULT_PROVIDER_KIND = \"openbao\""
+        },
+        {
+          "id": "python_entry_points",
+          "type": "source_contains",
+          "path": "goliath_app/security/providers.py",
+          "pattern": "goliath.key_providers"
+        },
+        {
+          "id": "ts_registry",
+          "type": "source_contains",
+          "path": "apps/platform-host/src/server/crypto/key-provider-registry.ts",
+          "pattern": "DEFAULT_KEY_PROVIDER_KIND = \"openbao\""
+        },
+        {
+          "id": "registry_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_vault_providers_unit.py",
+          "name": "test_builtin_kinds_and_default_is_openbao"
+        },
+        {
+          "id": "plugin_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_vault_providers_unit.py",
+          "name": "test_plugins_can_add_and_override_kinds"
+        },
+        {
+          "id": "azure_optional_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_vault_providers_unit.py",
+          "name": "test_azure_is_an_optional_plugin"
+        }
+      ]
+    },
+    "production_provider_policy": {
+      "description": "Production refuses development-only key and secret providers in the application and in the database.",
+      "since": "1.1.0",
+      "checks": [
+        {
+          "id": "local_never_production",
+          "type": "sql_true",
+          "sql": "SELECT NOT COALESCE((SELECT production_allowed FROM portal.key_provider_kind WHERE kind = 'local'), true)",
+          "description": "the local key provider is never production-allowed"
+        },
+        {
+          "id": "db_policy_trigger",
+          "type": "prosrc_contains",
+          "function": "portal.fn_trg_data_key_provider_policy",
+          "pattern": "KEY_PROVIDER_NOT_ALLOWED_IN_PRODUCTION",
+          "description": "A production database refuses data keys from non-production providers"
+        },
+        {
+          "id": "python_policy",
+          "type": "source_contains",
+          "path": "goliath_app/security/providers.py",
+          "pattern": "def enforce_provider_policy"
+        },
+        {
+          "id": "python_refusal_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_vault_providers_unit.py",
+          "name": "test_production_refuses_local_providers"
+        },
+        {
+          "id": "local_registration_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_vault_providers_unit.py",
+          "name": "test_local_can_never_be_registered_for_production"
+        },
+        {
+          "id": "database_refusal_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_openbao_vault_integration.py",
+          "name": "test_production_database_refuses_local_data_keys"
         }
       ]
     },
@@ -967,6 +1105,59 @@
         }
       ]
     },
+    "storage_credential_issuance": {
+      "description": "Workers obtain storage credentials only through the gateway, which records each issuance in the storage ledger before the secret is issued and reconciles issuance with access.",
+      "since": "1.1.0",
+      "checks": [
+        {
+          "id": "issue_function",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "wf.sp_worker_storage_credential_issue"
+        },
+        {
+          "id": "reconciliation",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_storage_credential_reconciliation"
+        },
+        {
+          "id": "issue_recorded",
+          "type": "prosrc_contains",
+          "function": "wf.sp_worker_storage_credential_issue",
+          "pattern": "credential_issue",
+          "description": "Issuance writes a credential_issue storage ledger row"
+        },
+        {
+          "id": "issue_not_public",
+          "type": "no_public_execute",
+          "function": "wf.sp_worker_storage_credential_issue(bigint,text,text,text,text,bigint,text,text,text)",
+          "description": "Issuance is not executable by PUBLIC"
+        },
+        {
+          "id": "reconciliation_not_portal",
+          "type": "no_execute",
+          "role": "goliath_portal",
+          "schemas": [
+            "portal"
+          ],
+          "name_like": "fn_storage_credential_reconciliation",
+          "description": "The portal role cannot run reconciliation directly"
+        },
+        {
+          "id": "gateway_route",
+          "type": "source_contains",
+          "path": "workflow_engine/rest/gateway.py",
+          "pattern": "/v1/workers/storage/credentials"
+        },
+        {
+          "id": "issuance_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_openbao_vault_integration.py",
+          "name": "test_storage_credentials_are_issued_through_the_ledger"
+        }
+      ]
+    },
     "storage_ledger": {
       "description": "Object-storage access is recorded in an append-only hash-chained ledger.",
       "since": "1.0.0",
@@ -1066,6 +1257,84 @@
           "type": "test_exists",
           "path": "workflow_engine/tests/test_platform_utc_timestamps.py",
           "name": "test_all_app_timestamp_columns_are_timestamptz"
+        }
+      ]
+    },
+    "vault_field_key_rotation": {
+      "description": "Restricted-field data keys are wrapped by an OpenBao Transit KEK bound to the data key id, rotated with versioning, re-wrapped in batches, and old versions retired.",
+      "since": "1.1.0",
+      "checks": [
+        {
+          "id": "rewrap_candidates",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_data_keys_for_rewrap"
+        },
+        {
+          "id": "rewrap_apply",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_data_key_rewrap"
+        },
+        {
+          "id": "transit_aad",
+          "type": "source_contains",
+          "path": "goliath_app/security/openbao.py",
+          "pattern": "associated_data"
+        },
+        {
+          "id": "rotation_helper",
+          "type": "source_contains",
+          "path": "goliath_app/security/vault_ops.py",
+          "pattern": "def rotate_kek_and_rewrap"
+        },
+        {
+          "id": "rotation_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_openbao_vault_integration.py",
+          "name": "test_transit_field_keys_rotate_and_rewrap_with_scoped_tokens"
+        },
+        {
+          "id": "retire_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_openbao_vault_integration.py",
+          "name": "test_retiring_old_kek_versions_blocks_old_ciphertexts"
+        }
+      ]
+    },
+    "vault_ledger_anchors": {
+      "description": "Ledger checkpoints can be anchored create-only into OpenBao KV v2 outside the database and verified against it.",
+      "since": "1.1.0",
+      "checks": [
+        {
+          "id": "openbao_kv_target",
+          "type": "sql_true",
+          "sql": "SELECT EXISTS (SELECT 1 FROM portal.ledger_anchor_target_kind WHERE kind = 'openbao_kv')",
+          "description": "openbao_kv is a registered anchor target"
+        },
+        {
+          "id": "anchor_target_fk",
+          "type": "sql_true",
+          "sql": "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_portal_ledger_anchor_target_kind')",
+          "description": "Anchor targets reference the registry"
+        },
+        {
+          "id": "create_only_policy",
+          "type": "source_contains",
+          "path": "deploy/openbao/policies/goliath-anchor-writer.hcl",
+          "pattern": "capabilities = \\[\"create\"\\]"
+        },
+        {
+          "id": "verify_helper",
+          "type": "source_contains",
+          "path": "goliath_app/security/vault_ops.py",
+          "pattern": "def verify_ledgers_against_vault"
+        },
+        {
+          "id": "anchor_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_openbao_vault_integration.py",
+          "name": "test_ledger_anchors_live_in_the_vault_and_detect_tampering"
         }
       ]
     },

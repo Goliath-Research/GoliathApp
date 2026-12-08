@@ -490,3 +490,31 @@ class WorkflowRestClient:
         if node_execution_id is not None:
             body["node_execution_id"] = node_execution_id
         return self._post_json("/workers/storage/audit", body)
+
+    def request_storage_credentials(
+        self,
+        worker_id: int,
+        worker_token: str,
+        *,
+        storage_endpoint_name: str,
+        node_execution_id: int,
+    ) -> Dict[str, Any]:
+        """POST /v1/workers/storage/credentials — resolve a ``credential_ref`` storage credential.
+
+        The gateway records the issuance in the storage ledger first, then returns a
+        short-lived secret from the vault. Pass the returned ``correlation_id`` to every
+        :meth:`record_storage_access` call made with these credentials, so the ledger
+        can be reconciled (``portal.fn_storage_credential_reconciliation``). Never log
+        the returned ``credentials``.
+        """
+        self._ensure_worker_session(worker_token)
+        if not self._session_token:
+            raise RuntimeError("worker session not open; call enroll or open_session")
+        return self._post_json(
+            "/workers/storage/credentials",
+            {
+                "worker_id": worker_id,
+                "storage_endpoint_name": storage_endpoint_name,
+                "node_execution_id": node_execution_id,
+            },
+        )

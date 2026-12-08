@@ -1839,7 +1839,7 @@ export async function portalSessionSecurity(
               String(body.dataKeyId ?? ""),
               body.subjectRef != null ? String(body.subjectRef) : null,
               String(body.purpose ?? "meta_field"),
-              String(body.providerKind ?? "local"),
+              String(body.providerKind ?? "openbao"),
               String(body.providerRef ?? ""),
               String(body.kekVersion ?? "v1"),
               String(body.wrappedKeyB64 ?? ""),

@@ -184,6 +184,17 @@ class GatewayDb(Protocol):
         node_execution_id: Optional[int] = None,
     ) -> dict[str, Any]: ...
 
+    def worker_issue_storage_credential(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        node_execution_id: int,
+        correlation_id: str,
+        outcome: str = "allowed",
+        error_code: Optional[str] = None,
+    ) -> dict[str, Any]: ...
+
     def get_worker_capabilities(self, worker_id: int) -> list[str]: ...
 
     def fetch_worker_event_ingest_overlay(self, worker_id: int) -> dict[str, str]: ...
@@ -481,6 +492,17 @@ class GatewayDbBase(ABC):
         correlation_id: Optional[str] = None,
         workflow_instance_id: Optional[int] = None,
         node_execution_id: Optional[int] = None,
+    ) -> dict[str, Any]: ...
+
+    def worker_issue_storage_credential(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        node_execution_id: int,
+        correlation_id: str,
+        outcome: str = "allowed",
+        error_code: Optional[str] = None,
     ) -> dict[str, Any]: ...
 
     @abstractmethod

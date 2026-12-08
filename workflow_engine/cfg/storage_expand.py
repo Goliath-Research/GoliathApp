@@ -109,6 +109,16 @@ def assemble_storage_location(
                     "encrypted_file_path",
                 )
             }
+        elif auth == "vault_ref":
+            # Vault-backed credential: the worker asks the gateway, which records the
+            # issuance in the storage ledger and returns a short-lived secret (G2/G6).
+            out["credentials"] = {
+                "authMode": "credential_ref",
+                "provider": provider,
+                "auditRequired": True,
+                "issuer": "gateway",
+                "issueEndpoint": "/v1/workers/storage/credentials",
+            }
         elif auth in _REFERENCE_AUTH_MODES:
             out["credentials"] = {"authMode": auth}
         else:

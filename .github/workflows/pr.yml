@@ -69,6 +69,9 @@ jobs:
           PGPASSWORD: goliath_ci
           PGDATABASE: goliathapp_schema_test
 
+      - name: Start OpenBao (pinned, dev TLS) for vault integration tests
+        run: bash scripts/ci/start_openbao.sh
+
       - name: Report PostgreSQL server version and pg_jsonschema availability
         run: bash scripts/ci/report_postgres_capabilities.sh
         env:
@@ -188,6 +191,8 @@ jobs:
             workflow_engine/tests/test_output_schema_policy_deep.py \
             workflow_engine/tests/test_platform_extension_registries.py \
             workflow_engine/tests/test_security_contract.py \
+            workflow_engine/tests/test_vault_providers_unit.py \
+            workflow_engine/tests/test_openbao_vault_integration.py \
             -q
         env:
           POSTGRES_HOST: localhost
@@ -199,6 +204,7 @@ jobs:
           GOLIATH_MQTT_HOST: localhost
           GOLIATH_MQTT_PORT: "1883"
           GOLIATH_CONTRACT_BASE_REF: origin/${{ github.base_ref }}
+          GOLIATH_REQUIRE_OPENBAO_TESTS: "1"
 
   product-manifest:
     runs-on: ubuntu-latest

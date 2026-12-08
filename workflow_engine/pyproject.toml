@@ -7,7 +7,6 @@ requires-python = ">=3.10,<3.16"
 dependencies = [
   "psycopg[binary,pool]>=3.1",
   "pydantic>=2.6.0,<3.0.0",
-  "azure-identity>=1.15.0",
   "PyJWT[crypto]>=2.8",
   "cryptography>=42.0",
   "uvicorn[standard]>=0.30",
@@ -17,6 +16,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7.0", "pyrefly>=1.3.2,<2"]
 device_adapters = ["paho-mqtt>=2.1.0", "websocket-client>=1.7.0", "websockets>=12.0"]
+# Optional Azure plugin: azure_key_vault KeyProvider and WF_USE_MANAGED_IDENTITY database logins.
+azure = ["azure-identity>=1.15.0"]
 
 [project.entry-points."goliath.auth_providers"]
 rbac_identity_providers = "goliath_app.auth.providers:default_rbac_identity_provider"
@@ -28,6 +29,7 @@ goliath-workflow-run = "local.runner:main"
 goliath-cfg = "cfg.cli:main"
 goliath-export-action-schemas = "goliath_app.actions.schema_export:main"
 goliath-security-contract = "goliath_app.security.contract:main"
+goliath-vault = "goliath_app.security.vault_cli:main"
 goliath-semantic-export = "goliath_app.semantic.export:main"
 goliath-mqtt-adapter = "goliath_app.device_adapter.mqtt_adapter:mqtt_main"
 goliath-ha-adapter = "goliath_app.device_adapter.ha_adapter:ha_main"

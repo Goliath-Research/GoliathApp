@@ -16,7 +16,7 @@ CREATE OR REPLACE FUNCTION portal.fn_security_contract_version()
 RETURNS text
 LANGUAGE sql
 IMMUTABLE
-AS $$ SELECT '1.0.0'::text $$;
+AS $$ SELECT '1.1.0'::text $$;
 
 CREATE OR REPLACE FUNCTION portal.fn_security_contract_features()
 RETURNS TABLE (feature text, since_version text)
@@ -36,9 +36,12 @@ AS $$
     ('error_codes', '1.0.0'),
     ('field_sensitivity', '1.0.0'),
     ('history_ledgers', '1.0.0'),
+    ('issued_database_logins', '1.1.0'),
     ('ledger_anchors', '1.0.0'),
     ('mfa_assurance', '1.0.0'),
     ('platform_neutrality', '1.0.0'),
+    ('pluggable_vault_providers', '1.1.0'),
+    ('production_provider_policy', '1.1.0'),
     ('restore_drill', '1.0.0'),
     ('restricted_field_encryption', '1.0.0'),
     ('retention', '1.0.0'),
@@ -47,9 +50,12 @@ AS $$
     ('security_incidents', '1.0.0'),
     ('single_use_enrollment', '1.0.0'),
     ('step_up_auth', '1.0.0'),
+    ('storage_credential_issuance', '1.1.0'),
     ('storage_ledger', '1.0.0'),
     ('tls_verify_full', '1.0.0'),
     ('utc_timestamps', '1.0.0'),
+    ('vault_field_key_rotation', '1.1.0'),
+    ('vault_ledger_anchors', '1.1.0'),
     ('worker_ip_binding', '1.0.0')
   ) AS f(feature, since_version)
   ORDER BY 1
