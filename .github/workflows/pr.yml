@@ -193,6 +193,7 @@ jobs:
             workflow_engine/tests/test_security_contract.py \
             workflow_engine/tests/test_vault_providers_unit.py \
             workflow_engine/tests/test_openbao_vault_integration.py \
+            workflow_engine/tests/test_openbao_deploy_template.py \
             -q
         env:
           POSTGRES_HOST: localhost
