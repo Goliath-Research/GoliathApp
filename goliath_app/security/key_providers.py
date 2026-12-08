@@ -71,7 +71,7 @@ class LocalKeyProvider(KeyProvider):
     def __init__(self, key_file_path: str | Path) -> None:
         if _is_production_env():
             raise KeyProviderSecurityError(
-                "LocalKeyProvider is prohibited in production environments; use AzureKeyVaultKeyProvider"
+                "LocalKeyProvider is prohibited in production environments; configure a production KeyProvider"
             )
         self.key_file_path = Path(key_file_path)
         self._destroyed_ids: set[str] = set()

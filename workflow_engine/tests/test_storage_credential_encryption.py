@@ -51,8 +51,9 @@ class KeyProviderAndEnvelopeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with mock.patch.dict(os.environ, {"GOLIATH_ENV": "production"}, clear=False):
-                with self.assertRaises(KeyProviderSecurityError):
+                with self.assertRaises(KeyProviderSecurityError) as ctx:
                     LocalKeyProvider(key_file)
+            self.assertNotIn("Azure", str(ctx.exception))
 
     def test_azure_key_vault_provider_wrap_unwrap_destroy_with_mock_transport(self) -> None:
         calls: list[tuple[str, dict[str, object]]] = []

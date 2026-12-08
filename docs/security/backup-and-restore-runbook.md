@@ -30,10 +30,10 @@ psql -v ON_ERROR_STOP=1 -f workflow_engine/sql_pg/seed_platform_nav_tree.sql
 
 5. **Child application scripts (if deploying an extending application):** run the child application's documented apply and seed scripts in order after step 4.
 6. **Restore tenant/operator data:** restore data from PITR or decrypted logical dump; verify organization/RBAC grants or bootstrap via `portal.sp_organization_*`.
-7. **Pre-opening integrity & shred replay (mandatory before serving traffic):**
+7. **Pre-opening integrity & shred replay (mandatory before serving traffic; run steps below as the PostgreSQL schema owner):**
    - `SELECT portal.sp_replay_shred_ledger();` — re-destroys any `portal.data_key` rows present in `portal.shred_ledger` so data restored from backups predating an erasure stays permanently unreadable.
    - `SELECT * FROM portal.fn_ledger_verify_all();` — must return zero rows.
-   - Compare `portal.fn_ledger_checkpoint()` against the latest external anchor via `portal.sp_session_ledger_anchor_compare(session_token, anchor_id)` — every ledger must return `MATCH`.
+   - Compare `portal.fn_ledger_checkpoint()` against the latest external anchor by running `SELECT * FROM portal.sp_session_ledger_anchor_compare(session_token, anchor_id);` **as the PostgreSQL schema owner** — `portal.sp_session_ledger_anchor_*` is revoked from `goliath_portal` and `PUBLIC` in `database_gateway_roles.sql` and cannot be invoked from the web portal; every ledger must return `MATCH`.
    - `SELECT portal.sp_security_meta_verify_production();` — confirms security Meta classes and ACL sync are intact.
 
 ## 3. Recording Quarterly Drills

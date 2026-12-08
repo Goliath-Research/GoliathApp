@@ -41,6 +41,11 @@ describe("Phase 2 crypto (W11, W12, W14)", () => {
     try {
       vi.stubEnv("NODE_ENV", "production");
       expect(() => new LocalKeyProvider(file)).toThrow(KeyProviderSecurityError);
+      try {
+        new LocalKeyProvider(file);
+      } catch (err) {
+        expect((err as Error).message).not.toContain("Azure");
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

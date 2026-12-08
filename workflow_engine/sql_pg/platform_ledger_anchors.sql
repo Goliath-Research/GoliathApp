@@ -52,9 +52,12 @@ BEGIN
     ) AS f(name, type_id, req, descr)
     WHERE NOT EXISTS (SELECT 1 FROM "Meta"."Fields" x WHERE x."ClassID" = v_target AND x."Name" = f.name);
 
-    INSERT INTO "Meta"."Methods" ("ClassID", "Name", "Description", "ImplKind", "ImplRef", "IsAbstract", "RequiresStepUp", "StepUpMaxAgeSeconds")
-    SELECT v_target, 'Anchor', 'Compute checkpoint and write external ledger anchor', 'sql', 'portal.sp_session_ledger_anchor_record', false, false, NULL::int
-    WHERE NOT EXISTS (SELECT 1 FROM "Meta"."Methods" x WHERE x."ClassID" = v_target AND x."Name" = 'Anchor');
+    -- Operator-only ledger anchoring runs as the PostgreSQL schema owner
+    -- (portal.sp_session_ledger_anchor_* are revoked from goliath_portal and PUBLIC in
+    -- database_gateway_roles.sql), so do not register a portal-callable Meta method here.
+    DELETE FROM "Meta"."Methods"
+    WHERE "ClassID" = v_target
+      AND ("Name" = 'Anchor' OR "ImplRef" = 'portal.sp_session_ledger_anchor_record');
   END IF;
 
   SELECT c."ID" INTO v_anchor FROM "Meta"."Classes" c WHERE c."Name" = 'platform/LedgerAnchor';
@@ -71,9 +74,12 @@ BEGIN
     ) AS f(name, type_id, req, descr)
     WHERE NOT EXISTS (SELECT 1 FROM "Meta"."Fields" x WHERE x."ClassID" = v_anchor AND x."Name" = f.name);
 
-    INSERT INTO "Meta"."Methods" ("ClassID", "Name", "Description", "ImplKind", "ImplRef", "IsAbstract", "RequiresStepUp", "StepUpMaxAgeSeconds")
-    SELECT v_anchor, 'Compare', 'Compare live ledger state against stored external anchor checkpoint', 'sql', 'portal.sp_session_ledger_anchor_compare', false, false, NULL::int
-    WHERE NOT EXISTS (SELECT 1 FROM "Meta"."Methods" x WHERE x."ClassID" = v_anchor AND x."Name" = 'Compare');
+    -- Operator-only anchor comparison runs as the PostgreSQL schema owner
+    -- (revoked from goliath_portal and PUBLIC in database_gateway_roles.sql),
+    -- so remove/omit the portal-callable Meta method catalog entry.
+    DELETE FROM "Meta"."Methods"
+    WHERE "ClassID" = v_anchor
+      AND ("Name" = 'Compare' OR "ImplRef" = 'portal.sp_session_ledger_anchor_compare');
   END IF;
 END
 $anchor_meta$;

@@ -60,7 +60,7 @@ export class LocalKeyProvider implements KeyProvider {
   constructor(private readonly keyFilePath: string) {
     if (isProductionEnvironment()) {
       throw new KeyProviderSecurityError(
-        "LocalKeyProvider is prohibited in production environments; configure AzureKeyVaultKeyProvider",
+        "LocalKeyProvider is prohibited in production environments; configure a production KeyProvider",
       );
     }
     this.state = this.loadState();
