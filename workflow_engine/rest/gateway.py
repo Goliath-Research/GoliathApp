@@ -26,6 +26,8 @@ if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = "rest"
 
+from goliath_app.security.providers import SecretProvider, secret_provider_from_env
+
 from .connection import resolve_connection_config
 from .db import open_gateway_db
 from goliath_worker.wake import (
@@ -73,8 +75,10 @@ class RestGateway:
         *,
         wake_publisher: Optional[WorkerWakePublisher] = None,
         wake_hub: Optional[WorkerWakeHub] = None,
+        secret_provider: Optional[SecretProvider] = None,
     ) -> None:
         self.db = db
+        self._secret_provider = secret_provider
         self._wake_publisher: WorkerWakePublisher = wake_publisher or NullWorkerWakePublisher()
         self._wake_hub: WorkerWakeHub = wake_hub if wake_hub is not None else WorkerWakeHub()
         bind_worker_wake_publisher(self._wake_publisher)
@@ -82,6 +86,52 @@ class RestGateway:
     @property
     def backend(self) -> str:
         return self.db.backend
+
+    def secret_provider(self) -> SecretProvider:
+        """The configured SecretProvider (GOLIATH_SECRET_PROVIDER, default openbao), built on first use."""
+        if self._secret_provider is None:
+            self._secret_provider = secret_provider_from_env()
+        return self._secret_provider
+
+    def _issue_storage_credential(self, worker_auth: WorkerCallAuth, body: dict[str, Any]) -> tuple[int, Any]:
+        """credential_ref resolution (G2/G6): ledger first, then a short-lived secret from the vault."""
+        endpoint = str(body.get("storage_endpoint_name") or "").strip()
+        raw_node = body.get("node_execution_id")
+        if not endpoint:
+            raise KeyError("storage_endpoint_name")
+        if raw_node is None:
+            raise KeyError("node_execution_id")
+        node_execution_id = int(raw_node)
+        correlation_id = "sci-" + secrets.token_hex(16)
+        issued = self.db.worker_issue_storage_credential(
+            worker_auth,
+            storage_endpoint_name=endpoint,
+            node_execution_id=node_execution_id,
+            correlation_id=correlation_id,
+        )
+        try:
+            secret = self.secret_provider().issue_secret(str(issued["secret_ref"]))
+        except Exception as exc:
+            self.db.worker_issue_storage_credential(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                node_execution_id=node_execution_id,
+                correlation_id=correlation_id,
+                outcome="error",
+                error_code=type(exc).__name__[:64],
+            )
+            return 503, {"error": "credential issuance failed", "correlation_id": correlation_id}
+        return 200, {
+            "storage_endpoint_name": endpoint,
+            "provider": issued["provider"],
+            "bucket_or_container": issued["bucket_or_container"],
+            "object_prefix": issued["object_prefix"],
+            "credentials": secret.data,
+            "lease_duration_seconds": secret.lease_duration_seconds,
+            "renewable": secret.renewable,
+            "correlation_id": correlation_id,
+            "audit_id": issued["audit_id"],
+        }
 
     def dispatch(
         self,
@@ -207,6 +257,11 @@ class RestGateway:
                 safe_detail,
             )
             return 204, None
+
+        if method == "POST" and path == "/v1/workers/storage/credentials":
+            if worker_auth is None:
+                return 401, {"error": "worker session auth required"}
+            return self._issue_storage_credential(worker_auth, body)
 
         if method == "POST" and path == "/v1/workers/storage/audit":
             if worker_auth is None:
