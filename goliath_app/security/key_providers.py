@@ -1,4 +1,8 @@
-"""Pluggable KeyProvider implementations (W11): Local (dev/CI) and Azure Key Vault."""
+"""KeyProvider interface (W11) with the Local (dev/CI) and Azure Key Vault (optional) providers.
+
+The default production provider is OpenBao Transit (``goliath_app.security.openbao``);
+choose and extend providers through ``goliath_app.security.providers``.
+"""
 
 from __future__ import annotations
 
@@ -27,12 +31,15 @@ class WrappedKeyResult:
     kek_version: str
 
 
-def _is_production_env() -> bool:
+def is_production_env() -> bool:
     for var in ("GOLIATH_ENV", "NODE_ENV", "APP_ENV"):
         val = os.environ.get(var, "").strip().lower()
         if val in ("prod", "production"):
             return True
     return False
+
+
+_is_production_env = is_production_env
 
 
 class KeyProvider(ABC):
@@ -62,6 +69,16 @@ class KeyProvider(ABC):
     @abstractmethod
     def destroy_key(self, data_key_id: str) -> None: ...
 
+    def rewrap_key(self, wrapped_key_b64: str, *, kek_version: str, data_key_id: Optional[str] = None,
+                   aad: bytes = b"") -> WrappedKeyResult:
+        """Re-wrap a data key under the active KEK version (after ``rotate_kek``).
+
+        Providers that can re-wrap without exposing the data key (OpenBao Transit
+        ``rewrap``) override this; the default unwraps and wraps in process.
+        """
+        plain = self.unwrap_key(wrapped_key_b64, kek_version=kek_version, data_key_id=data_key_id, aad=aad)
+        return self.wrap_key(plain, aad=aad)
+
 
 class LocalKeyProvider(KeyProvider):
     """Filesystem-backed KEK provider for development and CI (refused in production)."""
@@ -69,7 +86,7 @@ class LocalKeyProvider(KeyProvider):
     provider_kind = "local"
 
     def __init__(self, key_file_path: str | Path) -> None:
-        if _is_production_env():
+        if is_production_env():
             raise KeyProviderSecurityError(
                 "LocalKeyProvider is prohibited in production environments; configure a production KeyProvider"
             )
