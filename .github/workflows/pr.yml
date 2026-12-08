@@ -17,8 +17,6 @@ on:
       - cursor/history-h2-meta-objvalues-history
       - cursor/history-h3-run-history-retention
       - cursor/history-h4-electronic-signatures
-      # Stacked GP-32 PRs (B: OpenBao vault on A: security contract).
-      - feat/security-contract-and-platform-hygiene
 
 jobs:
   pr:
