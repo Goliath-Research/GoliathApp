@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import fs from "node:fs";
 
-export type ProviderKind = "local" | "azure_key_vault";
+/** Built-in kinds plus any kind a deployment registers (see key-provider-registry.ts). */
+export type ProviderKind = "local" | "openbao" | "azure_key_vault" | (string & {});
 
 export type WrappedKeyResult = {
   wrappedKeyB64: string;
@@ -34,9 +35,11 @@ export interface KeyProvider {
   ): Promise<Buffer>;
   rotateKek(): Promise<string>;
   destroyKey(dataKeyId: string): Promise<void>;
+  /** Re-wrap under the active KEK version after rotation (optional; default unwrap + wrap). */
+  rewrapKey?(wrappedKeyB64: string, kekVersion: string, dataKeyId?: string, aad?: Buffer): Promise<WrappedKeyResult>;
 }
 
-function isProductionEnvironment(): boolean {
+export function isProductionEnvironment(): boolean {
   for (const key of ["GOLIATH_ENV", "NODE_ENV", "APP_ENV"]) {
     const val = (process.env[key] ?? "").trim().toLowerCase();
     if (val === "prod" || val === "production") {
