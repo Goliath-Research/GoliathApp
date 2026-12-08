@@ -1,7 +1,8 @@
 # OpenBao server template for a single-node GoliathApp vault (GP-32).
 # Copy to /etc/openbao/openbao.hcl, replace <PUBLIC_DNS_OR_IP>, and keep TLS files 0600/0640.
 ui            = false
-disable_mlock = false   # the systemd unit grants CAP_IPC_LOCK; never swap secrets to disk
+# No disable_mlock: OpenBao 2.7 dropped mlock support and refuses to start if the line is
+# present. Turn swap off (or encrypt it) on the host instead; see the OpenBao runbook.
 cluster_name  = "goliath-vault"
 api_addr      = "https://<PUBLIC_DNS_OR_IP>:8200"
 cluster_addr  = "https://127.0.0.1:8201"

@@ -29,6 +29,10 @@ without platform changes; see [Adopter guide](../adopter-guide.md#choosing-or-ad
 - Install the pinned release binary after checking its sha256, create the `openbao`
   system user, install `openbao.hcl` and `openbao.service`, then
   `systemctl enable --now openbao`.
+- Turn swap off so key material never reaches disk: `swapoff -a`, comment out swap in
+  `/etc/fstab` and remove any swap file (or use encrypted swap). OpenBao 2.7 dropped
+  mlock support and refuses to start if `disable_mlock` appears in its configuration,
+  so the template has no such line and the systemd unit grants no capabilities.
 - Storage is integrated Raft under `/var/lib/openbao/raft`. The file audit device is
   declared in `openbao.hcl` (OpenBao 2.x does not enable audit devices through the API).
 
