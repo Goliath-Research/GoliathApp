@@ -87,6 +87,8 @@ contract.
 | `goliath.auth_providers` | Identity provider resolution |
 | `goliath.execution_scope_hooks` | Execution-scope enrichment |
 | `goliath.foreach_bundle` | FOREACH content-addressed reuse bundles |
+| `goliath.key_providers` | Extra or replacement field-encryption key providers (`platform/KeyProvider` subclasses) |
+| `goliath.secret_providers` | Extra or replacement secret providers (`platform/SecretProvider` subclasses) |
 
 `EXTENSION_ATTRIBUTES` includes the profile hooks (`load_profile`,
 `seed_pipeline_scope_flags`, `context_modality`, ...), `REFERENCE_SELECTION_RESOLVERS`
@@ -106,6 +108,8 @@ contract.
 | `wf.pipeline_stage_map` | Stage rows for its action-name prefixes |
 | `portal.ledger_registry` (via `portal.sp_ledger_register`) | Its own append-only ledgers |
 | `cfg.storage_endpoint`, `cfg.credential`, `cfg.storage_profile`, `portal.resource_profile` | Its sites' storage. The platform seeds none |
+| `portal.key_provider_kind` | Extra key provider kinds and whether each may run in production (`local` never may). FK from `portal.data_key.provider_kind` |
+| `portal.ledger_anchor_target_kind` | Extra external anchor targets. FK from `portal.ledger_anchor.target_kind` |
 
 Seeds are idempotent (`INSERT ... ON CONFLICT DO NOTHING` or `DO UPDATE`) and run
 after the platform schema apply.
@@ -130,6 +134,11 @@ with a deprecation warning) or with explicit pairs in
 `GOLIATH_SITE_CONFIG` names an explicit site manifest and
 `GOLIATH_DEFAULT_SITE_TEMPLATE` an application default site template for
 `scripts/init_work_layout.sh`.
+
+Vault selection is environment only: `GOLIATH_KEY_PROVIDER` and
+`GOLIATH_SECRET_PROVIDER` (default `openbao`), the `GOLIATH_OPENBAO_*` settings, and
+`GOLIATH_DB_CREDENTIAL_ROLE` for issued database logins. See
+[OpenBao runbook](security/openbao-runbook.md).
 
 ## Security contract
 
