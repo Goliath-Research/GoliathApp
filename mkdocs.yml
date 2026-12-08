@@ -27,6 +27,7 @@ nav:
   - Overview: index.md
   - Getting started:
       - Adopter guide: adopter-guide.md
+      - Compatibility and inheritance: compatibility-and-inheritance.md
       - Operator portal (end users): operator-portal-guide.md
       - Platform generic Meta: platform-generic-meta.md
       - Platform security Meta: platform-security-meta.md

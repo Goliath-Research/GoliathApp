@@ -1,0 +1,1116 @@
+{
+  "contract": "goliathapp-security",
+  "version": "1.0.0",
+  "policy": "docs/compatibility-and-inheritance.md",
+  "features": {
+    "access_ledger": {
+      "description": "Read-access audit is an append-only hash-chained ledger.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "access_audit_ledger",
+          "type": "ledger",
+          "ledger": "portal.access_audit",
+          "description": "portal.access_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "object_ids",
+          "type": "sql_column",
+          "table": "portal.access_audit",
+          "column": "object_ids"
+        },
+        {
+          "id": "access_audit_list",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_access_audit_list"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        }
+      ]
+    },
+    "audit_reads": {
+      "description": "Classes flagged AuditReads record every read, including semantic reads with the object ids returned (G4).",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "classes_audit_reads",
+          "type": "sql_column",
+          "table": "Meta.Classes",
+          "column": "AuditReads"
+        },
+        {
+          "id": "class_audits_reads",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_class_audits_reads"
+        },
+        {
+          "id": "append_rows",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_access_audit_append_rows"
+        },
+        {
+          "id": "semantic_reads_audited",
+          "type": "prosrc_contains",
+          "function": "portal.sp_run_semantic_request",
+          "pattern": "fn_access_audit_append_rows",
+          "description": "Semantic requests audit the returned rows"
+        },
+        {
+          "id": "audit_row_count",
+          "type": "sql_column",
+          "table": "portal.access_audit",
+          "column": "row_count"
+        },
+        {
+          "id": "audit_unidentified_rows",
+          "type": "sql_column",
+          "table": "portal.access_audit",
+          "column": "unidentified_row_count"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        },
+        {
+          "id": "semantic_object_ids_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_semantic_audit_and_deep_outputs.py",
+          "name": "test_semantic_read_audit_records_returned_object_ids"
+        }
+      ]
+    },
+    "break_glass": {
+      "description": "Emergency access is time-boxed, reviewed, revocable and expires automatically.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "grant_table",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "portal.break_glass_grant"
+        },
+        {
+          "id": "activate",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_break_glass_activate"
+        },
+        {
+          "id": "review",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_break_glass_review"
+        },
+        {
+          "id": "revoke",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_break_glass_revoke"
+        },
+        {
+          "id": "expire_due",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_break_glass_expire_due"
+        },
+        {
+          "id": "role_permission_guard",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_guard_break_glass_role_permissions"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        }
+      ]
+    },
+    "closed_output_schemas": {
+      "description": "Worker outputs are validated against closed schemas at every nesting level (G5).",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "validate_worker_output",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "wf.fn_validate_worker_output_json"
+        },
+        {
+          "id": "validate_output_node",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "wf.fn_validate_output_node"
+        },
+        {
+          "id": "deep_validation_wired",
+          "type": "prosrc_contains",
+          "function": "wf.fn_validate_worker_output_json",
+          "pattern": "fn_validate_output_node",
+          "description": "Worker output validation recurses into nested values"
+        },
+        {
+          "id": "python_policy_nested",
+          "type": "source_contains",
+          "path": "goliath_app/actions/output_schema_policy.py",
+          "pattern": "nested output object must set additionalProperties=false"
+        },
+        {
+          "id": "committed_catalog_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_worker_hardening_phase3.py",
+          "name": "test_w17_committed_catalog_satisfies_closed_output_policy"
+        },
+        {
+          "id": "deep_policy_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_output_schema_policy_deep.py",
+          "name": "test_nested_open_object_is_a_violation"
+        },
+        {
+          "id": "deep_sql_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_semantic_audit_and_deep_outputs.py",
+          "name": "test_nested_worker_output_is_checked_at_every_level"
+        }
+      ]
+    },
+    "credential_ref": {
+      "description": "Storage credentials are encrypted at rest and reach workers only as credential references.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "secret_ciphertext",
+          "type": "sql_column",
+          "table": "cfg.credential",
+          "column": "secret_ciphertext_json"
+        },
+        {
+          "id": "secret_not_public",
+          "type": "no_public_execute",
+          "function": "cfg.cfg_repo_get_credential_secret(text,text)",
+          "description": "Credential secrets are not executable by PUBLIC"
+        },
+        {
+          "id": "secret_not_portal",
+          "type": "no_execute",
+          "role": "goliath_portal",
+          "schemas": [
+            "cfg"
+          ],
+          "name_like": "cfg_repo_get_credential_secret",
+          "description": "The portal role cannot read credential secrets"
+        },
+        {
+          "id": "expand_emits_ref",
+          "type": "source_contains",
+          "path": "workflow_engine/cfg/storage_expand.py",
+          "pattern": "\\\"authMode\\\": \\\"credential_ref\\\""
+        },
+        {
+          "id": "never_embedded_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_storage_credential_encryption.py",
+          "name": "test_concrete_and_encrypted_secrets_are_never_embedded_in_task_json"
+        },
+        {
+          "id": "reference_modes_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_storage_credential_encryption.py",
+          "name": "test_safe_reference_modes_preserved_and_redact_credential"
+        }
+      ]
+    },
+    "csp_headers": {
+      "description": "The platform host sends a strict Content-Security-Policy and no-store caching on sensitive routes.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "default_src_self",
+          "type": "source_contains",
+          "path": "apps/platform-host/src/server/http/security-headers.ts",
+          "pattern": "default-src 'self'"
+        },
+        {
+          "id": "frame_ancestors_none",
+          "type": "source_contains",
+          "path": "apps/platform-host/src/server/http/security-headers.ts",
+          "pattern": "frame-ancestors 'none'"
+        },
+        {
+          "id": "csp_enforce_header",
+          "type": "source_contains",
+          "path": "apps/platform-host/src/server/http/security-headers.ts",
+          "pattern": "Content-Security-Policy\""
+        },
+        {
+          "id": "csp_test",
+          "type": "test_exists",
+          "path": "apps/platform-host/src/server/http/security-headers.test.ts",
+          "name": "emits report-only CSP by default and enforces when opted in"
+        }
+      ]
+    },
+    "deletion_ledger": {
+      "description": "Deletions are authorized, tombstoned and recorded; crypto-shredding is ledgered.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "shred_ledger",
+          "type": "ledger",
+          "ledger": "portal.shred_ledger",
+          "description": "portal.shred_ledger is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "ledger_tombstone",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "portal.ledger_tombstone"
+        },
+        {
+          "id": "purge_authorization",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "portal.ledger_purge_authorization"
+        },
+        {
+          "id": "shred_subject",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_shred_subject"
+        },
+        {
+          "id": "tombstone_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_history_ledger.py",
+          "name": "test_authorized_purge_leaves_tombstone_and_chain_verifies"
+        },
+        {
+          "id": "delete_detected_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_history_ledger.py",
+          "name": "test_delete_outside_purge_is_detected"
+        }
+      ]
+    },
+    "electronic_signatures": {
+      "description": "Records can be signed; signatures bind content hashes and signed records are immutable.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "sign",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_sign"
+        },
+        {
+          "id": "verify",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_signature_verify"
+        },
+        {
+          "id": "guard",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_signature_guard"
+        },
+        {
+          "id": "sign_verify_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_electronic_signatures.py",
+          "name": "test_sign_verify_and_detect_change"
+        },
+        {
+          "id": "immutable_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_electronic_signatures.py",
+          "name": "test_signatures_and_signed_records_are_immutable"
+        }
+      ]
+    },
+    "error_codes": {
+      "description": "Worker errors are mapped to a closed catalog of codes; internals never reach clients.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "error_code_catalog",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "wf.error_code_catalog"
+        },
+        {
+          "id": "sanitize_worker_error",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "wf.fn_sanitize_worker_error"
+        },
+        {
+          "id": "upsert_error_code",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_upsert_error_code"
+        },
+        {
+          "id": "allowlist_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_worker_hardening_phase3.py",
+          "name": "test_w16_fail_task_message_allowlist"
+        },
+        {
+          "id": "asgi_hides_internals_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_worker_hardening_phase3.py",
+          "name": "test_w16_asgi_hides_internal_exception_details"
+        }
+      ]
+    },
+    "field_sensitivity": {
+      "description": "Every Meta field carries a sensitivity class (none/internal/sensitive/restricted).",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "fields_sensitivity",
+          "type": "sql_column",
+          "table": "Meta.Fields",
+          "column": "Sensitivity"
+        },
+        {
+          "id": "sensitivity_values",
+          "type": "sql_true",
+          "sql": "SELECT COALESCE(bool_and(pg_get_constraintdef(c.oid) ~ 'restricted' AND pg_get_constraintdef(c.oid) ~ 'sensitive'), false) FROM pg_constraint c WHERE c.conname = 'CK_Meta_Fields_Sensitivity'",
+          "description": "CK_Meta_Fields_Sensitivity keeps the sensitive and restricted classes"
+        },
+        {
+          "id": "set_field_sensitivity",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_set_field_sensitivity"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        }
+      ]
+    },
+    "history_ledgers": {
+      "description": "Platform audit tables are hash-chained ledgers that refuse UPDATE/DELETE/TRUNCATE and verify end to end.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "ledger_verify_all",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_ledger_verify_all"
+        },
+        {
+          "id": "ledger_guard",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_ledger_guard"
+        },
+        {
+          "id": "record_editor_audit",
+          "type": "ledger",
+          "ledger": "portal.record_editor_audit",
+          "description": "portal.record_editor_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "model_authoring_audit",
+          "type": "ledger",
+          "ledger": "portal.model_authoring_audit",
+          "description": "portal.model_authoring_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "security_admin_audit",
+          "type": "ledger",
+          "ledger": "portal.security_admin_audit",
+          "description": "portal.security_admin_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "god_architect_audit",
+          "type": "ledger",
+          "ledger": "portal.god_architect_audit",
+          "description": "portal.god_architect_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "session_active_role_audit",
+          "type": "ledger",
+          "ledger": "portal.session_active_role_audit",
+          "description": "portal.session_active_role_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "external_identity_link_audit",
+          "type": "ledger",
+          "ledger": "portal.external_identity_link_audit",
+          "description": "portal.external_identity_link_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "obj_values_history",
+          "type": "ledger",
+          "ledger": "meta.obj_values_history",
+          "description": "meta.obj_values_history is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "wf_event",
+          "type": "ledger",
+          "ledger": "wf.event",
+          "description": "wf.event is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "wf_run_history",
+          "type": "ledger",
+          "ledger": "wf.run_history",
+          "description": "wf.run_history is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "refuse_update_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_history_ledger.py",
+          "name": "test_update_delete_truncate_refused"
+        },
+        {
+          "id": "edit_detected_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_history_ledger.py",
+          "name": "test_edit_outside_platform_is_detected"
+        }
+      ]
+    },
+    "ledger_anchors": {
+      "description": "Ledger checkpoints are anchored and compared to detect rewrites; anchor writes are not open to the portal role.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "anchor_table",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "portal.ledger_anchor"
+        },
+        {
+          "id": "anchor_record",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_ledger_anchor_record"
+        },
+        {
+          "id": "anchor_compare",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_ledger_anchor_compare"
+        },
+        {
+          "id": "anchor_check_missed",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_ledger_anchor_check_missed"
+        },
+        {
+          "id": "anchor_guard",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_ledger_anchor_guard"
+        },
+        {
+          "id": "rewrite_detection_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_storage_credential_encryption.py",
+          "name": "test_checkpoint_hash_and_rewrite_detection"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase2_data_protection.py",
+          "name": "test_w11_to_w15_end_to_end"
+        }
+      ]
+    },
+    "mfa_assurance": {
+      "description": "Sessions record IdP assurance (AMR/ACR, auth time, MFA) and scopes can require MFA-level assurance.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "evaluate_assurance",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_evaluate_idp_assurance"
+        },
+        {
+          "id": "open_for_scope_identity",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_open_for_scope_identity"
+        },
+        {
+          "id": "update_policy",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_update_idp_assurance_policy"
+        },
+        {
+          "id": "idp_required_amr",
+          "type": "sql_column",
+          "table": "RBAC.IdentityProviders",
+          "column": "RequiredAmr"
+        },
+        {
+          "id": "session_mfa_verified",
+          "type": "sql_column",
+          "table": "RBAC.Sessions",
+          "column": "MfaVerified"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        }
+      ]
+    },
+    "platform_neutrality": {
+      "description": "GoliathApp carries no child-application vocabulary; applications extend it through registries and hooks.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "asset_role_registry",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "cfg.reference_asset_role"
+        },
+        {
+          "id": "modality_registry",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "Contract.ProcessPackModalities"
+        },
+        {
+          "id": "guardrail_path_registry",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "portal.guardrail_required_path"
+        },
+        {
+          "id": "input_source_uri",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_node_input_source_uri"
+        },
+        {
+          "id": "no_role_check_list",
+          "type": "sql_true",
+          "sql": "SELECT NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname IN ('ck_cfg_sra_role', 'CK_CPPE_Modality'))",
+          "description": "Domain CHECK lists were replaced by registries"
+        },
+        {
+          "id": "token_guard_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_goliathapp_no_child_app_tokens.py",
+          "name": "test_no_child_app_token_references"
+        },
+        {
+          "id": "split_guard_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_goliathapp_no_child_app_tokens.py",
+          "name": "test_guard_detects_split_tokens"
+        }
+      ]
+    },
+    "restore_drill": {
+      "description": "Backups are proven by a recorded restore drill and a CI drill workflow.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "restore_drill_record",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_restore_drill_record"
+        },
+        {
+          "id": "drill_workflow",
+          "type": "file_exists",
+          "path": ".github/workflows/restore-drill.yml"
+        },
+        {
+          "id": "helpers_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_worker_hardening_phase3.py",
+          "name": "test_w19_restore_drill_helpers"
+        },
+        {
+          "id": "postgres_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase3_4_hardening.py",
+          "name": "test_w16_w17_w18_w19_postgres"
+        }
+      ]
+    },
+    "restricted_field_encryption": {
+      "description": "Restricted field values must be stored as envelope ciphertext; data keys are registered, rewrapped and destroyable.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "validate_ciphertext",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_validate_restricted_ciphertext"
+        },
+        {
+          "id": "objvalues_trigger",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_trg_meta_objvalues_restricted_ciphertext"
+        },
+        {
+          "id": "data_key",
+          "type": "sql_object",
+          "kind": "table",
+          "name": "portal.data_key"
+        },
+        {
+          "id": "data_key_destroy",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_data_key_destroy"
+        },
+        {
+          "id": "find_unencrypted",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_find_unencrypted_restricted_rows"
+        },
+        {
+          "id": "local_refused_in_production_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_storage_credential_encryption.py",
+          "name": "test_local_key_provider_refused_in_production"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase2_data_protection.py",
+          "name": "test_w11_to_w15_end_to_end"
+        }
+      ]
+    },
+    "retention": {
+      "description": "Run history and expired objects are purged by policy, honoring legal holds and signatures, with tombstones.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "purge_run_history",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "wf.sp_purge_run_history"
+        },
+        {
+          "id": "purge_blockers",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "wf.fn_run_purge_blockers"
+        },
+        {
+          "id": "purge_expired_objects",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_purge_expired_objects"
+        },
+        {
+          "id": "tombstone_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_wf_run_history_retention.py",
+          "name": "test_purge_after_retention_leaves_tombstones_and_a_purge_record"
+        },
+        {
+          "id": "legal_hold_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_wf_run_history_retention.py",
+          "name": "test_legal_hold_blocks_purge"
+        },
+        {
+          "id": "signed_run_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_electronic_signatures.py",
+          "name": "test_signed_run_cannot_be_purged"
+        }
+      ]
+    },
+    "role_grants": {
+      "description": "Least-privilege roles: the portal role cannot execute ledger, signature or audit internals.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "portal_no_ledger",
+          "type": "no_execute",
+          "role": "goliath_portal",
+          "schemas": [
+            "portal",
+            "wf",
+            "cfg",
+            "Meta"
+          ],
+          "name_like": "%ledger%",
+          "description": "goliath_portal has no EXECUTE on any *ledger* function"
+        },
+        {
+          "id": "gateway_no_ledger",
+          "type": "no_execute",
+          "role": "goliath_gateway",
+          "schemas": [
+            "portal",
+            "wf",
+            "cfg",
+            "Meta"
+          ],
+          "name_like": "%ledger%",
+          "description": "goliath_gateway has no EXECUTE on any *ledger* function"
+        },
+        {
+          "id": "portal_no_audit_append",
+          "type": "no_execute",
+          "role": "goliath_portal",
+          "schemas": [
+            "portal"
+          ],
+          "name_like": "fn_access_audit_append%",
+          "description": "goliath_portal cannot append audit rows directly"
+        },
+        {
+          "id": "portal_no_output_internals",
+          "type": "no_execute",
+          "role": "goliath_portal",
+          "schemas": [
+            "wf"
+          ],
+          "name_like": "fn_validate_output_node",
+          "description": "Output validation internals are private"
+        },
+        {
+          "id": "portal_no_table_access",
+          "type": "sql_true",
+          "sql": "SELECT NOT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('portal','cfg','wf','RBAC','Meta') AND c.relkind IN ('r','p') AND has_table_privilege('goliath_portal', c.oid, 'SELECT,INSERT,UPDATE,DELETE'))",
+          "description": "goliath_portal has no direct table privileges in platform schemas"
+        },
+        {
+          "id": "ledger_not_executable_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_history_ledger.py",
+          "name": "test_ledger_functions_are_not_executable_by_portal_role"
+        },
+        {
+          "id": "signature_internals_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_electronic_signatures.py",
+          "name": "test_signature_internals_are_not_executable_by_portal_role"
+        }
+      ]
+    },
+    "security_contract": {
+      "description": "The contract itself is deployed, versioned and assertable by child applications.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "version_fn",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_security_contract_version"
+        },
+        {
+          "id": "assert_fn",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_security_contract_assert"
+        },
+        {
+          "id": "features_fn",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_security_contract_features"
+        },
+        {
+          "id": "contract_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_security_contract.py",
+          "name": "test_deployed_database_satisfies_the_contract"
+        }
+      ]
+    },
+    "security_incidents": {
+      "description": "Security incidents are opened, triaged, notified and closed, and cannot be deleted.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "open",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_incident_open"
+        },
+        {
+          "id": "triage",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_incident_triage"
+        },
+        {
+          "id": "close",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_incident_close"
+        },
+        {
+          "id": "record_notification",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_incident_record_notification"
+        },
+        {
+          "id": "overdue_notifications",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_incident_overdue_notifications"
+        },
+        {
+          "id": "no_delete",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_security_incident_no_delete"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        }
+      ]
+    },
+    "single_use_enrollment": {
+      "description": "Worker enrollments are single-use and expire.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "enrollment_expiry",
+          "type": "sql_column",
+          "table": "wf.worker_enrollment",
+          "column": "expires_at_utc"
+        },
+        {
+          "id": "enroll_checks_expiry",
+          "type": "prosrc_contains",
+          "function": "wf.sp_worker_enroll",
+          "pattern": "expires_at_utc",
+          "description": "Enrollment refuses expired tokens"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_worker_hardening_phase3.py",
+          "name": "test_w18_default_ip_bind_and_cluster_attestation_kind"
+        },
+        {
+          "id": "postgres_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase3_4_hardening.py",
+          "name": "test_w16_w17_w18_w19_postgres"
+        }
+      ]
+    },
+    "step_up_auth": {
+      "description": "Meta methods can require a recent step-up authentication before they run.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "assert_step_up",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_session_assert_step_up"
+        },
+        {
+          "id": "assert_method_step_up",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_assert_method_step_up"
+        },
+        {
+          "id": "record_step_up",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_record_step_up"
+        },
+        {
+          "id": "method_requires_step_up",
+          "type": "sql_column",
+          "table": "Meta.Methods",
+          "column": "RequiresStepUp"
+        },
+        {
+          "id": "method_step_up_max_age",
+          "type": "sql_column",
+          "table": "Meta.Methods",
+          "column": "StepUpMaxAgeSeconds"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        }
+      ]
+    },
+    "storage_ledger": {
+      "description": "Object-storage access is recorded in an append-only hash-chained ledger.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "storage_audit_ledger",
+          "type": "ledger",
+          "ledger": "portal.storage_access_audit",
+          "description": "portal.storage_access_audit is a registered hash-chained ledger with insert/update/delete/truncate guards"
+        },
+        {
+          "id": "worker_record_storage_access",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "wf.sp_worker_record_storage_access"
+        },
+        {
+          "id": "session_storage_access_record",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_storage_access_record"
+        },
+        {
+          "id": "gateway_route_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_worker_storage_audit.py",
+          "name": "test_gateway_dispatches_storage_audit_and_rejects_unauthenticated"
+        },
+        {
+          "id": "guarding_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_phase1_security.py",
+          "name": "test_w6_w7_w8_w9_w10_and_storage_audit"
+        }
+      ]
+    },
+    "tls_verify_full": {
+      "description": "Every database connection verifies the server certificate and host name (verify-full by default).",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "default_verify_full",
+          "type": "source_contains",
+          "path": "goliath_worker/pg_tls.py",
+          "pattern": "DEFAULT_SSLMODE\\s*=\\s*\\\"verify-full\\\""
+        },
+        {
+          "id": "verifying_modes",
+          "type": "source_contains",
+          "path": "goliath_worker/pg_tls.py",
+          "pattern": "VERIFYING_SSLMODES\\s*=\\s*frozenset\\(\\{\\\"verify-ca\\\", \\\"verify-full\\\"\\}\\)"
+        },
+        {
+          "id": "portal_verify_full_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_portal_db_tls.py",
+          "name": "test_default_portal_url_requests_verify_full"
+        },
+        {
+          "id": "override_fails_closed_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_portal_db_tls.py",
+          "name": "test_portal_db_override_fails_closed_unless_it_verifies"
+        },
+        {
+          "id": "untrusted_cert_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_inv_db_tls.py",
+          "name": "test_stock_action_does_not_send_password_to_untrusted_certificate"
+        }
+      ]
+    },
+    "utc_timestamps": {
+      "description": "Timestamps are timestamptz absolute instants; no wall-clock UTC defaults or writes.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "violations_fn",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.fn_utc_timestamp_violations"
+        },
+        {
+          "id": "no_violations",
+          "type": "sql_true",
+          "sql": "SELECT NOT EXISTS (SELECT 1 FROM portal.fn_utc_timestamp_violations())",
+          "description": "The deployed schema has no UTC timestamp violations"
+        },
+        {
+          "id": "sources_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_utc_timestamps.py",
+          "name": "test_sql_sources_never_store_utc_wall_clock"
+        },
+        {
+          "id": "timestamptz_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_platform_utc_timestamps.py",
+          "name": "test_all_app_timestamp_columns_are_timestamptz"
+        }
+      ]
+    },
+    "worker_ip_binding": {
+      "description": "Workers are bound to their cluster's source addresses by default; opt-out is explicit and audited.",
+      "since": "1.0.0",
+      "checks": [
+        {
+          "id": "ip_bind_opt_out",
+          "type": "sql_column",
+          "table": "wf.cluster",
+          "column": "ip_bind_opt_out"
+        },
+        {
+          "id": "ip_bind_default_on",
+          "type": "sql_true",
+          "sql": "SELECT COALESCE(bool_and(column_default = 'false'), false) FROM information_schema.columns WHERE table_schema = 'wf' AND table_name = 'cluster' AND column_name = 'ip_bind_opt_out'",
+          "description": "IP binding is on unless a cluster opts out"
+        },
+        {
+          "id": "opt_out_setter",
+          "type": "sql_object",
+          "kind": "function",
+          "name": "portal.sp_session_set_cluster_ip_bind_opt_out"
+        },
+        {
+          "id": "gateway_default_on",
+          "type": "source_contains",
+          "path": "workflow_engine/rest/auth.py",
+          "pattern": "worker_ip_bind:\\s*bool\\s*=\\s*True"
+        },
+        {
+          "id": "fails_closed_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_gateway_auth.py",
+          "name": "test_worker_ip_bind_fails_closed_when_cluster_metadata_missing_or_empty"
+        },
+        {
+          "id": "default_on_test",
+          "type": "test_exists",
+          "path": "workflow_engine/tests/test_gateway_auth.py",
+          "name": "test_worker_ip_bind_enabled_by_default_and_supports_audited_opt_out"
+        }
+      ]
+    }
+  },
+  "changes": []
+}

@@ -223,6 +223,7 @@ Public repositories in the **Goliath-Research** GitHub organization include spec
 
 ## See also
 
+- [compatibility-and-inheritance.md](compatibility-and-inheritance.md) — what you inherit, the stable extension surface, registries you seed, and how to assert the security contract instead of pinning a commit  
 - [feature-catalog.md](feature-catalog.md) — one-page map of capabilities → docs  
 - [architecture.md](architecture.md) — diagrams and layer overview  
 - [platform.md](platform.md) — processes, env vars, and schema map  

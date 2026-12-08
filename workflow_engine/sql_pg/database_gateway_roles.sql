@@ -119,6 +119,7 @@ BEGIN
           'fn_evaluate_idp_assurance',
           'fn_session_assert_step_up',
           'fn_access_audit_append',
+          'fn_access_audit_append_rows',
           'fn_class_audits_reads',
           'fn_active_break_glass_grant_id',
           'fn_guard_break_glass_role_permissions',
@@ -139,6 +140,7 @@ END $$;
 
 REVOKE EXECUTE ON FUNCTION wf.fn_sanitize_worker_error(integer, text) FROM PUBLIC, goliath_portal, goliath_gateway;
 REVOKE EXECUTE ON FUNCTION wf.fn_validate_worker_output_json(bigint, jsonb) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.fn_validate_output_node(jsonb, jsonb, text, integer) FROM PUBLIC, goliath_portal, goliath_gateway;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA inv FROM PUBLIC, goliath_portal;
@@ -174,4 +176,5 @@ GRANT EXECUTE ON FUNCTION inv.sp_stock_issue_stub(integer, integer, integer, num
   TO goliath_inv;
 
 GRANT SELECT ON portal.mv_security_effective_grants TO goliath_portal;
-GRANT SELECT ON portal.external_identity_link_audit TO goliath_portal;
+-- portal.external_identity_link_audit is an audit ledger: no direct portal reads
+-- (the REVOKE ALL ON ALL TABLES above also clears grants from earlier releases).
