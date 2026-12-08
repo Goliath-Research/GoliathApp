@@ -18,7 +18,7 @@ from connection import (  # noqa: E402
 
 from goliath_worker.pg_tls import UnverifiedDatabaseTlsError  # noqa: E402
 
-_L_DB = "M" + "ETHYLPIPELINE_DB"
+_L_DB = "LEGACYPIPELINE_DB"
 
 
 class ConnectionConfigTests(unittest.TestCase):
@@ -107,6 +107,12 @@ class ConnectionConfigTests(unittest.TestCase):
         os.environ.pop("GOLIATH_DATABASE_URL", None)
         os.environ.pop("WF_DATABASE_URL", None)
         os.environ[_L_DB] = "postgresql://u:p@host/legacy?sslmode=verify-full"
+        os.environ.pop("GOLIATH_LEGACY_ENV_ALIASES", None)
+        os.environ.pop("GOLIATH_LEGACY_ENV_PREFIXES", None)
+        from goliath_worker.platform_env import resolve_database_url_override
+
+        self.assertIsNone(resolve_database_url_override())
+        os.environ["GOLIATH_LEGACY_ENV_ALIASES"] = f"GOLIATH_DATABASE_URL={_L_DB}"
         cfg = resolve_connection_config()
         self.assertEqual(cfg.connection_string, "postgresql://u:p@host/legacy?sslmode=verify-full")
 

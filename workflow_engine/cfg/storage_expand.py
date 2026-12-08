@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from typing import Any, Dict, Mapping, Optional
 
@@ -165,7 +166,7 @@ def expand_storage_endpoint(
     credential_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Build typed ``fastqSource`` / destination JSON for workers.
+    Build a typed storage location (source or destination) JSON for workers.
 
     Location comes from ``cfg.storage_endpoint``; secrets from ``cfg.credential``
     referenced by ``credentialName`` (or embedded auth modes that need no secret).
@@ -225,6 +226,12 @@ def expand_storage_endpoint(
     )
 
 
+# A storage_profile names endpoints by role: ``<role>StorageEndpoint`` expands to ``<role>Storage``.
+# Roles are chosen by the child app (for example ``inputStorageEndpoint`` → ``inputStorage``);
+# the platform does not know any domain role names.
+_PROFILE_ENDPOINT_KEY = re.compile(r"^([a-z][A-Za-z0-9]*)StorageEndpoint$")
+
+
 def expand_storage_profile(
     store: ConfigStore,
     profile_name: str,
@@ -232,15 +239,17 @@ def expand_storage_profile(
     sample_prefix: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Expand a storage_profile document that references named endpoints.
+    Expand a storage_profile document that references named endpoints by role.
 
-    Expected profile shape::
+    Expected profile shape (role names are the child app's)::
 
         {
-          "fastqStorageEndpoint": "lab-aws",
-          "sampleStorageEndpoint": "archive-azure",
+          "inputStorageEndpoint": "lab-aws",
+          "archiveStorageEndpoint": "archive-azure",
           ...
         }
+
+    Every ``<role>StorageEndpoint`` key with a non-empty value becomes ``<role>Storage`` in the result.
     """
     rec = store.get("storage_profile", profile_name, published_only=True) or store.get(
         "storage_profile", profile_name
@@ -249,12 +258,9 @@ def expand_storage_profile(
         raise KeyError(f"storage_profile not found: {profile_name}")
     doc = deepcopy(rec.document)
     out: Dict[str, Any] = {"name": profile_name, "document": doc}
-    if doc.get("fastqStorageEndpoint"):
-        out["fastqStorage"] = expand_storage_endpoint(
-            store, doc["fastqStorageEndpoint"], prefix=sample_prefix
-        )
-    if doc.get("sampleStorageEndpoint"):
-        out["sampleStorage"] = expand_storage_endpoint(
-            store, doc["sampleStorageEndpoint"], prefix=sample_prefix
-        )
+    for key in sorted(doc):
+        match = _PROFILE_ENDPOINT_KEY.match(str(key))
+        endpoint = doc.get(key)
+        if match and isinstance(endpoint, str) and endpoint:
+            out[f"{match.group(1)}Storage"] = expand_storage_endpoint(store, endpoint, prefix=sample_prefix)
     return out

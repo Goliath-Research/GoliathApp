@@ -5,6 +5,36 @@
 
 DROP FUNCTION IF EXISTS portal.sp_get_instance_tasks(bigint);
 
+-- Display URI of a node's primary input, without naming application keys:
+-- 1) the first object-valued "<role>Storage" key with a string uri, then the
+--    first "<role>Source" one (keys in sorted order within each group);
+-- 2) top-level sourceUri, then uri;
+-- 3) the first string-valued "<role>Storage" key.
+CREATE OR REPLACE FUNCTION portal.fn_node_input_source_uri(p_input jsonb)
+RETURNS text
+LANGUAGE sql
+IMMUTABLE
+PARALLEL SAFE
+AS $$
+  SELECT COALESCE(
+    (SELECT e.value ->> 'uri'
+       FROM jsonb_each(CASE WHEN jsonb_typeof(p_input) = 'object' THEN p_input ELSE '{}'::jsonb END) e
+      WHERE jsonb_typeof(e.value) = 'object'
+        AND jsonb_typeof(e.value -> 'uri') = 'string'
+        AND e.key ~ '^[a-z][A-Za-z0-9]*(Storage|Source)$'
+      ORDER BY (e.key ~ 'Source$'), e.key
+      LIMIT 1),
+    CASE WHEN jsonb_typeof(p_input) = 'object' THEN p_input ->> 'sourceUri' END,
+    CASE WHEN jsonb_typeof(p_input) = 'object' THEN p_input ->> 'uri' END,
+    (SELECT e.value #>> '{}'
+       FROM jsonb_each(CASE WHEN jsonb_typeof(p_input) = 'object' THEN p_input ELSE '{}'::jsonb END) e
+      WHERE jsonb_typeof(e.value) = 'string'
+        AND e.key ~ '^[a-z][A-Za-z0-9]*Storage$'
+      ORDER BY e.key
+      LIMIT 1)
+  );
+$$;
+
 CREATE OR REPLACE FUNCTION portal.sp_get_instance_tasks(p_workflow_instance_id bigint)
 RETURNS TABLE (
   node_execution_id bigint,
@@ -47,13 +77,7 @@ AS $$
     ne.completed_by_worker_id,
     tl.worker_id,
     tl.lease_expires_at_utc,
-    COALESCE(
-      ne.input_json #>> '{fastqStorage,uri}',
-      ne.input_json #>> '{fastqSource,uri}',
-      ne.input_json->>'sourceUri',
-      ne.input_json->>'uri',
-      ne.input_json->>'fastqStorage'
-    ),
+    portal.fn_node_input_source_uri(ne.input_json),
     ne.input_json,
     ne.output_json,
     ne.started_at_utc,
@@ -121,13 +145,7 @@ BEGIN
     ne.completed_by_worker_id,
     tl.worker_id,
     tl.lease_expires_at_utc,
-    COALESCE(
-      ne.input_json #>> '{fastqStorage,uri}',
-      ne.input_json #>> '{fastqSource,uri}',
-      ne.input_json->>'sourceUri',
-      ne.input_json->>'uri',
-      ne.input_json->>'fastqStorage'
-    ),
+    portal.fn_node_input_source_uri(ne.input_json),
     left(ne.output_json::text, 4000),
     ne.input_json,
     ne.output_json,

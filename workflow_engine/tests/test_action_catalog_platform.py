@@ -14,6 +14,7 @@ from goliath_app.actions.schema_export import export_catalog_document
 from goliath_app.actions.spec import ActionLevel, ActionSpec
 from goliath_app.core.models import PlanIterationsInput, PlanIterationsOutput
 from goliath_app.execution.local import execute_action
+from tests.helpers.forbidden_tokens import CHILD_APP_PACKAGE_PREFIXES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCAN_ROOTS = (
@@ -24,12 +25,7 @@ SCAN_ROOTS = (
     REPO_ROOT / "workflow_engine" / "rest" / "execution_scope.py",
 )
 
-FORBIDDEN_APP_PREFIXES = (
-    "meth" + "yl_worker",
-    "meth" + "yl_domain",
-    "meth" + "yl_utils",
-    "meth" + "yl_enricher",
-)
+FORBIDDEN_APP_PREFIXES = CHILD_APP_PACKAGE_PREFIXES
 
 
 def _iter_files() -> list[Path]:

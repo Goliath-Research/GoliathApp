@@ -1,4 +1,20 @@
-"""Neutral platform environment variables with one-release legacy fallbacks."""
+"""Neutral platform environment variables with opt-in legacy aliases.
+
+The platform reads only ``GOLIATH_*`` names. A child application that still
+deploys an older environment can opt in to aliases without the platform naming
+that application:
+
+``GOLIATH_LEGACY_ENV_PREFIXES``
+    Comma-separated prefixes (for example ``ACME``). ``GOLIATH_WORK_ROOT`` then
+    also accepts ``ACME_WORK_ROOT``; legacy file names derive from the lowercase
+    prefix (``/etc/acme/arc.env``, ``site/acme_site.json``,
+    ``default_acme_site.json``).
+``GOLIATH_LEGACY_ENV_ALIASES``
+    Explicit ``PREFERRED=LEGACY`` pairs separated by ``,`` or ``;`` for names that
+    do not follow the prefix rule.
+
+Every legacy hit logs a deprecation warning naming the preferred variable.
+"""
 
 from __future__ import annotations
 
@@ -11,11 +27,7 @@ logger = logging.getLogger(__name__)
 
 _WARNED: set[str] = set()
 
-_L_WORK_ROOT = "M" + "ETHYL_WORK_ROOT"
-_L_CFG_STORE = "M" + "ETHYL_CFG_STORE"
-_L_SHARE_CHMOD = "M" + "ETHYL_SHARE_CHMOD_IMAGE"
-_L_ALIGN_DOCKER = "M" + "ETHYL_ALIGN_DOCKER_USER"
-_L_DB_OVERRIDE = "M" + "ETHYLPIPELINE_DB"
+_PLATFORM_PREFIX = "GOLIATH_"
 
 
 def _warn_legacy(preferred: str) -> None:
@@ -24,36 +36,69 @@ def _warn_legacy(preferred: str) -> None:
     _WARNED.add(preferred)
     warnings.warn(
         "A deprecated platform environment variable is set; "
-        f"prefer {preferred} (one-release compatibility)",
+        f"prefer {preferred} (legacy alias opted in by the deployment)",
         DeprecationWarning,
         stacklevel=3,
     )
     logger.info("Using deprecated env alias; prefer %s", preferred)
 
 
-def env_first(*pairs: tuple[str, str], default: str | None = None) -> str | None:
-    """Return the first set value among (preferred, legacy) pairs."""
-    for preferred, legacy in pairs:
+def legacy_env_prefixes() -> tuple[str, ...]:
+    """Deployment-declared legacy prefixes (uppercase, no trailing underscore)."""
+    raw = os.environ.get("GOLIATH_LEGACY_ENV_PREFIXES", "")
+    out: list[str] = []
+    for part in raw.split(","):
+        name = part.strip().rstrip("_").upper()
+        if name and name.replace("_", "").isalnum() and name not in out:
+            out.append(name)
+    return tuple(out)
+
+
+def _explicit_aliases() -> dict[str, list[str]]:
+    raw = os.environ.get("GOLIATH_LEGACY_ENV_ALIASES", "")
+    aliases: dict[str, list[str]] = {}
+    for part in raw.replace(";", ",").split(","):
+        if "=" not in part:
+            continue
+        preferred, legacy = (x.strip() for x in part.split("=", 1))
+        if preferred and legacy:
+            aliases.setdefault(preferred, []).append(legacy)
+    return aliases
+
+
+def legacy_env_names(preferred: str) -> tuple[str, ...]:
+    """Legacy names accepted for ``preferred`` under the deployment's opt-in."""
+    names: list[str] = list(_explicit_aliases().get(preferred, []))
+    if preferred.startswith(_PLATFORM_PREFIX):
+        suffix = preferred[len(_PLATFORM_PREFIX) :]
+        names.extend(f"{prefix}_{suffix}" for prefix in legacy_env_prefixes())
+    return tuple(dict.fromkeys(n for n in names if n != preferred))
+
+
+def env_first(*preferred_names: str, default: str | None = None) -> str | None:
+    """Return the first set value among ``preferred_names`` and their opted-in aliases."""
+    for preferred in preferred_names:
         val = os.environ.get(preferred, "").strip()
         if val:
             return val
-        legacy_val = os.environ.get(legacy, "").strip()
-        if legacy_val:
-            _warn_legacy(preferred)
-            return legacy_val
+        for legacy in legacy_env_names(preferred):
+            legacy_val = os.environ.get(legacy, "").strip()
+            if legacy_val:
+                _warn_legacy(preferred)
+                return legacy_val
     return default
 
 
 def resolve_work_root() -> Path:
     raw = env_first(
-        ("GOLIATH_WORK_ROOT", _L_WORK_ROOT),
+        "GOLIATH_WORK_ROOT",
         default=os.environ.get("WORK_ROOT", "").strip() or "/work",
     )
     return Path(str(raw))
 
 
 def resolve_cfg_store_dir(work_root: Path | None = None) -> Path | None:
-    explicit = env_first(("GOLIATH_CFG_STORE", _L_CFG_STORE))
+    explicit = env_first("GOLIATH_CFG_STORE")
     if explicit:
         return Path(explicit)
     root = work_root or resolve_work_root()
@@ -62,16 +107,20 @@ def resolve_cfg_store_dir(work_root: Path | None = None) -> Path | None:
 
 
 def site_manifest_candidates(work_root: Path) -> tuple[Path, ...]:
-    """Existing site files, preferred first."""
-    legacy_name = "m" + "ethyl_site.json"
-    return (
-        work_root / "site" / "site.json",
-        work_root / "site" / legacy_name,
+    """Existing site files, preferred first (legacy names only when opted in)."""
+    return (work_root / "site" / "site.json",) + tuple(
+        work_root / "site" / f"{prefix.lower()}_site.json" for prefix in legacy_env_prefixes()
     )
 
 
 def resolve_site_manifest(work_root: Path | None = None) -> Path:
-    """Path to an existing site manifest, or the neutral default write target."""
+    """Path to an existing site manifest, or the neutral default write target.
+
+    ``GOLIATH_SITE_CONFIG`` names an explicit manifest path.
+    """
+    explicit = env_first("GOLIATH_SITE_CONFIG")
+    if explicit:
+        return Path(explicit)
     root = work_root or resolve_work_root()
     for path in site_manifest_candidates(root):
         if path.is_file():
@@ -81,15 +130,7 @@ def resolve_site_manifest(work_root: Path | None = None) -> Path:
 
 def resolve_database_url_override() -> str | None:
     """Full PostgreSQL URL override (libpq-style env still applies when unset)."""
-    for key in ("GOLIATH_DATABASE_URL", "WF_DATABASE_URL"):
-        val = os.environ.get(key, "").strip()
-        if val:
-            return val
-    legacy_val = os.environ.get(_L_DB_OVERRIDE, "").strip()
-    if legacy_val:
-        _warn_legacy("GOLIATH_DATABASE_URL")
-        return legacy_val
-    return None
+    return env_first("GOLIATH_DATABASE_URL", "WF_DATABASE_URL")
 
 
 class InsecureGatewayUrlError(ValueError):
@@ -137,36 +178,28 @@ def validate_api_base_url(
 
 
 def resolve_api_base(default: str = "https://localhost:8080/v1") -> str:
-    _L_API = "M" + "ETHYL_API_BASE"
-    raw = env_first(("GOLIATH_API_BASE", _L_API), default=default) or default
+    raw = env_first("GOLIATH_API_BASE", default=default) or default
     return validate_api_base_url(raw)
 
 
 def resolve_arc_env_path(default: str = "/etc/goliath/arc.env") -> Path:
-    _L_ARC = "M" + "ETHYL_ARC_ENV"
-    _legacy_default = "/etc/" + ("m" + "ethyl") + "/arc.env"
-    raw = env_first(("GOLIATH_ARC_ENV", _L_ARC))
+    raw = env_first("GOLIATH_ARC_ENV")
     if raw:
         return Path(raw)
-    if Path(_legacy_default).is_file():
-        _warn_legacy("GOLIATH_ARC_ENV")
-        return Path(_legacy_default)
+    for prefix in legacy_env_prefixes():
+        legacy_default = Path("/etc") / prefix.lower() / "arc.env"
+        if legacy_default.is_file():
+            _warn_legacy("GOLIATH_ARC_ENV")
+            return legacy_default
     return Path(default)
 
 
 def default_site_template_path(scripts_dir: Path) -> Path:
-    legacy = "default_" + ("m" + "ethyl_site.json")
-    for name in ("default_site.json", legacy):
+    names = ["default_site.json"] + [
+        f"default_{prefix.lower()}_site.json" for prefix in legacy_env_prefixes()
+    ]
+    for name in names:
         path = scripts_dir / name
         if path.is_file():
             return path
     raise FileNotFoundError(f"No default site template under {scripts_dir}")
-
-
-_L_REQUIRE_MOJO = "M" + "ETHYL_REQUIRE_MOJO_LINEAR"
-
-
-def resolve_require_mojo_linear_raw() -> str:
-    """Raw env flag for Mojo linear pack checks (defaults to required)."""
-    val = env_first(("GOLIATH_REQUIRE_MOJO_LINEAR", _L_REQUIRE_MOJO), default="1")
-    return str(val or "1").strip()

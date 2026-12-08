@@ -47,7 +47,7 @@ Paths below are under the `/v1` prefix the gateway serves. The OpenAPI document 
 2. From that public IP, `POST /v1/workers/enroll` with `cluster_key`, `external_worker_key`, and an optional `capabilities` array. The gateway reads the client address from the connection (or from `X-Real-IP` / the last `X-Forwarded-For` hop when the peer is a trusted proxy). It mints `worker_token` (`secrets.token_hex(32)`), stores the SHA-256 digest, and returns `worker_id` and the plaintext token once.
 3. A missing allowlist row, a revoked row, or an IP that does not match the preregistered address is HTTP 403. The client in this repository does not fall back to SQL.
 
-`goliath_worker.client.WorkflowRestClient.enroll` performs step 2. The default base URL is `GOLIATH_API_BASE` (legacy `METH` + `YL_API_BASE`), or `https://localhost:8080/v1`. Non-loopback URLs require `https://`; loopback `http://` requires `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1`.
+`goliath_worker.client.WorkflowRestClient.enroll` performs step 2. The default base URL is `GOLIATH_API_BASE` (or a deployment-declared legacy alias via `GOLIATH_LEGACY_ENV_PREFIXES`), or `https://localhost:8080/v1`. Non-loopback URLs require `https://`; loopback `http://` requires `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1`.
 
 ## Push wake (notify only)
 
