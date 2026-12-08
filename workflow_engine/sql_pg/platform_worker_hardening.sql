@@ -214,6 +214,138 @@ $$;
 
 -- ── W17: Enforce closed action output JSON schemas on submit ────────────────
 
+-- G5: recursive check of one output value against its schema node. Nested objects honour
+-- additionalProperties=false / required / properties, arrays their items / maxItems, strings their
+-- maxLength / pattern, and a declared "type" must match. Paths in errors use $.a.b[3] notation.
+CREATE OR REPLACE FUNCTION wf.fn_validate_output_node(
+  p_schema jsonb,
+  p_value jsonb,
+  p_path text,
+  p_depth integer
+)
+RETURNS void
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = wf, pg_temp
+AS $$
+DECLARE
+  v_types jsonb;
+  v_kind text;
+  v_ok boolean;
+  v_props jsonb;
+  v_key text;
+  v_req text;
+  v_sub jsonb;
+  v_text text;
+  v_max integer;
+  v_pattern text;
+  v_idx integer;
+BEGIN
+  IF p_schema IS NULL OR jsonb_typeof(p_schema) <> 'object' OR p_value IS NULL OR jsonb_typeof(p_value) = 'null' THEN
+    RETURN;
+  END IF;
+  IF p_depth > 32 THEN
+    RAISE EXCEPTION 'output value at % nests deeper than 32 levels', p_path USING ERRCODE = '22023';
+  END IF;
+
+  v_kind := jsonb_typeof(p_value);
+
+  IF p_schema ? 'type' THEN
+    v_types := CASE WHEN jsonb_typeof(p_schema -> 'type') = 'array' THEN p_schema -> 'type'
+                    ELSE jsonb_build_array(p_schema -> 'type') END;
+    SELECT bool_or(
+      CASE t
+        WHEN 'integer' THEN CASE WHEN v_kind = 'number'
+                                 THEN (p_value #>> '{}')::numeric = trunc((p_value #>> '{}')::numeric)
+                                 ELSE false END
+        WHEN 'number' THEN v_kind = 'number'
+        ELSE v_kind = t
+      END
+    ) INTO v_ok
+    FROM jsonb_array_elements_text(v_types) AS t;
+    IF NOT COALESCE(v_ok, false) THEN
+      RAISE EXCEPTION 'output field % has type % but schema requires %', p_path, v_kind, v_types::text
+        USING ERRCODE = '22023';
+    END IF;
+  END IF;
+
+  IF jsonb_typeof(p_schema -> 'enum') = 'array' THEN
+    IF NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p_schema -> 'enum') e WHERE e = p_value) THEN
+      RAISE EXCEPTION 'output field % value not in allowed enum', p_path USING ERRCODE = '22023';
+    END IF;
+  END IF;
+
+  IF v_kind = 'object' THEN
+    v_props := COALESCE(p_schema -> 'properties', '{}'::jsonb);
+    IF jsonb_typeof(p_schema -> 'additionalProperties') = 'boolean'
+       AND (p_schema ->> 'additionalProperties')::boolean = false THEN
+      FOR v_key IN SELECT jsonb_object_keys(p_value) LOOP
+        IF jsonb_typeof(v_props) <> 'object' OR NOT (v_props ? v_key) THEN
+          RAISE EXCEPTION 'unexpected output field % not declared in closed output schema',
+            CASE WHEN p_depth = 0 THEN v_key ELSE p_path || '.' || v_key END
+            USING ERRCODE = '22023';
+        END IF;
+      END LOOP;
+    END IF;
+    IF jsonb_typeof(p_schema -> 'required') = 'array' THEN
+      FOR v_req IN SELECT jsonb_array_elements_text(p_schema -> 'required') LOOP
+        IF NOT (p_value ? v_req) THEN
+          RAISE EXCEPTION 'missing required output field %',
+            CASE WHEN p_depth = 0 THEN v_req ELSE p_path || '.' || v_req END
+            USING ERRCODE = '22023';
+        END IF;
+      END LOOP;
+    END IF;
+    IF jsonb_typeof(v_props) = 'object' THEN
+      FOR v_key, v_sub IN SELECT * FROM jsonb_each(v_props) LOOP
+        IF p_value ? v_key THEN
+          PERFORM wf.fn_validate_output_node(
+            v_sub, p_value -> v_key,
+            CASE WHEN p_depth = 0 THEN v_key ELSE p_path || '.' || v_key END,
+            p_depth + 1
+          );
+        END IF;
+      END LOOP;
+    END IF;
+    IF jsonb_typeof(p_schema -> 'additionalProperties') = 'object' THEN
+      FOR v_key, v_sub IN SELECT * FROM jsonb_each(p_value) LOOP
+        IF jsonb_typeof(v_props) <> 'object' OR NOT (v_props ? v_key) THEN
+          PERFORM wf.fn_validate_output_node(
+            p_schema -> 'additionalProperties', v_sub,
+            CASE WHEN p_depth = 0 THEN v_key ELSE p_path || '.' || v_key END,
+            p_depth + 1
+          );
+        END IF;
+      END LOOP;
+    END IF;
+  ELSIF v_kind = 'array' THEN
+    v_max := (p_schema ->> 'maxItems')::integer;
+    IF v_max IS NOT NULL AND jsonb_array_length(p_value) > v_max THEN
+      RAISE EXCEPTION 'output field % exceeds maxItems %', p_path, v_max USING ERRCODE = '22023';
+    END IF;
+    IF jsonb_typeof(p_schema -> 'items') = 'object' THEN
+      v_idx := 0;
+      FOR v_sub IN SELECT jsonb_array_elements(p_value) LOOP
+        PERFORM wf.fn_validate_output_node(
+          p_schema -> 'items', v_sub, format('%s[%s]', p_path, v_idx), p_depth + 1
+        );
+        v_idx := v_idx + 1;
+      END LOOP;
+    END IF;
+  ELSIF v_kind = 'string' THEN
+    v_text := p_value #>> '{}';
+    v_max := (p_schema ->> 'maxLength')::integer;
+    IF v_max IS NOT NULL AND char_length(v_text) > v_max THEN
+      RAISE EXCEPTION 'output field % exceeds maxLength %', p_path, v_max USING ERRCODE = '22023';
+    END IF;
+    v_pattern := p_schema ->> 'pattern';
+    IF v_pattern IS NOT NULL AND v_text !~ v_pattern THEN
+      RAISE EXCEPTION 'output field % does not match pattern', p_path USING ERRCODE = '22023';
+    END IF;
+  END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION wf.fn_validate_worker_output_json(
   p_node_execution_id bigint,
   p_output_json jsonb
@@ -226,14 +358,6 @@ SET search_path = wf, pg_temp
 AS $$
 DECLARE
   v_schema jsonb;
-  v_props jsonb;
-  v_key text;
-  v_req text;
-  v_prop_schema jsonb;
-  v_val jsonb;
-  v_text text;
-  v_max_len integer;
-  v_pattern text;
 BEGIN
   IF p_output_json IS NULL THEN
     RETURN;
@@ -255,55 +379,8 @@ BEGIN
     RAISE EXCEPTION 'worker output_json must be a JSON object' USING ERRCODE = '22023';
   END IF;
 
-  v_props := COALESCE(v_schema -> 'properties', '{}'::jsonb);
-
-  IF COALESCE((v_schema ->> 'additionalProperties')::boolean, true) = false
-     AND jsonb_typeof(v_props) = 'object' THEN
-    FOR v_key IN SELECT jsonb_object_keys(p_output_json) LOOP
-      IF NOT (v_props ? v_key) THEN
-        RAISE EXCEPTION 'unexpected output field % not declared in closed output schema', v_key
-          USING ERRCODE = '22023';
-      END IF;
-    END LOOP;
-  END IF;
-
-  IF jsonb_typeof(v_schema -> 'required') = 'array' THEN
-    FOR v_req IN SELECT jsonb_array_elements_text(v_schema -> 'required') LOOP
-      IF NOT (p_output_json ? v_req) THEN
-        RAISE EXCEPTION 'missing required output field %', v_req USING ERRCODE = '22023';
-      END IF;
-    END LOOP;
-  END IF;
-
-  IF jsonb_typeof(v_props) = 'object' THEN
-    FOR v_key, v_prop_schema IN SELECT * FROM jsonb_each(v_props) LOOP
-      IF NOT (p_output_json ? v_key) THEN
-        CONTINUE;
-      END IF;
-      v_val := p_output_json -> v_key;
-      IF v_val IS NULL OR jsonb_typeof(v_val) = 'null' THEN
-        CONTINUE;
-      END IF;
-      IF jsonb_typeof(v_prop_schema -> 'enum') = 'array' THEN
-        IF NOT EXISTS (
-          SELECT 1 FROM jsonb_array_elements(v_prop_schema -> 'enum') e WHERE e = v_val
-        ) THEN
-          RAISE EXCEPTION 'output field % value not in allowed enum', v_key USING ERRCODE = '22023';
-        END IF;
-      END IF;
-      IF v_prop_schema ->> 'type' = 'string' AND jsonb_typeof(v_val) = 'string' THEN
-        v_text := v_val #>> '{}';
-        v_max_len := (v_prop_schema ->> 'maxLength')::integer;
-        IF v_max_len IS NOT NULL AND char_length(v_text) > v_max_len THEN
-          RAISE EXCEPTION 'output field % exceeds maxLength %', v_key, v_max_len USING ERRCODE = '22023';
-        END IF;
-        v_pattern := v_prop_schema ->> 'pattern';
-        IF v_pattern IS NOT NULL AND v_text !~ v_pattern THEN
-          RAISE EXCEPTION 'output field % does not match pattern', v_key USING ERRCODE = '22023';
-        END IF;
-      END IF;
-    END LOOP;
-  END IF;
+  -- G5: the whole document is checked, not only top-level keys.
+  PERFORM wf.fn_validate_output_node(v_schema, p_output_json, '$', 0);
 END;
 $$;
 

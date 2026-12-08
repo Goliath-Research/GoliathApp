@@ -15,6 +15,9 @@ def validate_output_schema_policy(
     Ensure every registered action output schema sets ``additionalProperties: false``
     and bounds every string property with ``enum``, ``pattern``, ``maxLength``, or
     ``format`` (unless explicitly listed in ``exemptions_doc`` with a reason).
+
+    The check is deep (G5): nested objects (properties and array items, at any depth) must be
+    closed as well, and nested strings bounded.
     """
     exempt_map: dict[str, str] = {}
     if exemptions_doc and isinstance(exemptions_doc.get("exempt_properties"), dict):
@@ -42,31 +45,80 @@ def validate_output_schema_policy(
         if not isinstance(schema_json, dict):
             violations.append(f"{action_name}: missing output schema_json")
             continue
-
-        if schema_json.get("additionalProperties") is not False and action_name not in exempt_open:
-            violations.append(
-                f"{action_name}: output schema must set additionalProperties=false"
-            )
-
-        props = schema_json.get("properties") or {}
-        if not isinstance(props, dict):
-            continue
-        for prop_name, prop_schema in sorted(props.items()):
-            if not isinstance(prop_schema, dict):
-                continue
-            if prop_schema.get("type") != "string":
-                continue
-            has_bound = any(
-                k in prop_schema for k in ("enum", "pattern", "maxLength", "format")
-            )
-            if has_bound:
-                continue
-            prop_key = f"{action_name}.{prop_name}"
-            if prop_key not in exempt_map:
-                violations.append(
-                    f"{prop_key}: output string field lacks enum/pattern/maxLength/format or recorded exemption"
-                )
+        _check_node(
+            schema_json,
+            str(action_name),
+            violations,
+            exempt_map=exempt_map,
+            open_allowed=str(action_name) in exempt_open,
+            depth=0,
+        )
     return violations
+
+
+# Nested output schemas deeper than this are refused rather than walked (G5).
+MAX_SCHEMA_DEPTH = 16
+
+
+def _check_node(
+    node: Mapping[str, Any],
+    path: str,
+    violations: list[str],
+    *,
+    exempt_map: Mapping[str, str],
+    open_allowed: bool,
+    depth: int,
+) -> None:
+    """Walk one schema node; every nested object is closed and every nested string is bounded (G5).
+
+    ``path`` is ``action.prop.sub`` for object properties and ``action.prop[]`` for array items. Exemption
+    keys use the same form, so existing top-level keys (``action.prop``) keep working.
+    """
+    if depth > MAX_SCHEMA_DEPTH:
+        violations.append(f"{path}: output schema nests deeper than {MAX_SCHEMA_DEPTH} levels")
+        return
+    node_type = node.get("type")
+    types = set(node_type) if isinstance(node_type, list) else {node_type}
+    props = node.get("properties")
+    is_object = "object" in types or isinstance(props, dict)
+    if is_object:
+        # Top-level objects may be opened by exempt_open_outputs; nested ones only by exempt_properties.
+        if node.get("additionalProperties") is not False:
+            nested_exempt = depth > 0 and path in exempt_map
+            if not (open_allowed and depth == 0) and not nested_exempt:
+                violations.append(
+                    f"{path}: output schema must set additionalProperties=false"
+                    if depth == 0
+                    else f"{path}: nested output object must set additionalProperties=false"
+                )
+        if isinstance(props, dict):
+            for prop_name, prop_schema in sorted(props.items()):
+                if isinstance(prop_schema, dict):
+                    _check_node(
+                        prop_schema,
+                        f"{path}.{prop_name}",
+                        violations,
+                        exempt_map=exempt_map,
+                        open_allowed=open_allowed,
+                        depth=depth + 1,
+                    )
+    if "array" in types:
+        items = node.get("items")
+        if isinstance(items, dict):
+            _check_node(
+                items,
+                f"{path}[]",
+                violations,
+                exempt_map=exempt_map,
+                open_allowed=open_allowed,
+                depth=depth + 1,
+            )
+    if "string" in types and depth > 0:
+        has_bound = any(k in node for k in ("enum", "const", "pattern", "maxLength", "format"))
+        if not has_bound and path not in exempt_map:
+            violations.append(
+                f"{path}: output string field lacks enum/pattern/maxLength/format or recorded exemption"
+            )
 
 
 def load_exemptions_file(path: Path) -> dict[str, Any]:
