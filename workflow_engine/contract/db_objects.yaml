@@ -399,7 +399,7 @@ objects:
       required: true
       parameters:
         - { name: study_row_id, type: bigint, direction: in }
-      notes: Persist published fastqSource + sampleDestination endpoint ids on cfg.study.document_json
+      notes: Persist published inputSource + sampleDestination endpoint ids on cfg.study.document_json
     - name: portal.sp_get_study_action_config_overlay
       kind: procedure
       required: true

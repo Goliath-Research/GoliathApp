@@ -115,6 +115,11 @@ BEGIN
 END
 $reg_access_audit$;
 
+-- G4: semantic reads record how many rows were returned and how many carried no Meta object id.
+-- Nullable so rows written before this change keep their ledger hash (fn_ledger_row_hash strips nulls).
+ALTER TABLE portal.access_audit ADD COLUMN IF NOT EXISTS row_count integer NULL;
+ALTER TABLE portal.access_audit ADD COLUMN IF NOT EXISTS unidentified_row_count integer NULL;
+
 REVOKE ALL ON portal.access_audit FROM PUBLIC;
 
 CREATE TABLE IF NOT EXISTS portal.storage_access_audit (
@@ -485,6 +490,74 @@ BEGIN
 END;
 $$;
 
+-- G4: which key of a semantic result row holds the Meta object id. NULL uses the default key list.
+ALTER TABLE portal.semantic_entity ADD COLUMN IF NOT EXISTS audit_object_id_key text NULL;
+
+CREATE OR REPLACE FUNCTION portal.fn_semantic_row_object_id(p_row jsonb, p_key text DEFAULT NULL)
+RETURNS integer
+LANGUAGE sql
+IMMUTABLE
+SET search_path = portal, pg_temp
+AS $$
+  SELECT CASE WHEN v ~ '^[0-9]{1,10}$' AND v::bigint <= 2147483647 THEN v::integer END
+  FROM (
+    SELECT p_row ->> k AS v, ord
+    FROM unnest(
+      CASE WHEN p_key IS NOT NULL THEN ARRAY[p_key]
+           ELSE ARRAY['obj_id', 'ObjID', 'object_id', 'ObjectID', 'id', 'ID'] END
+    ) WITH ORDINALITY AS keys(k, ord)
+    WHERE jsonb_typeof(p_row) = 'object' AND p_row ? k
+  ) found
+  ORDER BY ord
+  LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_access_audit_append_rows(
+  p_actor_user_id integer,
+  p_session_id integer,
+  p_scope_id integer,
+  p_class_id integer,
+  p_class_name text,
+  p_rows jsonb[],
+  p_object_id_key text,
+  p_access_route text,
+  p_method_name text DEFAULT NULL
+)
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+DECLARE
+  v_ids integer[];
+  v_unidentified integer;
+  v_audit_id bigint;
+BEGIN
+  SELECT
+    COALESCE(array_agg(DISTINCT x.obj_id ORDER BY x.obj_id) FILTER (WHERE x.obj_id IS NOT NULL), '{}'::integer[]),
+    count(*) FILTER (WHERE x.obj_id IS NULL)::integer
+  INTO v_ids, v_unidentified
+  FROM (
+    SELECT portal.fn_semantic_row_object_id(r, p_object_id_key) AS obj_id
+    FROM unnest(COALESCE(p_rows, '{}'::jsonb[])) AS r
+  ) x;
+
+  -- Same row shape as fn_access_audit_append, plus the row counts (the ledger refuses later UPDATEs).
+  INSERT INTO portal.access_audit (
+    actor_user_id, session_id, active_role_id, scope_id,
+    class_id, class_name, object_ids, access_route, method_name, break_glass_grant_id,
+    row_count, unidentified_row_count
+  ) VALUES (
+    p_actor_user_id, p_session_id, portal.fn_session_active_role_id(p_session_id), p_scope_id,
+    p_class_id, COALESCE(p_class_name, ''), v_ids,
+    p_access_route, p_method_name, portal.fn_active_break_glass_grant_id(p_actor_user_id, p_scope_id),
+    COALESCE(cardinality(p_rows), 0), v_unidentified
+  )
+  RETURNING audit_id INTO v_audit_id;
+  RETURN v_audit_id;
+END;
+$$;
+
 -- Audited semantic request runner (replaces portal_session_active_role_api.sql version).
 CREATE OR REPLACE FUNCTION portal.sp_run_semantic_request(
   p_session_token text,
@@ -504,6 +577,8 @@ DECLARE
   v_limit integer;
   v_entity portal.semantic_entity%ROWTYPE;
   v_class_name text;
+  v_audited boolean := false;
+  v_rows jsonb[];
 BEGIN
   SELECT *
   INTO v_sess
@@ -567,19 +642,7 @@ BEGIN
       'read',
       v_sess.session_id
     );
-    IF portal.fn_class_audits_reads(v_entity.meta_class_id) THEN
-      SELECT c."Name" INTO v_class_name FROM "Meta"."Classes" c WHERE c."ID" = v_entity.meta_class_id;
-      PERFORM portal.fn_access_audit_append(
-        v_sess.user_id,
-        v_sess.session_id,
-        v_sess.active_scope_id,
-        v_entity.meta_class_id,
-        COALESCE(v_class_name, v_entity.code),
-        '{}'::integer[],
-        'semantic.request',
-        p_request_code
-      );
-    END IF;
+    v_audited := portal.fn_class_audits_reads(v_entity.meta_class_id);
   END IF;
 
   IF v_req.target_kind = 'function' THEN
@@ -589,12 +652,12 @@ BEGIN
         'filter_template is not supported for function targets in v1'
       );
     END IF;
-    RETURN QUERY EXECUTE format(
-      'SELECT to_jsonb(r) FROM %s($1, $2, $3) r',
+    EXECUTE format(
+      'SELECT COALESCE(array_agg(to_jsonb(r)), ''{}''::jsonb[]) FROM %s($1, $2, $3) r',
       v_req.target_name
     )
+    INTO v_rows
     USING v_sess.user_id, COALESCE(p_params, '{}'::jsonb), v_limit;
-    RETURN;
   END IF;
 
   IF v_req.target_kind = 'template' THEN
@@ -602,29 +665,46 @@ BEGIN
       PERFORM portal.fn_semantic_raise('GS501', 'template target missing storage_relation');
     END IF;
 
-    IF v_req.target_name = 'portal.fn_semantic_core_filter_organizations' THEN
-      RETURN QUERY
-      SELECT to_jsonb(r)
-      FROM portal.fn_semantic_core_filter_organizations(
-        v_sess.user_id,
-        COALESCE(p_params, '{}'::jsonb),
-        v_limit,
-        v_req.entity_id,
-        COALESCE(p_filter, v_req.filter_template, '{}'::jsonb)
-      ) r;
-      RETURN;
+    IF v_req.target_name <> 'portal.fn_semantic_core_filter_organizations' THEN
+      PERFORM portal.fn_semantic_raise(
+        'GS501',
+        format('template target %s is not supported in v1', v_req.target_name)
+      );
     END IF;
-
+    SELECT COALESCE(array_agg(to_jsonb(r)), '{}'::jsonb[])
+    INTO v_rows
+    FROM portal.fn_semantic_core_filter_organizations(
+      v_sess.user_id,
+      COALESCE(p_params, '{}'::jsonb),
+      v_limit,
+      v_req.entity_id,
+      COALESCE(p_filter, v_req.filter_template, '{}'::jsonb)
+    ) r;
+  ELSIF v_req.target_kind <> 'function' THEN
     PERFORM portal.fn_semantic_raise(
       'GS501',
-      format('template target %s is not supported in v1', v_req.target_name)
+      format('target_kind %s is not supported in v1', v_req.target_kind)
     );
   END IF;
 
-  PERFORM portal.fn_semantic_raise(
-    'GS501',
-    format('target_kind %s is not supported in v1', v_req.target_kind)
-  );
+  -- G4: audit after the read so the ledger row lists the Meta object ids actually returned.
+  -- Runs in the same transaction as the read: if the audit insert fails, no rows are returned.
+  IF v_audited THEN
+    SELECT c."Name" INTO v_class_name FROM "Meta"."Classes" c WHERE c."ID" = v_entity.meta_class_id;
+    PERFORM portal.fn_access_audit_append_rows(
+      v_sess.user_id,
+      v_sess.session_id,
+      v_sess.active_scope_id,
+      v_entity.meta_class_id,
+      COALESCE(v_class_name, v_entity.code),
+      v_rows,
+      v_entity.audit_object_id_key,
+      'semantic.request',
+      p_request_code
+    );
+  END IF;
+
+  RETURN QUERY SELECT x FROM unnest(v_rows) AS x;
 END;
 $$;
 

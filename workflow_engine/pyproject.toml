@@ -27,6 +27,7 @@ goliath-reclaim-leases = "rest.reclaim_leases:main"
 goliath-workflow-run = "local.runner:main"
 goliath-cfg = "cfg.cli:main"
 goliath-export-action-schemas = "goliath_app.actions.schema_export:main"
+goliath-security-contract = "goliath_app.security.contract:main"
 goliath-semantic-export = "goliath_app.semantic.export:main"
 goliath-mqtt-adapter = "goliath_app.device_adapter.mqtt_adapter:mqtt_main"
 goliath-ha-adapter = "goliath_app.device_adapter.ha_adapter:ha_main"
@@ -45,6 +46,9 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 where = [".", ".."]
 include = ["rest*", "local*", "admin*", "ops*", "cfg*", "domain*", "contract*", "goliath_app*", "goliath_worker*"]
+
+[tool.setuptools.package-data]
+"goliath_app.security.contract" = ["*.json"]
 
 [tool.setuptools.package-dir]
 "" = "."

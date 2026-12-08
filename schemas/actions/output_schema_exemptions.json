@@ -1,6 +1,12 @@
 {
   "exempt_open_outputs": {},
   "exempt_properties": {
+    "validation.plan_iterations.centroidSeedGroups[]": {
+      "reason": "G5 deep check: free-form centroid seed group records from the local validation plan helper (no PHI); typed model is a follow-up."
+    },
+    "validation.plan_iterations.iterations[]": {
+      "reason": "G5 deep check: free-form iteration descriptors echoed from the validation plan input (no PHI); typed model is a follow-up."
+    },
     "validation.plan_iterations.projectPath": {
       "reason": "Generic directory path echo from local validation plan helper; bounded path string outside PHI records."
     },
@@ -12,6 +18,9 @@
     },
     "workflow.device_adapter.command.detail": {
       "reason": "Generic device command status string returned by hardware adapter transport."
+    },
+    "workflow.device_adapter.observe.readings[]": {
+      "reason": "G5 deep check: device readings are adapter-defined key/value records; adapters narrow them in their own output schemas."
     },
     "workflow.json_path_string.value": {
       "reason": "Generic JSON path string extractor node over workflow configuration/state payloads."

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from domain.application_extension import get_application_profiles_module
+from domain.application_extension import application_extension_attr
 from domain.compiler import compile_domain_program_file
 from domain.verify_workflow import (
     compare_compiled_to_db_nodes,
@@ -14,9 +14,8 @@ from domain.verify_workflow import (
 )
 
 
-def _verify_wgbs_align_bake(site, profile_ac):
-    mod = get_application_profiles_module()
-    fn = getattr(mod, "verify_wgbs_align_bake", None)
+def _verify_site_bake(site, profile_ac):
+    fn = application_extension_attr("verify_site_bake")
     if not callable(fn):
         return []
     return fn(site, profile_ac)
@@ -40,12 +39,12 @@ def run_verify_workflow(
         if procedure_path and procedure_path.is_file():
             proc = json.loads(procedure_path.read_text(encoding="utf-8"))
             profile_ac = proc.get("actionConfig")
-        for f in _verify_wgbs_align_bake(site, profile_ac):
+        for f in _verify_site_bake(site, profile_ac):
             bake_findings.append(
                 {"severity": f.severity, "code": f.code, "message": f.message}
             )
             report.findings.append(f)
-    payload["wgbs_align_bake"] = bake_findings
+    payload["site_bake"] = bake_findings
 
     db_findings: List[Dict[str, str]] = []
     if check_db:
