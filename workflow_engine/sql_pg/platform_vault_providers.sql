@@ -258,6 +258,71 @@ BEGIN
 END
 $storage_op$;
 
+-- G2: verify a JSON payload/context explicitly references the requested endpoint or its credential_ref.
+CREATE OR REPLACE FUNCTION wf.fn_jsonb_references_storage_endpoint(
+  p_doc jsonb,
+  p_endpoint_name text,
+  p_credential_name text DEFAULT NULL,
+  p_depth integer DEFAULT 0
+)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = wf, pg_temp
+AS $$
+DECLARE
+  v_kind text;
+  v_key text;
+  v_val jsonb;
+  v_elem jsonb;
+BEGIN
+  IF p_doc IS NULL OR p_depth > 16 THEN
+    RETURN false;
+  END IF;
+  v_kind := jsonb_typeof(p_doc);
+  IF v_kind = 'object' THEN
+    IF (
+      (p_doc ->> 'authMode' = 'credential_ref' OR p_doc -> 'credentials' ->> 'authMode' = 'credential_ref')
+      AND (
+        p_doc ->> 'storageEndpointName' = p_endpoint_name
+        OR p_doc -> 'credentials' ->> 'storageEndpointName' = p_endpoint_name
+        OR (
+          p_credential_name IS NOT NULL
+          AND (
+            p_doc ->> 'credentialName' = p_credential_name
+            OR p_doc -> 'credentials' ->> 'credentialName' = p_credential_name
+          )
+        )
+      )
+    ) THEN
+      RETURN true;
+    END IF;
+    FOR v_key, v_val IN SELECT * FROM jsonb_each(p_doc) LOOP
+      IF jsonb_typeof(v_val) = 'string'
+         AND (v_key IN ('storageEndpointName', 'storage_endpoint_name', 'storageEndpoint')
+              OR v_key ~ '^[a-z][A-Za-z0-9]*StorageEndpoint$')
+         AND (v_val #>> '{}') = p_endpoint_name THEN
+        RETURN true;
+      END IF;
+      IF jsonb_typeof(v_val) IN ('object', 'array')
+         AND wf.fn_jsonb_references_storage_endpoint(v_val, p_endpoint_name, p_credential_name, p_depth + 1) THEN
+        RETURN true;
+      END IF;
+    END LOOP;
+  ELSIF v_kind = 'array' THEN
+    FOR v_elem IN SELECT jsonb_array_elements(p_doc) LOOP
+      IF jsonb_typeof(v_elem) IN ('object', 'array')
+         AND wf.fn_jsonb_references_storage_endpoint(v_elem, p_endpoint_name, p_credential_name, p_depth + 1) THEN
+        RETURN true;
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN false;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION wf.fn_jsonb_references_storage_endpoint(jsonb, text, text, integer) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION wf.sp_worker_storage_credential_issue(
   p_worker_id bigint,
   p_session_token text,
@@ -292,6 +357,9 @@ DECLARE
   v_bucket text;
   v_prefix text;
   v_instance bigint;
+  v_input_json jsonb;
+  v_context_json jsonb;
+  v_authorized boolean := false;
   v_user_id integer;
   v_audit_id bigint;
   v_ts timestamptz;
@@ -305,9 +373,11 @@ BEGIN
     RAISE EXCEPTION 'invalid credential issue outcome %', p_outcome USING ERRCODE = '22023';
   END IF;
 
-  SELECT ne.workflow_instance_id INTO v_instance
+  SELECT ne.workflow_instance_id, ne.input_json, wi.context_json
+  INTO v_instance, v_input_json, v_context_json
   FROM wf.task_lease tl
   JOIN wf.node_execution ne ON ne.id = tl.node_execution_id
+  JOIN wf.workflow_instance wi ON wi.id = ne.workflow_instance_id
   WHERE tl.node_execution_id = p_node_execution_id
     AND tl.worker_id = p_worker_id
     AND tl.lease_expires_at_utc > now();
@@ -335,6 +405,39 @@ BEGIN
   IF v_cred.id IS NULL OR v_cred.auth_mode <> 'vault_ref' OR v_ref IS NULL THEN
     RAISE EXCEPTION 'storage endpoint % has no vault-backed credential (auth_mode vault_ref with secretRef)',
       v_ep.name USING ERRCODE = '22023';
+  END IF;
+
+  -- G2: endpoint must be explicitly bound to the leased task, workflow context, or linked study/site assets.
+  v_authorized :=
+    wf.fn_jsonb_references_storage_endpoint(v_input_json, v_ep.name, v_cred.name, 0)
+    OR wf.fn_jsonb_references_storage_endpoint(v_context_json, v_ep.name, v_cred.name, 0)
+    OR EXISTS (
+      SELECT 1
+      FROM cfg.study_instance_link l
+      JOIN cfg.study s ON s.id = l.study_row_id
+      WHERE l.workflow_instance_id = v_instance
+        AND (
+          (
+            jsonb_typeof(s.document_json -> 'storage') = 'object'
+            AND EXISTS (
+              SELECT 1
+              FROM jsonb_each_text(s.document_json -> 'storage') kv(k, v)
+              WHERE kv.k LIKE '%EndpointId' AND kv.v = v_ep.id::text
+            )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM cfg.site_reference_asset sra
+            JOIN cfg.reference_asset ra ON ra.id = sra.reference_asset_id
+            WHERE l.site_id IS NOT NULL
+              AND sra.site_id = l.site_id
+              AND ra.storage_endpoint_id = v_ep.id
+          )
+        )
+    );
+  IF NOT COALESCE(v_authorized, false) THEN
+    RAISE EXCEPTION 'storage endpoint % is not authorized for node execution %', v_ep.name, p_node_execution_id
+      USING ERRCODE = '42501';
   END IF;
 
   v_bucket := COALESCE(
@@ -381,7 +484,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = portal, pg_temp
+SET search_path = portal, cfg, pg_temp
 AS $$
   WITH issued AS (
     SELECT a.correlation_id, a.worker_id, a.storage_endpoint_name, min(a.recorded_at_utc) AS issued_at_utc
@@ -397,6 +500,13 @@ AS $$
   ),
   vault_endpoints AS (
     SELECT DISTINCT i.storage_endpoint_name FROM issued i
+    UNION
+    SELECT DISTINCT e.name AS storage_endpoint_name
+    FROM cfg.storage_endpoint e
+    JOIN cfg.credential c
+      ON (e.credential_id IS NOT NULL AND c.id = e.credential_id)
+      OR (e.credential_id IS NULL AND c.name = e.credential_name AND c.status = 'published')
+    WHERE e.status = 'published' AND c.auth_mode = 'vault_ref'
   ),
   accesses AS (
     SELECT a.correlation_id, a.worker_id, a.storage_endpoint_name,

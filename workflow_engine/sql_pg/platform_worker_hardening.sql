@@ -229,6 +229,14 @@ IMMUTABLE
 SET search_path = wf, pg_temp
 AS $$
 DECLARE
+  v_defs jsonb;
+  v_ref text;
+  v_ref_name text;
+  v_target jsonb;
+  v_branch jsonb;
+  v_kw text;
+  v_matches integer;
+  v_last_err text;
   v_types jsonb;
   v_kind text;
   v_ok boolean;
@@ -247,6 +255,77 @@ BEGIN
   IF p_depth > 32 THEN
     RAISE EXCEPTION 'output value at % nests deeper than 32 levels', p_path USING ERRCODE = '22023';
   END IF;
+
+  v_defs := CASE
+    WHEN jsonb_typeof(p_schema -> '$defs') = 'object' THEN p_schema -> '$defs'
+    WHEN jsonb_typeof(p_schema -> 'definitions') = 'object' THEN p_schema -> 'definitions'
+    ELSE NULL
+  END;
+
+  IF jsonb_typeof(p_schema -> '$ref') = 'string' THEN
+    v_ref := p_schema ->> '$ref';
+    IF v_ref LIKE '#/$defs/%' THEN
+      v_ref_name := substr(v_ref, 9);
+    ELSIF v_ref LIKE '#/definitions/%' THEN
+      v_ref_name := substr(v_ref, 15);
+    ELSE
+      RAISE EXCEPTION 'unsupported output schema $ref % at %', v_ref, p_path USING ERRCODE = '22023';
+    END IF;
+    v_target := CASE WHEN v_defs IS NOT NULL THEN v_defs -> v_ref_name ELSE NULL END;
+    IF v_target IS NULL OR jsonb_typeof(v_target) <> 'object' THEN
+      RAISE EXCEPTION 'unresolved output schema $ref % at %', v_ref, p_path USING ERRCODE = '22023';
+    END IF;
+    IF v_defs IS NOT NULL AND NOT (v_target ? '$defs') THEN
+      v_target := v_target || jsonb_build_object('$defs', v_defs);
+    END IF;
+    PERFORM wf.fn_validate_output_node(v_target, p_value, p_path, p_depth + 1);
+    RETURN;
+  END IF;
+
+  IF jsonb_typeof(p_schema -> 'allOf') = 'array' THEN
+    FOR v_branch IN SELECT jsonb_array_elements(p_schema -> 'allOf') LOOP
+      IF jsonb_typeof(v_branch) = 'object' THEN
+        IF v_defs IS NOT NULL AND NOT (v_branch ? '$defs') THEN
+          v_branch := v_branch || jsonb_build_object('$defs', v_defs);
+        END IF;
+        PERFORM wf.fn_validate_output_node(v_branch, p_value, p_path, p_depth + 1);
+      END IF;
+    END LOOP;
+  END IF;
+
+  FOREACH v_kw IN ARRAY ARRAY['anyOf', 'oneOf'] LOOP
+    IF jsonb_typeof(p_schema -> v_kw) = 'array' THEN
+      v_matches := 0;
+      v_last_err := NULL;
+      FOR v_branch IN SELECT jsonb_array_elements(p_schema -> v_kw) LOOP
+        IF jsonb_typeof(v_branch) <> 'object' THEN
+          CONTINUE;
+        END IF;
+        IF v_branch ->> 'type' = 'null' THEN
+          CONTINUE;
+        END IF;
+        IF v_defs IS NOT NULL AND NOT (v_branch ? '$defs') THEN
+          v_branch := v_branch || jsonb_build_object('$defs', v_defs);
+        END IF;
+        BEGIN
+          PERFORM wf.fn_validate_output_node(v_branch, p_value, p_path, p_depth + 1);
+          v_matches := v_matches + 1;
+          IF v_kw = 'anyOf' THEN
+            EXIT;
+          END IF;
+        EXCEPTION
+          WHEN SQLSTATE '22023' THEN
+            v_last_err := SQLERRM;
+        END;
+      END LOOP;
+      IF v_matches = 0 THEN
+        RAISE EXCEPTION '%', COALESCE(v_last_err, format('output field %s does not satisfy %s', p_path, v_kw))
+          USING ERRCODE = '22023';
+      ELSIF v_kw = 'oneOf' AND v_matches > 1 THEN
+        RAISE EXCEPTION 'output field % matched multiple branches in oneOf', p_path USING ERRCODE = '22023';
+      END IF;
+    END IF;
+  END LOOP;
 
   v_kind := jsonb_typeof(p_value);
 
@@ -299,6 +378,9 @@ BEGIN
     IF jsonb_typeof(v_props) = 'object' THEN
       FOR v_key, v_sub IN SELECT * FROM jsonb_each(v_props) LOOP
         IF p_value ? v_key THEN
+          IF v_defs IS NOT NULL AND jsonb_typeof(v_sub) = 'object' AND NOT (v_sub ? '$defs') THEN
+            v_sub := v_sub || jsonb_build_object('$defs', v_defs);
+          END IF;
           PERFORM wf.fn_validate_output_node(
             v_sub, p_value -> v_key,
             CASE WHEN p_depth = 0 THEN v_key ELSE p_path || '.' || v_key END,
@@ -311,7 +393,12 @@ BEGIN
       FOR v_key, v_sub IN SELECT * FROM jsonb_each(p_value) LOOP
         IF jsonb_typeof(v_props) <> 'object' OR NOT (v_props ? v_key) THEN
           PERFORM wf.fn_validate_output_node(
-            p_schema -> 'additionalProperties', v_sub,
+            CASE
+              WHEN v_defs IS NOT NULL AND NOT ((p_schema -> 'additionalProperties') ? '$defs')
+              THEN (p_schema -> 'additionalProperties') || jsonb_build_object('$defs', v_defs)
+              ELSE p_schema -> 'additionalProperties'
+            END,
+            v_sub,
             CASE WHEN p_depth = 0 THEN v_key ELSE p_path || '.' || v_key END,
             p_depth + 1
           );
@@ -324,10 +411,14 @@ BEGIN
       RAISE EXCEPTION 'output field % exceeds maxItems %', p_path, v_max USING ERRCODE = '22023';
     END IF;
     IF jsonb_typeof(p_schema -> 'items') = 'object' THEN
+      v_sub := p_schema -> 'items';
+      IF v_defs IS NOT NULL AND NOT (v_sub ? '$defs') THEN
+        v_sub := v_sub || jsonb_build_object('$defs', v_defs);
+      END IF;
       v_idx := 0;
-      FOR v_sub IN SELECT jsonb_array_elements(p_value) LOOP
+      FOR v_branch IN SELECT jsonb_array_elements(p_value) LOOP
         PERFORM wf.fn_validate_output_node(
-          p_schema -> 'items', v_sub, format('%s[%s]', p_path, v_idx), p_depth + 1
+          v_sub, v_branch, format('%s[%s]', p_path, v_idx), p_depth + 1
         );
         v_idx := v_idx + 1;
       END LOOP;

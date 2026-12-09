@@ -64,3 +64,56 @@ def test_runaway_nesting_is_refused() -> None:
         node = _closed(n=node)
     violations = validate_output_schema_policy(_catalog(node))
     assert any("nests deeper than 16 levels" in v for v in violations)
+
+
+def test_anyof_oneof_allof_and_defs_refs_are_walked() -> None:
+    schema_bad_anyof = _closed(
+        detail={"anyOf": [{"type": "string"}, {"type": "null"}]}
+    )
+    assert validate_output_schema_policy(_catalog(schema_bad_anyof)) == [
+        "demo.act.detail: output string field lacks enum/pattern/maxLength/format or recorded exemption"
+    ]
+
+    schema_good_anyof = _closed(
+        detail={"anyOf": [{"type": "string", "maxLength": 64}, {"type": "null"}]}
+    )
+    assert validate_output_schema_policy(_catalog(schema_good_anyof)) == []
+
+    schema_refs_bad = {
+        "$defs": {
+            "Sub": {"type": "object", "properties": {"note": {"type": "string"}}}
+        },
+        **_closed(sub={"$ref": "#/$defs/Sub"}),
+    }
+    assert validate_output_schema_policy(_catalog(schema_refs_bad)) == [
+        "demo.act.sub: nested output object must set additionalProperties=false",
+        "demo.act.sub.note: output string field lacks enum/pattern/maxLength/format or recorded exemption",
+    ]
+
+    schema_refs_good = {
+        "$defs": {
+            "Sub": _closed(note={"type": "string", "maxLength": 32}),
+        },
+        **_closed(
+            sub={"$ref": "#/$defs/Sub"},
+            combo={"oneOf": [{"type": "string", "maxLength": 8}, {"type": "integer"}]},
+            merged={"allOf": [_closed(tag={"type": "string", "pattern": "^[a-z]+$"})]},
+        ),
+    }
+    assert validate_output_schema_policy(_catalog(schema_refs_good)) == []
+
+    schema_bad_ref = _closed(sub={"$ref": "#/$defs/DoesNotExist"})
+    assert validate_output_schema_policy(_catalog(schema_bad_ref)) == [
+        "demo.act.sub: unresolved output schema $ref '#/$defs/DoesNotExist'"
+    ]
+
+    schema_cyclic_ref = {
+        "$defs": {
+            "Node": _closed(
+                name={"type": "string", "maxLength": 16},
+                next={"anyOf": [{"$ref": "#/$defs/Node"}, {"type": "null"}]},
+            )
+        },
+        **_closed(head={"$ref": "#/$defs/Node"}),
+    }
+    assert validate_output_schema_policy(_catalog(schema_cyclic_ref)) == []

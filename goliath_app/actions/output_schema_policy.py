@@ -45,6 +45,10 @@ def validate_output_schema_policy(
         if not isinstance(schema_json, dict):
             violations.append(f"{action_name}: missing output schema_json")
             continue
+        raw_defs = schema_json.get("$defs")
+        if not isinstance(raw_defs, dict):
+            raw_defs = schema_json.get("definitions")
+        root_defs = raw_defs if isinstance(raw_defs, dict) else {}
         _check_node(
             schema_json,
             str(action_name),
@@ -52,12 +56,32 @@ def validate_output_schema_policy(
             exempt_map=exempt_map,
             open_allowed=str(action_name) in exempt_open,
             depth=0,
+            root_defs=root_defs,
+            seen_refs=frozenset(),
         )
     return violations
 
 
 # Nested output schemas deeper than this are refused rather than walked (G5).
 MAX_SCHEMA_DEPTH = 16
+
+
+def _resolve_local_ref(ref: str, root_defs: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    for prefix in ("#/$defs/", "#/definitions/"):
+        if ref.startswith(prefix):
+            name = ref[len(prefix) :]
+            target = root_defs.get(name)
+            if isinstance(target, dict):
+                return target
+    return None
+
+
+def _is_pure_null_branch(branch: Mapping[str, Any]) -> bool:
+    if branch.get("type") != "null":
+        return False
+    return not any(
+        k in branch for k in ("properties", "items", "$ref", "anyOf", "oneOf", "allOf")
+    )
 
 
 def _check_node(
@@ -68,6 +92,8 @@ def _check_node(
     exempt_map: Mapping[str, str],
     open_allowed: bool,
     depth: int,
+    root_defs: Mapping[str, Any] = {},
+    seen_refs: frozenset[str] = frozenset(),
 ) -> None:
     """Walk one schema node; every nested object is closed and every nested string is bounded (G5).
 
@@ -77,6 +103,43 @@ def _check_node(
     if depth > MAX_SCHEMA_DEPTH:
         violations.append(f"{path}: output schema nests deeper than {MAX_SCHEMA_DEPTH} levels")
         return
+
+    ref = node.get("$ref")
+    if isinstance(ref, str):
+        target = _resolve_local_ref(ref, root_defs)
+        if target is None:
+            violations.append(f"{path}: unresolved output schema $ref {ref!r}")
+            return
+        if ref not in seen_refs:
+            _check_node(
+                target,
+                path,
+                violations,
+                exempt_map=exempt_map,
+                open_allowed=open_allowed,
+                depth=depth + 1,
+                root_defs=root_defs,
+                seen_refs=seen_refs | {ref},
+            )
+        return
+
+    for kw in ("anyOf", "oneOf", "allOf"):
+        branches = node.get(kw)
+        if isinstance(branches, list):
+            for branch in branches:
+                if not isinstance(branch, dict) or _is_pure_null_branch(branch):
+                    continue
+                _check_node(
+                    branch,
+                    path,
+                    violations,
+                    exempt_map=exempt_map,
+                    open_allowed=open_allowed,
+                    depth=depth + 1,
+                    root_defs=root_defs,
+                    seen_refs=seen_refs,
+                )
+
     node_type = node.get("type")
     types = set(node_type) if isinstance(node_type, list) else {node_type}
     props = node.get("properties")
@@ -101,6 +164,8 @@ def _check_node(
                         exempt_map=exempt_map,
                         open_allowed=open_allowed,
                         depth=depth + 1,
+                        root_defs=root_defs,
+                        seen_refs=seen_refs,
                     )
     if "array" in types:
         items = node.get("items")
@@ -112,6 +177,8 @@ def _check_node(
                 exempt_map=exempt_map,
                 open_allowed=open_allowed,
                 depth=depth + 1,
+                root_defs=root_defs,
+                seen_refs=seen_refs,
             )
     if "string" in types and depth > 0:
         has_bound = any(k in node for k in ("enum", "const", "pattern", "maxLength", "format"))

@@ -314,16 +314,32 @@ def test_storage_credentials_are_issued_through_the_ledger(stack: dict[str, Any]
 
     root = _root_client()
     name = f"vault-ep-{uuid.uuid4().hex[:6]}"
+    other_name = f"vault-ep-other-{uuid.uuid4().hex[:6]}"
     root.request("POST", f"goliath-kv/data/storage/{name}", {"data": {"accessKeyId": "AKIA-TEST", "secretAccessKey": "s3cr3t"}, "options": {"cas": 0}})
+    root.request("POST", f"goliath-kv/data/storage/{other_name}", {"data": {"accessKeyId": "AKIA-OTHER", "secretAccessKey": "other-s3cr3t"}, "options": {"cas": 0}})
     env = stack["env"]
     secret_json = json.dumps({"authMode": "vault_ref", "secretRef": f"kv:storage/{name}"})
+    other_secret_json = json.dumps({"authMode": "vault_ref", "secretRef": f"kv:storage/{other_name}"})
     _psql(f"""INSERT INTO cfg.credential (name, status, content_hash, provider, auth_mode, secret_json)
-              VALUES ('{name}', 'published', md5('{name}'), 's3', 'vault_ref', '{secret_json}'::jsonb);
+              VALUES ('{name}', 'published', md5('{name}'), 's3', 'vault_ref', '{secret_json}'::jsonb),
+                     ('{other_name}', 'published', md5('{other_name}'), 's3', 'vault_ref', '{other_secret_json}'::jsonb);
               INSERT INTO cfg.storage_endpoint (name, status, content_hash, provider, location_json, credential_name)
-              VALUES ('{name}', 'published', md5('{name}'), 's3', '{{"bucket": "lab-bucket", "prefix": "runs/"}}'::jsonb, '{name}');""", env)
+              VALUES ('{name}', 'published', md5('{name}'), 's3', '{{"bucket": "lab-bucket", "prefix": "runs/"}}'::jsonb, '{name}'),
+                     ('{other_name}', 'published', md5('{other_name}'), 's3', '{{"bucket": "other-bucket", "prefix": "runs/"}}'::jsonb, '{other_name}');""", env)
     db, node_exec, auth = _lease_worker(stack)
+    _psql(f"UPDATE wf.node_execution SET input_json = jsonb_build_object('storageEndpointName', '{name}') WHERE id = {node_exec}", env)
     try:
         gw = RestGateway(db, secret_provider=prov.secret_provider_from_env(_approle_env(stack, "goliath-gateway")))
+        with pytest.raises(Exception, match="not authorized"):
+            gw.dispatch("POST", "/v1/workers/storage/credentials",
+                        {"storage_endpoint_name": other_name, "node_execution_id": node_exec}, worker_auth=auth)
+        db.worker_record_storage_access(auth, storage_endpoint_name=other_name, provider="s3", operation="read",
+                                        bucket_or_container="other-bucket", object_key="runs/quiet.txt",
+                                        correlation_id="quiet-window-0001", node_execution_id=node_exec)
+        quiet_findings = _psql("SELECT string_agg(finding || '=' || correlation_id, ',') "
+                               f"FROM portal.fn_storage_credential_reconciliation() WHERE storage_endpoint_name = '{other_name}'", env)
+        assert quiet_findings == "access_without_issuance=quiet-window-0001"
+
         status, body = gw.dispatch("POST", "/v1/workers/storage/credentials",
                                    {"storage_endpoint_name": name, "node_execution_id": node_exec}, worker_auth=auth)
         assert status == 200, body
