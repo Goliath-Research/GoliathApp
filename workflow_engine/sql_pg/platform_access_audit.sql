@@ -493,6 +493,18 @@ $$;
 -- G4: which key of a semantic result row holds the Meta object id. NULL uses the default key list.
 ALTER TABLE portal.semantic_entity ADD COLUMN IF NOT EXISTS audit_object_id_key text NULL;
 
+-- Sync platform/semantic/Entity Meta fields on a single-pass fresh schema apply.
+DO $$
+BEGIN
+  IF to_regclass('"Meta".catalog_kind') IS NOT NULL
+     AND EXISTS (SELECT 1 FROM "Meta".catalog_kind WHERE kind = 'semantic.entity') THEN
+    PERFORM "Meta".sp_catalog_register_kind(
+      'semantic.entity', 'platform/semantic/Entity', 'platform/Entity',
+      'portal.semantic_entity', ARRAY['id'], ARRAY['namespace', 'code'], p_refresh_views => true
+    );
+  END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION portal.fn_semantic_row_object_id(p_row jsonb, p_key text DEFAULT NULL)
 RETURNS integer
 LANGUAGE sql
