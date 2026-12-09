@@ -63,6 +63,7 @@ def assemble_storage_location(
     *,
     provider: str,
     prefix: Optional[str] = None,
+    endpoint_name: Optional[str] = None,
     credential_name: Optional[str] = None,
     credential_version: Optional[str] = None,
     content_hash: Optional[str] = None,
@@ -112,13 +113,16 @@ def assemble_storage_location(
         elif auth == "vault_ref":
             # Vault-backed credential: the worker asks the gateway, which records the
             # issuance in the storage ledger and returns a short-lived secret (G2/G6).
-            out["credentials"] = {
+            cred_ref: Dict[str, Any] = {
                 "authMode": "credential_ref",
                 "provider": provider,
                 "auditRequired": True,
                 "issuer": "gateway",
                 "issueEndpoint": "/v1/workers/storage/credentials",
             }
+            if endpoint_name:
+                cred_ref["storageEndpointName"] = endpoint_name
+            out["credentials"] = cred_ref
         elif auth in _REFERENCE_AUTH_MODES:
             out["credentials"] = {"authMode": auth}
         else:
@@ -143,6 +147,9 @@ def assemble_storage_location(
             out["credentials"] = {"authMode": "default_credential"}
         elif provider == "gcs":
             out["credentials"] = {"authMode": "application_default"}
+
+    if endpoint_name:
+        out["storageEndpointName"] = endpoint_name
 
     if credential_name:
         out["credentialName"] = credential_name
@@ -228,6 +235,7 @@ def expand_storage_endpoint(
         location,
         provider=str(provider),
         prefix=prefix,
+        endpoint_name=endpoint_name,
         credential_name=cred_name,
         credential_version=cred_ver,
         content_hash=cred_hash,

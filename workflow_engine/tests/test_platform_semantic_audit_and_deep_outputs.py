@@ -158,3 +158,122 @@ def test_output_nesting_depth_is_bounded(editor_env: dict[str, str]) -> None:
         schema = '{"type":"object","properties":{"a":' + schema + "}}"
     with pytest.raises(RuntimeError, match="nests deeper than 32 levels"):
         _psql(f"SELECT wf.fn_validate_output_node({_lit(schema)}::jsonb, {_lit(doc)}::jsonb, '$', 0)", editor_env)
+
+
+def test_output_validation_walks_anyof_oneof_allof_and_defs(editor_env: dict[str, str]) -> None:
+    schema = """{
+      "$defs": {
+        "Detail": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tag"],
+          "properties": {"tag": {"type": "string", "pattern": "^[a-z0-9_]+$"}}
+        }
+      },
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "note": {"anyOf": [{"type": "string", "maxLength": 8}, {"type": "null"}]},
+        "sub": {"anyOf": [{"$ref": "#/$defs/Detail"}, {"type": "null"}]}
+      }
+    }"""
+    assert _psql(
+        f"""SELECT wf.fn_validate_output_node({_lit(schema)}::jsonb, '{{"note":"ok","sub":{{"tag":"k1"}}}}'::jsonb, '$', 0)""",
+        editor_env,
+    ) == ""
+    assert _psql(
+        f"""SELECT wf.fn_validate_output_node({_lit(schema)}::jsonb, '{{"note":null,"sub":null}}'::jsonb, '$', 0)""",
+        editor_env,
+    ) == ""
+    with pytest.raises(RuntimeError, match="exceeds maxLength 8"):
+        _psql(
+            f"""SELECT wf.fn_validate_output_node({_lit(schema)}::jsonb, '{{"note":"toolongvalue"}}'::jsonb, '$', 0)""",
+            editor_env,
+        )
+    with pytest.raises(RuntimeError, match="unexpected output field sub\\.extra"):
+        _psql(
+            f"""SELECT wf.fn_validate_output_node({_lit(schema)}::jsonb, '{{"sub":{{"tag":"ok","extra":1}}}}'::jsonb, '$', 0)""",
+            editor_env,
+        )
+
+
+def test_storage_credential_issuance_scope_and_quiet_reconciliation(editor_env: dict[str, str]) -> None:
+    from workflow_engine.rest.db.base import WorkerCallAuth
+    from workflow_engine.rest.db.postgres import PostgresGatewayDb
+    from workflow_engine.tests.helpers.pg_integration import seed_minimal_workflow, start_instance
+
+    env = editor_env
+    dsn = f"postgresql://{env['PGUSER']}:{env['PGPASSWORD']}@{env['PGHOST']}:{env['PGPORT']}/{env['PGDATABASE']}"
+    ep_bound = f"ep-bound-{uuid.uuid4().hex[:6]}"
+    ep_other = f"ep-other-{uuid.uuid4().hex[:6]}"
+    for ep in (ep_bound, ep_other):
+        _psql(
+            f"""INSERT INTO cfg.credential (name, status, content_hash, provider, auth_mode, secret_json)
+                VALUES ('{ep}', 'published', md5('{ep}'), 's3', 'vault_ref',
+                        jsonb_build_object('authMode', 'vault_ref', 'secretRef', 'kv:storage/{ep}'));
+                INSERT INTO cfg.storage_endpoint (name, status, content_hash, provider, location_json, credential_name)
+                VALUES ('{ep}', 'published', md5('{ep}'), 's3', '{{"bucket":"b","prefix":"p/"}}'::jsonb, '{ep}');""",
+            env,
+        )
+
+    version_id, worker_id, identity = seed_minimal_workflow(dsn)
+    instance_id = start_instance(dsn, version_id)
+    node_exec = int(_psql(f"SELECT id FROM wf.node_execution WHERE workflow_instance_id = {instance_id} ORDER BY id LIMIT 1", env))
+    _psql(
+        f"""DELETE FROM wf.task_lease WHERE node_execution_id = {node_exec};
+            INSERT INTO wf.task_lease (node_execution_id, worker_id, lease_expires_at_utc)
+            VALUES ({node_exec}, {worker_id}, now() + interval '10 minutes');
+            UPDATE wf.node_execution
+            SET input_json = jsonb_build_object('storageEndpointName', '{ep_bound}')
+            WHERE id = {node_exec};""",
+        env,
+    )
+
+    db = PostgresGatewayDb(dsn)
+    try:
+        opened = db.worker_open_session(identity, "127.0.0.1")
+        token = str(opened["session_token"])
+        # Bound endpoint succeeds.
+        ref = _psql(
+            f"""SELECT secret_ref FROM wf.sp_worker_storage_credential_issue(
+                  {worker_id}, {_lit(token)}, {_lit(identity)}, '127.0.0.1',
+                  {_lit(ep_bound)}, {node_exec}, 'corr-bound-0001')""",
+            env,
+        )
+        assert ref == f"kv:storage/{ep_bound}"
+
+        # Unbound published vault_ref endpoint is refused with 42501.
+        with pytest.raises(RuntimeError, match="not authorized"):
+            _psql(
+                f"""SELECT secret_ref FROM wf.sp_worker_storage_credential_issue(
+                      {worker_id}, {_lit(token)}, {_lit(identity)}, '127.0.0.1',
+                      {_lit(ep_other)}, {node_exec}, 'corr-other-0001')""",
+                env,
+            )
+
+        # Unissued access on ep_other is caught even though ep_other had zero issuances in the window.
+        auth = WorkerCallAuth(
+            worker_id=worker_id,
+            session_token=token,
+            identity_token=identity,
+            client_ip="127.0.0.1",
+        )
+        db.worker_record_storage_access(
+            auth,
+            storage_endpoint_name=ep_other,
+            provider="s3",
+            operation="read",
+            bucket_or_container="b",
+            object_key="p/x.bin",
+            correlation_id="quiet-other-0001",
+            workflow_instance_id=instance_id,
+            node_execution_id=node_exec,
+        )
+        finding = _psql(
+            f"""SELECT finding FROM portal.fn_storage_credential_reconciliation()
+                WHERE storage_endpoint_name = {_lit(ep_other)} AND correlation_id = 'quiet-other-0001'""",
+            env,
+        )
+        assert finding == "access_without_issuance"
+    finally:
+        db.close()
