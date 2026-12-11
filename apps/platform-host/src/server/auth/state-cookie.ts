@@ -9,6 +9,10 @@ export type OidcTransaction = {
   providerId: string;
   scopeId: number;
   exp: number;
+  stepUp?: boolean;
+  returnTo?: string;
+  maxAgeSeconds?: number;
+  acrValues?: string;
 };
 
 export function isAuthStateSigningConfigured(): boolean {

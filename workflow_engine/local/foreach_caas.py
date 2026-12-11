@@ -10,7 +10,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -85,11 +84,9 @@ def foreach_caas_enabled(scope_values: Mapping[str, Any] | None = None) -> bool:
         return False
     if scope_values and scope_values.get("forceRerun") is True:
         return False
-    legacy_foreach = "METH" + "YL_FOREACH_CAAS_ENABLED"
-    env = (
-        os.environ.get("GOLIATH_FOREACH_CAAS_ENABLED")
-        or os.environ.get(legacy_foreach, "")
-    ).strip().lower()
+    from goliath_worker.platform_env import env_first
+
+    env = (env_first("GOLIATH_FOREACH_CAAS_ENABLED") or "").strip().lower()
     if env in {"0", "false", "no", "off"}:
         return False
     return True

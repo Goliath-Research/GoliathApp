@@ -7,6 +7,7 @@ export type PlatformProductDatabaseEnv = {
   userEnv: string;
   passwordEnv: string;
   sslModeEnv: string;
+  sslRootCertEnv?: string;
 };
 
 export type PlatformProductDefinition = {

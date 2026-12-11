@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "goliathapp",
   "name": "GoliathApp",
-  "tagline": "General-purpose enterprise platform for access control, workflows, and distributed workers.",
-  "description": "GoliathApp is a general-purpose enterprise platform meant to be extended by specialized applications. Role-based access control and a database-backed workflow engine sit at the core. Applications define actions that implement workflows, and the platform enrolls and dispatches the distributed workers that run them. It has no upstream product dependency.",
+  "tagline": "General-purpose enterprise platform for access control, OpenBao-backed secrets, audited workflows, and distributed workers—extensible for regulated and HIPAA-compliant child apps.",
+  "description": "GoliathApp is a general-purpose, enterprise-hardened platform meant to be extended by specialized applications. Role-based access control, OpenBao-backed secrets and field-encryption key management, verified TLS, hash-chained audit history, and a database-backed workflow engine sit at the core. Applications define actions and compliance overlays (including HIPAA technical safeguards) on top of the same platform while distributed workers execute tasks with scoped credentials and no upstream product dependency.",
   "category": "platform",
   "features": [
     {
@@ -57,6 +57,14 @@
     {
       "title": "Catalogs as Meta classes",
       "description": "Thirty-eight semantic, workflow, and cfg catalog kinds are projected as Meta classes. Meta is authoritative; the tables stay as the indexed read surface. A verifier checks that the two sides agree."
+    },
+    {
+      "title": "OpenBao secrets & enterprise security",
+      "description": "Self-hosted OpenBao (via a pluggable vault provider registry) manages platform secrets, Transit key-encryption keys, and short-lived PostgreSQL credentials alongside verified TLS, task-scoped worker storage credentials, and output-schema validation."
+    },
+    {
+      "title": "Regulated & HIPAA-extensible foundation",
+      "description": "Provides hash-chained Meta change history, read/write access audit hooks, legal-hold run retention, and electronic signatures so child applications can layer domain-specific HIPAA technical safeguards without rebuilding core security plumbing."
     }
   ],
   "links": {

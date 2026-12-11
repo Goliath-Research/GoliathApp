@@ -61,30 +61,7 @@ AS $$
   VALUES (p_session_id, p_actor_user_id, p_scope_id, p_action, COALESCE(p_payload, '{}'::jsonb));
 $$;
 
-CREATE OR REPLACE FUNCTION portal.sp_session_upsert_user(
-  p_session_token text,
-  p_email text,
-  p_full_name text,
-  p_active int DEFAULT 1
-)
-RETURNS TABLE (user_id int)
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = portal, "RBAC", public, pg_temp
-AS $$
-DECLARE
-  v_ctx record;
-  v_uid int;
-BEGIN
-  SELECT * INTO v_ctx FROM portal.fn_session_security_admin_require(p_session_token, '/app/admin/users') LIMIT 1;
-  SELECT portal.sp_upsert_user(p_email, p_full_name, p_active) INTO v_uid;
-  PERFORM portal.fn_session_security_admin_audit(
-    v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'user.upsert',
-    jsonb_build_object('email', p_email, 'user_id', v_uid)
-  );
-  RETURN QUERY SELECT v_uid;
-END;
-$$;
+-- portal.sp_session_upsert_user is defined in portal_session_invitation_api.sql.
 
 CREATE OR REPLACE FUNCTION portal.sp_session_grant_user_role_admin(
   p_session_token text,
@@ -135,6 +112,95 @@ BEGIN
 END;
 $$;
 
+/*
+  Role ownership. A role created through a session in an organization scope belongs to that
+  organization; only that organization's security admins may change its permissions. Roles with
+  no owner row are shared built-ins (organization_admin, god_architect, and any role created
+  outside a session or at platform scope): only an active God Architect session may change
+  them, because one row changes every tenant that uses the role.
+*/
+CREATE TABLE IF NOT EXISTS portal.role_organization (
+  role_id integer NOT NULL,
+  organization_id integer NOT NULL,
+  created_at_utc timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT pk_role_organization PRIMARY KEY (role_id),
+  CONSTRAINT fk_role_organization_role FOREIGN KEY (role_id)
+    REFERENCES "RBAC"."Roles" ("ID") ON DELETE CASCADE,
+  CONSTRAINT fk_role_organization_org FOREIGN KEY (organization_id)
+    REFERENCES portal."Organizations" ("ID") ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS ix_role_organization_org ON portal.role_organization (organization_id);
+
+REVOKE ALL ON TABLE portal.role_organization FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION portal.fn_session_role_permission_assert_editable(
+  p_session_id integer,
+  p_user_id integer,
+  p_active_scope_id integer,
+  p_role_id integer,
+  p_permission_name text
+)
+RETURNS void
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", public, pg_temp
+AS $$
+DECLARE
+  v_owner_org int;
+  v_scope_org int;
+  v_caller_role int;
+  v_caller_is_god boolean;
+BEGIN
+  IF p_role_id IS NULL OR NOT EXISTS (SELECT 1 FROM "RBAC"."Roles" r WHERE r."ID" = p_role_id) THEN
+    PERFORM portal.fn_semantic_raise('GS404', 'role not found');
+  END IF;
+
+  v_caller_role := portal.fn_session_active_role_id(p_session_id);
+  v_caller_is_god := portal.fn_session_is_god_architect_role(v_caller_role)
+    AND portal.fn_session_has_permission(
+      p_session_id, p_user_id, p_active_scope_id, 'platform.model.architect'
+    );
+
+  -- platform.model.architect lives only on the god_architect role.
+  IF lower(btrim(COALESCE(p_permission_name, ''))) = 'platform.model.architect'
+     AND NOT portal.fn_session_is_god_architect_role(p_role_id) THEN
+    PERFORM portal.fn_semantic_raise(
+      'GS403', 'platform.model.architect can only be held by the god_architect role'
+    );
+  END IF;
+
+  SELECT ro.organization_id INTO v_owner_org
+  FROM portal.role_organization ro
+  WHERE ro.role_id = p_role_id;
+
+  IF v_owner_org IS NULL OR portal.fn_session_is_god_architect_role(p_role_id) THEN
+    IF NOT v_caller_is_god THEN
+      PERFORM portal.fn_semantic_raise(
+        'GS403', 'built-in roles can only be changed by an active God Architect session'
+      );
+    END IF;
+    RETURN;
+  END IF;
+
+  IF v_caller_is_god THEN
+    RETURN;
+  END IF;
+
+  SELECT s."OrganizationID" INTO v_scope_org
+  FROM "RBAC"."Scopes" s
+  WHERE s."ScopeID" = p_active_scope_id;
+
+  IF v_scope_org IS NULL OR v_scope_org <> v_owner_org THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'role belongs to another organization');
+  END IF;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION portal.fn_session_role_permission_assert_editable(integer, integer, integer, integer, text)
+  FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION portal.sp_session_create_role(
   p_session_token text,
   p_name text
@@ -147,12 +213,24 @@ AS $$
 DECLARE
   v_ctx record;
   v_rid int;
+  v_org_id int;
 BEGIN
   SELECT * INTO v_ctx FROM portal.fn_session_security_admin_require(p_session_token, '/app/admin/roles') LIMIT 1;
   v_rid := portal.sp_create_role(p_name, false);
+
+  SELECT s."OrganizationID" INTO v_org_id
+  FROM "RBAC"."Scopes" s
+  WHERE s."ScopeID" = v_ctx.active_scope_id;
+
+  IF v_org_id IS NOT NULL THEN
+    INSERT INTO portal.role_organization (role_id, organization_id)
+    VALUES (v_rid, v_org_id)
+    ON CONFLICT ON CONSTRAINT pk_role_organization DO NOTHING;
+  END IF;
+
   PERFORM portal.fn_session_security_admin_audit(
     v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'role.create',
-    jsonb_build_object('name', p_name, 'role_id', v_rid)
+    jsonb_build_object('name', p_name, 'role_id', v_rid, 'organization_id', v_org_id)
   );
   RETURN QUERY SELECT v_rid;
 END;
@@ -174,6 +252,9 @@ DECLARE
   v_ok boolean;
 BEGIN
   SELECT * INTO v_ctx FROM portal.fn_session_security_admin_require(p_session_token, '/app/admin/roles') LIMIT 1;
+  PERFORM portal.fn_session_role_permission_assert_editable(
+    v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, p_role_id, p_permission_name
+  );
   v_ok := portal.sp_set_role_permission(p_role_id, p_permission_name, p_granted);
   PERFORM portal.fn_session_security_admin_audit(
     v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'role.set_permission',

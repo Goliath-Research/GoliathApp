@@ -1,0 +1,7 @@
+[Unit]
+Description=OpenBao raft snapshot
+After=openbao.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/openbao-snapshot.sh

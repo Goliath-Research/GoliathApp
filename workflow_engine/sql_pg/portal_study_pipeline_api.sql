@@ -3,6 +3,9 @@
   Twin of sql_mssql/portal_study_pipeline_api.sql.
 */
 
+-- Generic stage rows only. Applications add rows for their own action name
+-- prefixes (INSERT ... ON CONFLICT DO UPDATE in their seed); rows written by
+-- earlier platform versions stay in place on upgrade.
 CREATE TABLE IF NOT EXISTS wf.pipeline_stage_map (
   action_name_prefix text NOT NULL PRIMARY KEY,
   stage_key varchar(32) NOT NULL,
@@ -12,12 +15,7 @@ CREATE TABLE IF NOT EXISTS wf.pipeline_stage_map (
 INSERT INTO wf.pipeline_stage_map (action_name_prefix, stage_key, stage_seq)
 VALUES
   ('sample.download',            'download',      10),
-  ('sample.parabricks',          'alignment',     20),
-  ('sample.' || 'meth' || 'ylgrapher',       'alignment',     20),
-  ('sample.mojo',                'alignment',     20),
   ('sample.trim',                'alignment_qc',  25),
-  ('sample.' || 'meth' || 'yl_qc',           'alignment_qc',  30),
-  ('sample.' || 'meth' || 'yl_extract',      'extraction',    40),
   ('sample.extraction_qc',       'extraction_qc', 45),
   ('sample.archive',             'archive',       50),
   ('sample.delete',              'cleanup',       55),

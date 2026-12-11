@@ -1,10 +1,11 @@
 import "server-only";
 
-import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { Pool as PgPool } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
+import { getPortalPoolManager } from "../db/runtime";
 import { isAnyProductBridgeConfigured } from "../product/portal-db";
 import { getRequestProductDefinition } from "../product/request-product";
 import { resolvePortalBridgeConfig } from "./env";
+import type { IdpAssurancePolicy } from "../auth/assurance";
 
 export type ResolvedPortalSession = {
   sessionId: number;
@@ -103,24 +104,21 @@ export type SemanticFieldRow = {
   role: string;
 };
 
-const pools = new Map<string, Pool>();
-
 export function isPortalBridgeConfigured(): boolean {
   return isAnyProductBridgeConfigured();
 }
 
-async function getPool(): Promise<Pool> {
+/**
+ * Check out a client for the request's product. With OpenBao-issued logins the pool
+ * manager rotates every product pool onto each new login and drains the old ones.
+ */
+async function connectPortalClient(): Promise<PoolClient> {
   const product = await getRequestProductDefinition();
   const cfg = resolvePortalBridgeConfig(product);
   if (!cfg) {
     throw new PortalBridgeMisconfiguredError();
   }
-  let pool = pools.get(cfg.productId);
-  if (!pool) {
-    pool = new PgPool({ connectionString: cfg.connString, max: 5 });
-    pools.set(cfg.productId, pool);
-  }
-  return pool;
+  return getPortalPoolManager().connect({ productId: cfg.productId, connString: cfg.connString, ssl: cfg.ssl });
 }
 
 export class PortalBridgeMisconfiguredError extends Error {
@@ -162,6 +160,13 @@ export class PortalMetaConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "PortalMetaConflictError";
+  }
+}
+
+export class PortalStepUpRequiredError extends Error {
+  constructor(message = "step-up authentication required") {
+    super(message);
+    this.name = "PortalStepUpRequiredError";
   }
 }
 
@@ -238,6 +243,9 @@ function mapPgPortalError(err: unknown): never {
     err && typeof err === "object" && "code" in err ? String((err as { code: string }).code) : "";
   const message = err instanceof Error ? err.message : String(err);
   const friendly = portalBridgeErrorMessage(err);
+  if (pgCode === "GS428" || message.includes("GS428") || message.includes("step_up_required")) {
+    throw new PortalStepUpRequiredError(friendly);
+  }
   if (pgCode === "GS401" || message.includes("GS401") || message.includes("session denied")) {
     throw new PortalSessionDeniedError();
   }
@@ -294,7 +302,7 @@ function mapPgPortalError(err: unknown): never {
 }
 
 async function withClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await (await getPool()).connect();
+  const client = await connectPortalClient();
   try {
     return await fn(client);
   } finally {
@@ -431,13 +439,24 @@ export async function portalSessionOpenForScopeIdentity(
   issuer: string,
   subject: string,
   authSubjectSnapshot: string,
+  authAmr?: string[] | null,
+  authAcr?: string | null,
+  idpAuthTimeUtc?: Date | null,
 ): Promise<{ sessionToken: string; expiresAtUtc: Date; userId: number }> {
   return withClient(async (client) => {
     try {
       const result = await client.query(
         `SELECT session_token, expires_at_utc, user_id
-         FROM portal.sp_session_open_for_scope_identity($1, $2, $3, $4)`,
-        [scopeId, issuer, subject, authSubjectSnapshot],
+         FROM portal.sp_session_open_for_scope_identity($1, $2, $3, $4, $5::text[], $6, $7::timestamptz)`,
+        [
+          scopeId,
+          issuer,
+          subject,
+          authSubjectSnapshot,
+          authAmr ?? null,
+          authAcr ?? null,
+          idpAuthTimeUtc ? idpAuthTimeUtc.toISOString() : null,
+        ],
       );
       const row = result.rows[0];
       if (!row?.session_token) {
@@ -452,6 +471,9 @@ export async function portalSessionOpenForScopeIdentity(
       const pgCode =
         err && typeof err === "object" && "code" in err ? String((err as { code: string }).code) : "";
       const message = err instanceof Error ? err.message : String(err);
+      if (message.includes("mfa_assurance_failed")) {
+        throw new PortalForbiddenError(portalBridgeErrorMessage(err));
+      }
       if (pgCode === "GS403" || message.includes("GS403") || message.includes("not linked")) {
         throw new PortalSessionDeniedError("external identity is not linked");
       }
@@ -459,6 +481,133 @@ export async function portalSessionOpenForScopeIdentity(
         throw new PortalSessionDeniedError();
       }
       throw err;
+    }
+  });
+}
+
+export async function portalSessionGetScopeIdpPolicy(
+  scopeId: number,
+  issuer: string,
+): Promise<IdpAssurancePolicy | null> {
+  return withClient(async (client) => {
+    const result = await client.query(
+      `SELECT provider_id, assurance_mode, required_amr, required_acr, max_auth_age_seconds
+       FROM portal.sp_session_get_scope_idp_policy($1, $2)`,
+      [scopeId, issuer],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      return null;
+    }
+    const rawMode = String(row.assurance_mode ?? "none");
+    const assuranceMode =
+      rawMode === "token_claims" || rawMode === "idp_policy_attested" ? rawMode : "none";
+    return {
+      providerId: Number(row.provider_id),
+      assuranceMode,
+      requiredAmr: Array.isArray(row.required_amr) ? row.required_amr.map(String) : [],
+      requiredAcr: Array.isArray(row.required_acr) ? row.required_acr.map(String) : [],
+      maxAuthAgeSeconds:
+        row.max_auth_age_seconds == null ? null : Number(row.max_auth_age_seconds),
+    };
+  });
+}
+
+export async function portalSessionRecordStepUp(
+  sessionToken: string,
+  authAmr?: string[] | null,
+  authAcr?: string | null,
+  idpAuthTimeUtc?: Date | null,
+): Promise<{ sessionId: number; authenticatedAtUtc: Date; mfaVerified: boolean; assuranceMode: string }> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT session_id, authenticated_at_utc, mfa_verified, assurance_mode
+         FROM portal.sp_session_record_step_up($1, $2::text[], $3, $4::timestamptz)`,
+        [
+          sessionToken,
+          authAmr ?? [],
+          authAcr ?? null,
+          idpAuthTimeUtc ? idpAuthTimeUtc.toISOString() : null,
+        ],
+      );
+      const row = result.rows[0];
+      return {
+        sessionId: Number(row.session_id),
+        authenticatedAtUtc: new Date(String(row.authenticated_at_utc)),
+        mfaVerified: Boolean(row.mfa_verified),
+        assuranceMode: String(row.assurance_mode ?? "none"),
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionAssertMethodStepUp(
+  sessionToken: string,
+  className: string,
+  methodName: string,
+): Promise<boolean> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_assert_method_step_up($1, $2, $3) AS ok`,
+        [sessionToken, className, methodName],
+      );
+      return Boolean(result.rows[0]?.ok);
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionStorageAccessRecord(
+  sessionToken: string,
+  input: {
+    storageEndpointName: string;
+    provider: string;
+    operation: string;
+    bucketOrContainer: string;
+    objectKey: string;
+    outcome?: string;
+    objectVersionId?: string | null;
+    bytesTransferred?: number | null;
+    contentSha256?: string | null;
+    errorCode?: string | null;
+    clientIp?: string | null;
+    correlationId?: string | null;
+    workflowInstanceId?: number | null;
+    nodeExecutionId?: number | null;
+  },
+): Promise<{ auditId: number }> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_storage_access_record(
+           $1, $2, $3, $4, $5, $6, $7, $8, $9::bigint, $10, $11, $12, $13, $14::bigint, $15::bigint
+         ) AS audit_id`,
+        [
+          sessionToken,
+          input.storageEndpointName,
+          input.provider,
+          input.operation,
+          input.bucketOrContainer,
+          input.objectKey,
+          input.outcome ?? "allowed",
+          input.objectVersionId ?? null,
+          input.bytesTransferred ?? null,
+          input.contentSha256 ?? null,
+          input.errorCode ?? null,
+          input.clientIp ?? null,
+          input.correlationId ?? null,
+          input.workflowInstanceId ?? null,
+          input.nodeExecutionId ?? null,
+        ],
+      );
+      return { auditId: Number(result.rows[0]?.audit_id) };
+    } catch (err) {
+      mapPgPortalError(err);
     }
   });
 }
@@ -1455,6 +1604,368 @@ export async function portalSessionSecurity(
             allowed: result.rows[0]?.allowed,
             summary: result.rows[0]?.resolution_summary,
           };
+        }
+        case "idp.assurance_policy.update": {
+          const reqAmr = Array.isArray(body.requiredAmr) ? body.requiredAmr.map(String) : [];
+          const reqAcr = Array.isArray(body.requiredAcr) ? body.requiredAcr.map(String) : [];
+          const maxAge = body.maxAuthAgeSeconds != null ? Number(body.maxAuthAgeSeconds) : null;
+          await client.query(
+            `SELECT portal.sp_session_update_idp_assurance_policy($1, $2::int, $3, $4::text[], $5::text[], $6::int)`,
+            [sessionToken, Number(body.providerId), String(body.assuranceMode ?? "none"), reqAmr, reqAcr, maxAge],
+          );
+          return { updated: true };
+        }
+        case "set_class_audit_reads": {
+          await client.query(
+            `SELECT portal.sp_session_set_class_audit_reads($1, $2, $3::boolean)`,
+            [sessionToken, String(body.className ?? ""), Boolean(body.auditReads)],
+          );
+          return { updated: true };
+        }
+        case "set_field_sensitivity": {
+          await client.query(
+            `SELECT portal.sp_session_set_field_sensitivity($1, $2, $3, $4)`,
+            [
+              sessionToken,
+              String(body.className ?? ""),
+              String(body.fieldName ?? ""),
+              String(body.sensitivity ?? "none"),
+            ],
+          );
+          return { updated: true };
+        }
+        case "access_audit.list": {
+          const result = await client.query(
+            `SELECT audit_id, ledger_seq, actor_user_id, actor_email, session_id, active_role_id,
+                    scope_id, class_id, class_name, object_ids, access_route, method_name,
+                    break_glass_grant_id, recorded_at_utc
+             FROM portal.sp_session_access_audit_list($1, $2::int, $3, $4::int, $5::timestamptz, $6::timestamptz, $7::int)`,
+            [
+              sessionToken,
+              body.objId != null ? Number(body.objId) : null,
+              body.className != null ? String(body.className) : null,
+              body.actorUserId != null ? Number(body.actorUserId) : null,
+              body.fromUtc != null ? String(body.fromUtc) : null,
+              body.toUtc != null ? String(body.toUtc) : null,
+              body.limit != null ? Number(body.limit) : 100,
+            ],
+          );
+          return { entries: result.rows };
+        }
+        case "storage_audit.record": {
+          const res = await portalSessionStorageAccessRecord(sessionToken, {
+            storageEndpointName: String(body.storageEndpointName ?? "unspecified"),
+            provider: String(body.provider ?? "unspecified"),
+            operation: String(body.operation ?? ""),
+            bucketOrContainer: String(body.bucketOrContainer ?? ""),
+            objectKey: String(body.objectKey ?? ""),
+            outcome: body.outcome != null ? String(body.outcome) : "allowed",
+            objectVersionId: body.objectVersionId != null ? String(body.objectVersionId) : null,
+            bytesTransferred: body.bytesTransferred != null ? Number(body.bytesTransferred) : null,
+            contentSha256: body.contentSha256 != null ? String(body.contentSha256) : null,
+            errorCode: body.errorCode != null ? String(body.errorCode) : null,
+            clientIp: body.clientIp != null ? String(body.clientIp) : null,
+            correlationId: body.correlationId != null ? String(body.correlationId) : null,
+            workflowInstanceId:
+              body.workflowInstanceId != null ? Number(body.workflowInstanceId) : null,
+            nodeExecutionId: body.nodeExecutionId != null ? Number(body.nodeExecutionId) : null,
+          });
+          return res;
+        }
+        case "storage_audit.list": {
+          const result = await client.query(
+            `SELECT audit_id, ledger_seq, actor_kind, actor_user_id, actor_email, worker_id,
+                    session_id, scope_id, workflow_instance_id, node_execution_id,
+                    storage_endpoint_name, provider, operation, bucket_or_container, object_key,
+                    object_version_id, bytes_transferred, content_sha256, outcome, error_code,
+                    client_ip, correlation_id, break_glass_grant_id, recorded_at_utc
+             FROM portal.sp_session_storage_access_audit_list(
+               $1, $2, $3, $4, $5, $6::int, $7::bigint, $8::timestamptz, $9::timestamptz, $10::int
+             )`,
+            [
+              sessionToken,
+              body.storageEndpointName != null ? String(body.storageEndpointName) : null,
+              body.bucketOrContainer != null ? String(body.bucketOrContainer) : null,
+              body.objectKeyPrefix != null ? String(body.objectKeyPrefix) : null,
+              body.operation != null ? String(body.operation) : null,
+              body.actorUserId != null ? Number(body.actorUserId) : null,
+              body.workerId != null ? Number(body.workerId) : null,
+              body.fromUtc != null ? String(body.fromUtc) : null,
+              body.toUtc != null ? String(body.toUtc) : null,
+              body.limit != null ? Number(body.limit) : 100,
+            ],
+          );
+          return { entries: result.rows };
+        }
+        case "break_glass.activate": {
+          const result = await client.query(
+            `SELECT grant_id, role_grant_id, meta_obj_id, starts_at_utc, expires_at_utc
+             FROM portal.sp_session_break_glass_activate($1, $2, $3::int)`,
+            [
+              sessionToken,
+              String(body.justification ?? ""),
+              body.durationSeconds != null ? Number(body.durationSeconds) : 3600,
+            ],
+          );
+          return { grant: result.rows[0] ?? null };
+        }
+        case "break_glass.revoke": {
+          const result = await client.query(
+            `SELECT portal.sp_session_break_glass_revoke($1, $2::int) AS revoked`,
+            [sessionToken, Number(body.grantId)],
+          );
+          return { revoked: Boolean(result.rows[0]?.revoked) };
+        }
+        case "break_glass.review": {
+          await client.query(
+            `SELECT portal.sp_session_break_glass_review($1, $2::int, $3, $4)`,
+            [
+              sessionToken,
+              Number(body.grantId),
+              String(body.reviewOutcome ?? ""),
+              body.reviewNotes != null ? String(body.reviewNotes) : null,
+            ],
+          );
+          return { reviewed: true };
+        }
+        case "break_glass.expire_due": {
+          const result = await client.query(
+            `SELECT portal.sp_session_break_glass_expire_due($1) AS expired_count`,
+            [sessionToken],
+          );
+          return { expiredCount: Number(result.rows[0]?.expired_count ?? 0) };
+        }
+        case "break_glass.overdue": {
+          const result = await client.query(
+            `SELECT grant_id, grantee_user_id, grantee_email, justification, starts_at_utc, expires_at_utc, status
+             FROM portal.sp_session_break_glass_overdue_list($1)`,
+            [sessionToken],
+          );
+          return { grants: result.rows };
+        }
+        case "incident.open": {
+          const classes = Array.isArray(body.affectedClasses) ? body.affectedClasses.map(String) : [];
+          const result = await client.query(
+            `SELECT incident_obj_id, notification_deadline_utc
+             FROM portal.sp_session_incident_open(
+               $1, $2, $3, $4, $5::timestamptz, $6::text[], $7::int, $8, $9::boolean
+             )`,
+            [
+              sessionToken,
+              String(body.label ?? ""),
+              String(body.category ?? ""),
+              String(body.severity ?? ""),
+              body.discoveredAtUtc != null ? String(body.discoveredAtUtc) : new Date().toISOString(),
+              classes,
+              body.affectedObjectCount != null ? Number(body.affectedObjectCount) : 0,
+              body.riskAssessment != null ? String(body.riskAssessment) : null,
+              Boolean(body.isReportableBreach),
+            ],
+          );
+          return {
+            incidentObjId: result.rows[0]?.incident_obj_id,
+            notificationDeadlineUtc: result.rows[0]?.notification_deadline_utc,
+          };
+        }
+        case "incident.triage": {
+          await client.query(
+            `SELECT portal.sp_session_incident_triage($1, $2::int, $3, $4, $5::boolean, $6::int)`,
+            [
+              sessionToken,
+              Number(body.incidentObjId),
+              String(body.severity ?? ""),
+              String(body.riskAssessment ?? ""),
+              Boolean(body.isReportableBreach),
+              body.affectedObjectCount != null ? Number(body.affectedObjectCount) : null,
+            ],
+          );
+          return { triaged: true };
+        }
+        case "incident.attach_evidence": {
+          const result = await client.query(
+            `SELECT attached_access_count, attached_storage_count
+             FROM portal.sp_session_incident_attach_evidence($1, $2::int, $3::timestamptz, $4::timestamptz, $5::int, $6, $7)`,
+            [
+              sessionToken,
+              Number(body.incidentObjId),
+              body.fromUtc != null ? String(body.fromUtc) : null,
+              body.toUtc != null ? String(body.toUtc) : null,
+              body.objId != null ? Number(body.objId) : null,
+              body.className != null ? String(body.className) : null,
+              body.storageEndpointName != null ? String(body.storageEndpointName) : null,
+            ],
+          );
+          return {
+            attachedAccessCount: Number(result.rows[0]?.attached_access_count ?? 0),
+            attachedStorageCount: Number(result.rows[0]?.attached_storage_count ?? 0),
+          };
+        }
+        case "incident.record_notification": {
+          await client.query(
+            `SELECT portal.sp_session_incident_record_notification($1, $2::int, $3, $4::timestamptz)`,
+            [
+              sessionToken,
+              Number(body.incidentObjId),
+              String(body.notificationSummary ?? ""),
+              body.notifiedAtUtc != null ? String(body.notifiedAtUtc) : new Date().toISOString(),
+            ],
+          );
+          return { notified: true };
+        }
+        case "incident.close": {
+          await client.query(
+            `SELECT portal.sp_session_incident_close($1, $2::int, $3)`,
+            [sessionToken, Number(body.incidentObjId), String(body.closureNotes ?? "")],
+          );
+          return { closed: true };
+        }
+        case "incident.overdue": {
+          const result = await client.query(
+            `SELECT incident_obj_id, label, severity, discovered_at_utc, notification_deadline_utc, status
+             FROM portal.sp_session_incident_overdue_notifications($1)`,
+            [sessionToken],
+          );
+          return { incidents: result.rows };
+        }
+        case "data_key.register": {
+          const result = await client.query(
+            `SELECT data_key_id, status, created_at_utc
+             FROM portal.sp_session_data_key_register($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [
+              sessionToken,
+              String(body.dataKeyId ?? ""),
+              body.subjectRef != null ? String(body.subjectRef) : null,
+              String(body.purpose ?? "meta_field"),
+              String(body.providerKind ?? "openbao"),
+              String(body.providerRef ?? ""),
+              String(body.kekVersion ?? "v1"),
+              String(body.wrappedKeyB64 ?? ""),
+            ],
+          );
+          return { dataKey: result.rows[0] ?? null };
+        }
+        case "data_key.get": {
+          const result = await client.query(
+            `SELECT data_key_id, subject_ref, purpose, provider_kind, provider_ref, kek_version, wrapped_key_b64, status
+             FROM portal.sp_session_data_key_get($1, $2)`,
+            [sessionToken, String(body.dataKeyId ?? "")],
+          );
+          return { dataKey: result.rows[0] ?? null };
+        }
+        case "data_key.rewrap": {
+          await client.query(
+            `SELECT portal.sp_session_data_key_rewrap($1, $2, $3, $4)`,
+            [
+              sessionToken,
+              String(body.dataKeyId ?? ""),
+              String(body.newKekVersion ?? ""),
+              String(body.newWrappedKeyB64 ?? ""),
+            ],
+          );
+          return { rewrapped: true };
+        }
+        case "data_key.destroy": {
+          const result = await client.query(
+            `SELECT portal.sp_session_data_key_destroy($1, $2, $3) AS destroyed`,
+            [sessionToken, String(body.dataKeyId ?? ""), String(body.reason ?? "manual key destruction")],
+          );
+          return { destroyed: Boolean(result.rows[0]?.destroyed) };
+        }
+        case "credential.rotate": {
+          const result = await client.query(
+            `SELECT portal.sp_session_credential_rotate($1, $2, $3, $4, $5, $6::jsonb, $7) AS id`,
+            [
+              sessionToken,
+              String(body.credentialName ?? ""),
+              String(body.newVersion ?? "2"),
+              String(body.provider ?? "s3"),
+              String(body.authMode ?? "credential_ref"),
+              JSON.stringify(body.newCiphertextJson ?? {}),
+              String(body.newDataKeyId ?? ""),
+            ],
+          );
+          return { id: Number(result.rows[0]?.id) };
+        }
+        case "retention.purge_objects": {
+          const ids = Array.isArray(body.objIds) ? body.objIds.map(Number) : [];
+          const result = await client.query(
+            `SELECT obj_id, purged, reason
+             FROM portal.sp_session_purge_expired_objects($1, $2::int, $3::int[], $4)`,
+            [
+              sessionToken,
+              Number(body.policyObjId),
+              ids,
+              body.reason != null ? String(body.reason) : null,
+            ],
+          );
+          return { results: result.rows };
+        }
+        case "retention.shred_subject": {
+          const result = await client.query(
+            `SELECT data_key_id, shred_id, shredded_at_utc
+             FROM portal.sp_session_shred_subject($1, $2, $3::int, $4)`,
+            [
+              sessionToken,
+              String(body.subjectRef ?? ""),
+              body.policyObjId != null ? Number(body.policyObjId) : null,
+              String(body.reason ?? "subject erasure"),
+            ],
+          );
+          return { shredded: result.rows };
+        }
+        // ledger_anchor.* actions were removed: portal.sp_session_ledger_anchor_* are schema owner
+        // only (database_gateway_roles.sql), so the goliath_portal pool cannot call them.
+        case "error_code.upsert": {
+          await client.query(
+            `SELECT portal.sp_session_upsert_error_code($1, $2::int, $3, $4, $5, $6::boolean)`,
+            [
+              sessionToken,
+              Number(body.errorCode),
+              String(body.codeKey ?? ""),
+              String(body.severity ?? "error"),
+              String(body.fixedMessage ?? ""),
+              body.active != null ? Boolean(body.active) : true,
+            ],
+          );
+          return { updated: true };
+        }
+        case "cluster.ip_bind_opt_out": {
+          await client.query(
+            `SELECT portal.sp_session_set_cluster_ip_bind_opt_out($1, $2, $3::boolean, $4)`,
+            [
+              sessionToken,
+              String(body.clusterKey ?? ""),
+              Boolean(body.optOut),
+              body.reason != null ? String(body.reason) : null,
+            ],
+          );
+          return { updated: true };
+        }
+        case "restore_drill.record": {
+          const result = await client.query(
+            `SELECT drill_obj_id, performed_at_utc
+             FROM portal.sp_session_restore_drill_record(
+               $1, $2, $3::timestamptz, $4::int, $5::int, $6, $7::boolean, $8::boolean, $9::boolean, $10::int, $11::int, $12::int, $13
+             )`,
+            [
+              sessionToken,
+              String(body.label ?? ""),
+              body.backupTakenAtUtc != null
+                ? String(body.backupTakenAtUtc)
+                : new Date().toISOString(),
+              Number(body.measuredRtoSeconds ?? 0),
+              Number(body.measuredRpoSeconds ?? 0),
+              String(body.result ?? "PASSED"),
+              Boolean(body.ledgerVerifyOk),
+              Boolean(body.anchorCompareOk),
+              Boolean(body.securityMetaVerifyOk),
+              body.shredKeysReplayed != null ? Number(body.shredKeysReplayed) : 0,
+              body.targetRtoSeconds != null ? Number(body.targetRtoSeconds) : null,
+              body.targetRpoSeconds != null ? Number(body.targetRpoSeconds) : null,
+              body.findings != null ? String(body.findings) : null,
+            ],
+          );
+          return { drill: result.rows[0] ?? null };
         }
         default:
           throw new Error("unknown security action");

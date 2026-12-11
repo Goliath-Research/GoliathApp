@@ -8,10 +8,15 @@ import {
   PortalMetaConflictError,
   PortalMetaValidationError,
   PortalSessionDeniedError,
+  PortalStepUpRequiredError,
   logPortalBridgeError,
   portalBridgeErrorMessage,
 } from "../portal/bridge";
-import { resolvePortalForbiddenBody, resolvePortalNotFoundBody } from "./errors-normalization";
+import {
+  buildStepUpRequiredBody,
+  resolvePortalForbiddenBody,
+  resolvePortalNotFoundBody,
+} from "./errors-normalization";
 
 export { resolvePortalForbiddenBody, resolvePortalNotFoundBody } from "./errors-normalization";
 
@@ -31,6 +36,9 @@ export function mapPortalError(err: unknown) {
   }
   if (err instanceof PortalForbiddenError) {
     return jsonError(403, resolvePortalForbiddenBody(err.message));
+  }
+  if (err instanceof PortalStepUpRequiredError) {
+    return NextResponse.json(buildStepUpRequiredBody(err.message), { status: 428 });
   }
   if (err instanceof PortalMetaValidationError) {
     return jsonError(400, err.message);

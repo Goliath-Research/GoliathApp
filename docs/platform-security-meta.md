@@ -83,3 +83,18 @@ Do **not merge** until B and C are reviewed with a Neon restore drill.
 - **Administration → Roles** → view on `platform/Role`.
 - Revoke grant → update `platform/RoleGrant.RevokedAtUtc` via object editor (session-gated).
 - Role picker at sign-in unchanged (still `sp_session_set_active_role`).
+
+## Enterprise security & resilience Meta classes
+
+All `platform/*` class definitions remain **`god_architect`-only** (`platform.model.architect`). Phases 1–4 add the following inherited platform classes across `workflow_engine/sql_pg/`:
+
+| FQN | Source script | Purpose |
+|---|---|---|
+| `platform/IdentityProvider` | `platform_mfa_assurance.sql` | IdP MFA assurance mode (`token_claims`, `idp_policy_attested`, `none`), required `amr`/`acr`, max auth age |
+| `platform/AccessAuditEntry`, `platform/StorageAccessAuditEntry` | `platform_access_audit.sql` | Meta read-access ledger projection (`portal.access_audit`) and cloud-storage access ledger projection (`portal.storage_access_audit`) |
+| `platform/BreakGlassGrant` | `platform_break_glass.sql` | Time-bounded emergency access grant with justification, `BreakGlassGrantID` attribution, and mandatory non-self review |
+| `platform/SecurityIncident` | `platform_security_incident.sql` | Non-deletable security incident log, breach deadline computation, and `AttachAccessEvidence` |
+| `platform/KeyProvider`, `platform/LocalKeyProvider`, `platform/AzureKeyVaultKeyProvider`, `platform/DataKey` | `platform_key_management.sql` | Pluggable KEK provider abstraction (`LocalKeyProvider` for dev/CI; optional `AzureKeyVaultKeyProvider` or custom production KMS/HSM provider) and per-subject DEK lifecycle (`WrapKey`, `UnwrapKey`, `RotateKek`, `DestroyKey`) |
+| `platform/LedgerAnchorTarget`, `platform/LedgerAnchor` | `platform_ledger_anchors.sql` | External checkpoint anchor targets and immutable anchor records (`portal.ledger_anchor`) |
+| `platform/wf/ErrorCode` | `platform_worker_hardening.sql` | Cataloged, sanitized worker error codes (`wf.error_code_catalog`) |
+| `platform/RestoreDrill` | `platform_restore_drill.sql` | Scheduled restore-drill audit record (`portal.sp_session_restore_drill_record`) |
