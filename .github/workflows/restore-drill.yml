@@ -1,0 +1,62 @@
+name: Restore Drill Verification
+
+on:
+  schedule:
+    - cron: "33 5 * * 0"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "workflow_engine/sql_pg/**"
+      - "scripts/ci/restore_drill_verify.py"
+      - ".github/workflows/restore-drill.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  restore-drill:
+    name: Rebuild & Restore Integrity Drill (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: goliath_ci
+          POSTGRES_DB: goliathapp_restore_drill
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Install PostgreSQL client
+        run: bash scripts/ci/install_postgresql_client.sh "18"
+
+      - name: Enable TLS on disposable PostgreSQL
+        run: bash scripts/ci/enable_postgres_tls.sh "${{ job.services.postgres.id }}"
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: goliath_ci
+          PGDATABASE: goliathapp_restore_drill
+
+      - name: Install workflow_engine dependencies
+        run: python -m pip install -U pip pyyaml && python -m pip install -e "workflow_engine/[dev]"
+
+      - name: Run official rebuild, shred replay, and ledger integrity drill
+        run: python scripts/ci/restore_drill_verify.py --output-json restore-drill-report.json
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: goliath_ci
+          PGDATABASE: goliathapp_restore_drill

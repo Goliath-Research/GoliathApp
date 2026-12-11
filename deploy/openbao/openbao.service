@@ -1,0 +1,25 @@
+[Unit]
+Description=OpenBao (GoliathApp vault)
+After=network-online.target
+Wants=network-online.target
+ConditionFileNotEmpty=/etc/openbao/openbao.hcl
+
+[Service]
+User=openbao
+Group=openbao
+ExecStart=/usr/local/bin/bao server -config=/etc/openbao/openbao.hcl
+ExecReload=/bin/kill --signal HUP $MAINPID
+KillSignal=SIGINT
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/openbao /var/log/openbao
+
+[Install]
+WantedBy=multi-user.target

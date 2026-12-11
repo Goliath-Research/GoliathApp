@@ -113,6 +113,43 @@ def worker_fail_task(
         db.worker_fail_task(node_execution_id, auth, error_code, error_message)
 
 
+def worker_record_storage_access(
+    db_or_dsn: Union[GatewayDb, str],
+    auth: WorkerCallAuth,
+    *,
+    storage_endpoint_name: str,
+    provider: str,
+    operation: str,
+    bucket_or_container: str,
+    object_key: str,
+    outcome: str = "allowed",
+    object_version_id: Optional[str] = None,
+    bytes_transferred: Optional[int] = None,
+    content_sha256: Optional[str] = None,
+    error_code: Optional[str] = None,
+    correlation_id: Optional[str] = None,
+    workflow_instance_id: Optional[int] = None,
+    node_execution_id: Optional[int] = None,
+) -> dict[str, Any]:
+    with _use_db(db_or_dsn) as db:
+        return db.worker_record_storage_access(
+            auth,
+            storage_endpoint_name=storage_endpoint_name,
+            provider=provider,
+            operation=operation,
+            bucket_or_container=bucket_or_container,
+            object_key=object_key,
+            outcome=outcome,
+            object_version_id=object_version_id,
+            bytes_transferred=bytes_transferred,
+            content_sha256=content_sha256,
+            error_code=error_code,
+            correlation_id=correlation_id,
+            workflow_instance_id=workflow_instance_id,
+            node_execution_id=node_execution_id,
+        )
+
+
 def ingest_event(
     db_or_dsn: Union[GatewayDb, str],
     *,

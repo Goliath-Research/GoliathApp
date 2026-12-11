@@ -5,12 +5,21 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import time
 from contextlib import contextmanager
 from typing import Any, Generator, Optional, cast
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+
+from goliath_worker.pg_tls import require_verified_tls
+
+from goliath_app.security.db_credentials import (
+    IssuedDatabaseLogins,
+    database_logins_from_env,
+    enforce_non_owner_login,
+)
 
 from ..azure_auth import get_database_access_token
 from .base import (
@@ -23,35 +32,75 @@ from .base import (
 )
 
 
+def _check_login(conn: psycopg.Connection[Any]) -> None:
+    """Refuse owner/superuser logins in production, then leave the connection idle."""
+    enforce_non_owner_login(conn)
+    if not conn.closed:
+        conn.commit()
+
+
 class _PgPool:
-    """Thread-safe pool; refreshes Entra token on each new connection when MI is enabled."""
+    """Thread-safe pool for logins that expire: Entra tokens (MI) or OpenBao-issued logins (G2).
+
+    Each connection is opened with a fresh token or the current issued login and is
+    closed instead of reused once that login is about to expire.
+    """
 
     def __init__(
         self,
         conninfo: str,
         *,
         use_managed_identity: bool = False,
+        db_logins: Optional[IssuedDatabaseLogins] = None,
         max_size: int = 8,
     ) -> None:
         self._conninfo = conninfo
         self._use_managed_identity = use_managed_identity
+        self._db_logins = db_logins
         self._max_size = max_size
         self._pool: queue.Queue[psycopg.Connection[Any]] = queue.Queue(maxsize=max_size)
         self._lock = threading.Lock()
         self._created = 0
+        self._expires_at: dict[int, float] = {}
 
     def _new_connection(self) -> psycopg.Connection[Any]:
-        if self._use_managed_identity:
+        if self._db_logins is not None:
+            login = self._db_logins.login()
+            conn = psycopg.connect(
+                self._conninfo, user=login.user, password=login.password, row_factory=dict_row
+            )
+            self._expires_at[id(conn)] = login.expires_at_epoch
+        elif self._use_managed_identity:
             token = get_database_access_token()
-            return psycopg.connect(self._conninfo, password=token, row_factory=dict_row)
-        return psycopg.connect(self._conninfo, row_factory=dict_row)
+            conn = psycopg.connect(self._conninfo, password=token, row_factory=dict_row)
+        else:
+            conn = psycopg.connect(self._conninfo, row_factory=dict_row)
+        _check_login(conn)
+        return conn
+
+    def _expired(self, conn: psycopg.Connection[Any]) -> bool:
+        expires = self._expires_at.get(id(conn))
+        return conn.closed or (expires is not None and time.time() >= expires)
+
+    def _discard(self, conn: psycopg.Connection[Any]) -> None:
+        self._expires_at.pop(id(conn), None)
+        try:
+            conn.close()
+        finally:
+            with self._lock:
+                self._created -= 1
 
     @contextmanager
     def connection(self) -> Generator[psycopg.Connection[Any], None, None]:
         conn: Optional[psycopg.Connection] = None
         try:
             conn = self._pool.get_nowait()
+            if self._expired(conn):
+                self._discard(conn)
+                conn = None
         except queue.Empty:
+            pass
+        if conn is None:
             with self._lock:
                 if self._created < self._max_size:
                     conn = self._new_connection()
@@ -60,6 +109,11 @@ class _PgPool:
                     conn = None
             if conn is None:
                 conn = self._pool.get()
+                if self._expired(conn):
+                    self._discard(conn)
+                    conn = self._new_connection()
+                    with self._lock:
+                        self._created += 1
         try:
             yield conn
             conn.commit()
@@ -67,12 +121,13 @@ class _PgPool:
             conn.rollback()
             raise
         finally:
-            try:
-                self._pool.put_nowait(conn)
-            except queue.Full:
-                conn.close()
-                with self._lock:
-                    self._created -= 1
+            if self._expired(conn):
+                self._discard(conn)
+            else:
+                try:
+                    self._pool.put_nowait(conn)
+                except queue.Full:
+                    self._discard(conn)
 
     def close(self) -> None:
         while True:
@@ -83,6 +138,7 @@ class _PgPool:
             conn.close()
         with self._lock:
             self._created = 0
+            self._expires_at.clear()
 
 
 class PostgresGatewayDb(GatewayDbBase):
@@ -94,14 +150,18 @@ class PostgresGatewayDb(GatewayDbBase):
         *,
         schema_name: str = "wf",
         use_managed_identity: bool = False,
+        db_logins: Optional[IssuedDatabaseLogins] = None,
         min_size: int = 1,
         max_size: int = 8,
     ) -> None:
         super().__init__(schema_name)
+        conninfo = require_verified_tls(conninfo)
         self._use_managed_identity = use_managed_identity
-        if use_managed_identity:
+        if db_logins is None and not use_managed_identity:
+            db_logins = database_logins_from_env()
+        if use_managed_identity or db_logins is not None:
             self._pool: ConnectionPool | _PgPool = _PgPool(
-                conninfo, use_managed_identity=True, max_size=max_size
+                conninfo, use_managed_identity=use_managed_identity, db_logins=db_logins, max_size=max_size
             )
         else:
             self._pool = ConnectionPool(
@@ -109,6 +169,7 @@ class PostgresGatewayDb(GatewayDbBase):
                 min_size=min_size,
                 max_size=max_size,
                 kwargs={"row_factory": dict_row},
+                configure=_check_login,
                 open=True,
             )
 
@@ -486,6 +547,109 @@ class PostgresGatewayDb(GatewayDbBase):
             "duplicate": bool(row["duplicate"]),
             "applied_count": int(row["applied_count"]),
             "ignored_count": int(row["ignored_count"]),
+        }
+
+    def worker_record_storage_access(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        provider: str,
+        operation: str,
+        bucket_or_container: str,
+        object_key: str,
+        outcome: str = "allowed",
+        object_version_id: Optional[str] = None,
+        bytes_transferred: Optional[int] = None,
+        content_sha256: Optional[str] = None,
+        error_code: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+        workflow_instance_id: Optional[int] = None,
+        node_execution_id: Optional[int] = None,
+    ) -> dict[str, Any]:
+        try:
+            row = self._fetch_one(
+                f"""
+                SELECT audit_id, recorded_at_utc
+                FROM {self._qual('sp_worker_record_storage_access')}(
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    auth.worker_id,
+                    auth.session_token,
+                    auth.identity_token,
+                    auth.client_ip,
+                    storage_endpoint_name,
+                    provider,
+                    operation,
+                    bucket_or_container,
+                    object_key,
+                    outcome,
+                    object_version_id,
+                    bytes_transferred,
+                    content_sha256,
+                    error_code,
+                    correlation_id,
+                    workflow_instance_id,
+                    node_execution_id,
+                ),
+            )
+        except Exception as exc:
+            if self._is_auth_error(exc):
+                raise WorkerAuthError(str(exc)) from exc
+            raise
+        if not row:
+            raise RuntimeError("wf.sp_worker_record_storage_access returned no row")
+        return {
+            "audit_id": int(row["audit_id"]),
+            "recorded_at_utc": str(row["recorded_at_utc"]),
+        }
+
+    def worker_issue_storage_credential(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        node_execution_id: int,
+        correlation_id: str,
+        outcome: str = "allowed",
+        error_code: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Authorize and record a credential issuance in the storage ledger (G6) before any secret leaves the vault."""
+        try:
+            row = self._fetch_one(
+                f"""
+                SELECT audit_id, provider, bucket_or_container, object_prefix,
+                       credential_name, secret_ref, recorded_at_utc
+                FROM {self._qual('sp_worker_storage_credential_issue')}(%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    auth.worker_id,
+                    auth.session_token,
+                    auth.identity_token,
+                    auth.client_ip,
+                    storage_endpoint_name,
+                    node_execution_id,
+                    correlation_id,
+                    outcome,
+                    error_code,
+                ),
+            )
+        except Exception as exc:
+            if self._is_auth_error(exc):
+                raise WorkerAuthError(str(exc)) from exc
+            raise
+        if not row:
+            raise RuntimeError("wf.sp_worker_storage_credential_issue returned no row")
+        return {
+            "audit_id": int(row["audit_id"]),
+            "provider": str(row["provider"]),
+            "bucket_or_container": str(row["bucket_or_container"]),
+            "object_prefix": str(row["object_prefix"]),
+            "credential_name": str(row["credential_name"]),
+            "secret_ref": row["secret_ref"],
+            "recorded_at_utc": str(row["recorded_at_utc"]),
         }
 
     def fetch_worker_wake_hints_for_event(self, event_id: int) -> list[Any]:
@@ -933,7 +1097,12 @@ class PostgresGatewayDb(GatewayDbBase):
     def get_worker_cluster_security(self, worker_id: int) -> Optional[dict[str, Any]]:
         return self._fetch_one(
             f"""
-            SELECT c.allowed_source_cidrs, c.entra_client_id, c.arc_resource_id
+            SELECT
+                c.allowed_source_cidrs,
+                c.entra_client_id,
+                c.arc_resource_id,
+                COALESCE(c.ip_bind_opt_out, false) AS ip_bind_opt_out,
+                c.attestation_kind
             FROM {self._qual('worker')} AS w
             INNER JOIN {self._qual('cluster')} AS c ON c.id = w.cluster_id
             WHERE w.id = %s

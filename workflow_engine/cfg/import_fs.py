@@ -172,14 +172,11 @@ def import_filesystem(
             store.upsert("site", "default", doc, status=status)
             imported.append("site:default")
         else:
-            example = (
-                repo_root
-                / "workflow_engine"
-                / "domain"
-                / "profiles"
-                / "site_grch38.example.json"
-            )
-            if example.is_file():
+            from domain.application_extension import application_extension_attr
+
+            example_rel = application_extension_attr("DEFAULT_SITE_EXAMPLE")
+            example = repo_root / str(example_rel) if example_rel else None
+            if example is not None and example.is_file():
                 store.upsert("site", "default", _load_json(example), status=status)
                 imported.append("site:default(example)")
         site_rec = store.get("site", "default", published_only=False)

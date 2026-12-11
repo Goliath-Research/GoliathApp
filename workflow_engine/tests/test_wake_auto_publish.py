@@ -142,7 +142,7 @@ class DualWorkerClaimTests(unittest.TestCase):
         claim_lock = threading.Lock()
 
         def make_client(worker_num: int) -> WorkflowRestClient:
-            client = WorkflowRestClient(base_url="http://example.invalid/v1")
+            client = WorkflowRestClient(base_url="https://example.invalid/v1")
             client._worker_id = worker_num
             client._session_token = f"sess-{worker_num}"
             client._identity_token = f"id-{worker_num}"
@@ -191,7 +191,7 @@ class DualWorkerClaimTests(unittest.TestCase):
         self.assertEqual(len(claimed), 1)
 
     def test_null_subscriber_poll_fallback_without_broker(self) -> None:
-        client = WorkflowRestClient(base_url="http://example.invalid/v1")
+        client = WorkflowRestClient(base_url="https://example.invalid/v1")
         client._worker_id = 1
         client._session_token = "s"
         client._identity_token = "i"

@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel
 
+from goliath_app.actions.output_schema_policy import check_catalog_output_policy
 from goliath_app.actions.registry import load_action_catalog
 from goliath_app.actions.spec import ActionSpec
 
@@ -97,6 +98,11 @@ def _check_mode(committed_path: str) -> int:
     live = export_catalog_document()
     if committed != live:
         print("schema export drift: regenerate committed catalog JSON", file=sys.stderr)
+        return 1
+    policy_violations = check_catalog_output_policy(live)
+    if policy_violations:
+        for v in policy_violations:
+            print(f"output schema policy violation: {v}", file=sys.stderr)
         return 1
     return 0
 

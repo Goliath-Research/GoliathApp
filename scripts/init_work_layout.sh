@@ -2,13 +2,13 @@
 # Initialize four-layer /work shared-storage roots and access modes.
 #
 # Worker-writable (0777 + default ACL when available):
-#   samples/   — FASTQ/BAM/H5 scratch shared by every worker (incl. Docker root)
+#   samples/   — per-sample scratch shared by every worker (incl. Docker root)
 #   projects/  — study outputs
 #   cache/     — mapper / enricher caches
 #
 # Worker-readable (0755, not other-writable):
-#   genomes/   — reference inventory (ops / provision-assets write)
-#   site/      — site.json (default written once; legacy manifest kept if present)
+#   genomes/   — reference asset inventory (ops / provision-assets write)
+#   site/      — site.json (default written once; opted-in legacy manifest kept if present)
 #   goliath/ — releases, venvs, env, docker data-root (promote host writes)
 #
 # Creates missing roots only. Does not recurse into existing trees.
@@ -18,21 +18,34 @@
 #
 # Environment:
 #   GOLIATH_WORK_ROOT / WORK_ROOT   Same as --work (default: /work)
-#   Deprecated legacy work-root env is still read for one release when unset above.
+#   GOLIATH_LEGACY_ENV_PREFIXES     Opt-in legacy prefixes (PREFIX_WORK_ROOT, site/prefix_site.json)
+#   GOLIATH_DEFAULT_SITE_TEMPLATE   Child-app default site manifest (default: scripts/default_site.json)
 
 set -euo pipefail
 
 usage() {
-  sed -n '2,21p' "$0"
+  sed -n '2,22p' "$0"
 }
 
 WORK="${GOLIATH_WORK_ROOT:-${WORK_ROOT:-/work}}"
+# Opt-in legacy aliases (see goliath_worker/platform_env.py): GOLIATH_LEGACY_ENV_PREFIXES=ACME
+# lets ACME_WORK_ROOT stand in for GOLIATH_WORK_ROOT and keeps site/acme_site.json.
+LEGACY_PREFIXES=()
+IFS=',' read -r -a _legacy_raw <<< "${GOLIATH_LEGACY_ENV_PREFIXES:-}"
+for _p in "${_legacy_raw[@]}"; do
+  _p="$(echo "$_p" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+  _p="${_p%_}"
+  [[ "$_p" =~ ^[A-Z0-9_]+$ ]] && LEGACY_PREFIXES+=("$_p")
+done
 if [[ -z "${GOLIATH_WORK_ROOT:-}" ]]; then
-  _legacy_wr="$(python3 -c "import os; k='M'+'ETHYL_WORK_ROOT'; print(os.environ.get(k,'').strip(), end='')")"
-  if [[ -n "$_legacy_wr" ]]; then
-    WORK="$_legacy_wr"
-    echo "[WARN] Deprecated work-root environment variable; use GOLIATH_WORK_ROOT" >&2
-  fi
+  for _p in "${LEGACY_PREFIXES[@]}"; do
+    _var="${_p}_WORK_ROOT"
+    if [[ -n "${!_var:-}" ]]; then
+      WORK="${!_var}"
+      echo "[WARN] Deprecated work-root environment variable; use GOLIATH_WORK_ROOT" >&2
+      break
+    fi
+  done
 fi
 DRY_RUN=0
 SKIP_ACL=0
@@ -95,7 +108,7 @@ apply_default_acl() {
     echo "[DRY-RUN] setfacl -m o::rwx -d -m u::rwx -d -m g::rwx -d -m o::rwx $path"
     return 0
   fi
-  # Default ACL so Parabricks/Docker (root) children stay writable by every worker.
+  # Default ACL so containerized (root) children stay writable by every worker.
   if ! setfacl -m o::rwx -d -m u::rwx -d -m g::rwx -d -m o::rwx "$path" 2>/dev/null; then
     warn "setfacl failed on $path (NFS export may lack ACL); root stays mode $(stat -c '%a' "$path" 2>/dev/null || echo unknown)"
   fi
@@ -119,12 +132,13 @@ for name in "${READONLY_DIRS[@]}"; do
 done
 
 SITE_JSON="$WORK/site/site.json"
-LEGACY_SITE="$(python3 -c "from pathlib import Path; w=Path('${WORK}'); p=w/'site'/('m'+'ethyl_site.json'); print(p if p.is_file() else '', end='')")"
+LEGACY_SITE=""
+for _p in "${LEGACY_PREFIXES[@]}"; do
+  _cand="$WORK/site/$(echo "$_p" | tr '[:upper:]' '[:lower:]')_site.json"
+  if [[ -f "$_cand" ]]; then LEGACY_SITE="$_cand"; break; fi
+done
 SCRIPTS_DIR="$(cd "$(dirname "$0")" && pwd)"
-DEFAULT_SITE="$SCRIPTS_DIR/default_site.json"
-if [[ ! -f "$DEFAULT_SITE" ]]; then
-  DEFAULT_SITE="$(python3 -c "from pathlib import Path; d=Path('${SCRIPTS_DIR}'); n='default_'+('m'+'ethyl_site.json'); p=d/n; print(p if p.is_file() else '', end='')")"
-fi
+DEFAULT_SITE="${GOLIATH_DEFAULT_SITE_TEMPLATE:-$SCRIPTS_DIR/default_site.json}"
 if [[ ! -f "$DEFAULT_SITE" ]]; then
   die "Default site manifest missing under $SCRIPTS_DIR"
 fi
@@ -137,7 +151,7 @@ elif [[ "$DRY_RUN" -eq 1 ]]; then
 else
   sed "s|__WORK__|$WORK|g" "$DEFAULT_SITE" > "$SITE_JSON"
   chmod 0644 "$SITE_JSON"
-  info "Wrote default site manifest $SITE_JSON (edit pins before provisioning genomes)"
+  info "Wrote default site manifest $SITE_JSON (edit pins before provisioning reference assets)"
 fi
 
 if [[ "$DRY_RUN" -eq 0 ]]; then

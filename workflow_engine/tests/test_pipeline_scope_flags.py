@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from domain import pipeline_profiles as profiles
+from tests.helpers.forbidden_tokens import APPLICATION_DOMAIN_KEYS
 
 
 def _no_app(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -67,7 +68,7 @@ def test_hook_pointing_back_at_platform_does_not_recurse(monkeypatch: pytest.Mon
 
 def test_platform_module_names_no_application_keys() -> None:
     text = open(profiles.__file__, encoding="utf-8").read().lower()
-    for token in ("modality_aliases", "kallisto", "pangenome", "featurecuts", "samd", "dmp", "meth"):
+    for token in APPLICATION_DOMAIN_KEYS:
         assert token not in text
 
 

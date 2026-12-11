@@ -84,6 +84,21 @@ END $$;
 CREATE INDEX IF NOT EXISTS ix_cfg_ra_storage_endpoint
   ON cfg.reference_asset (storage_endpoint_id);
 
+-- Site asset roles are a registry, not a CHECK list: the platform seeds only
+-- generic roles and each child application registers its own (INSERT ... ON
+-- CONFLICT DO NOTHING in its seed). The FK below rejects unregistered roles.
+CREATE TABLE IF NOT EXISTS cfg.reference_asset_role (
+  role text NOT NULL PRIMARY KEY,
+  description text NOT NULL DEFAULT '',
+  registered_by text NOT NULL DEFAULT 'platform',
+  created_at_utc timestamptz NOT NULL DEFAULT (now()),
+  CONSTRAINT ck_cfg_rar_role_format CHECK (role ~ '^[a-z][a-z0-9_]{0,62}$')
+);
+
+INSERT INTO cfg.reference_asset_role (role, description, registered_by)
+VALUES ('other', 'Uncategorized reference asset', 'platform')
+ON CONFLICT (role) DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS cfg.site_reference_asset (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   site_id bigint NOT NULL REFERENCES cfg.site(id) ON DELETE CASCADE,
@@ -91,15 +106,38 @@ CREATE TABLE IF NOT EXISTS cfg.site_reference_asset (
   asset_role text NOT NULL,
   created_at_utc timestamptz NOT NULL DEFAULT (now()),
   CONSTRAINT uq_cfg_sra_site_role UNIQUE (site_id, asset_role),
-  CONSTRAINT uq_cfg_sra_site_asset UNIQUE (site_id, reference_asset_id),
-  -- No pangenome_wgbs_bundle: one pangenome_bundle per site. Dual Giraffe+WGBS is a model change.
-  CONSTRAINT ck_cfg_sra_role CHECK (asset_role IN (
-    'reference_genome', 'annotation_gtf', 'pangenome_bundle',
-    'mapper_cache',
-    'houseman_seed_basis', 'hitimed_hierarchy_basis',
-    'other'
-  ))
+  CONSTRAINT uq_cfg_sra_site_asset UNIQUE (site_id, reference_asset_id)
 );
+
+-- Upgrade: databases created before the registry carry a fixed CHECK list.
+-- Register every role already in use (so no row is orphaned), then swap the
+-- CHECK for the FK. Idempotent on fresh and upgraded databases.
+DO $$
+BEGIN
+  INSERT INTO cfg.reference_asset_role (role, description, registered_by)
+  SELECT DISTINCT sra.asset_role, 'Registered from existing site links', 'migration'
+  FROM cfg.site_reference_asset sra
+  WHERE sra.asset_role ~ '^[a-z][a-z0-9_]{0,62}$'
+  ON CONFLICT (role) DO NOTHING;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'ck_cfg_sra_role'
+       AND conrelid = 'cfg.site_reference_asset'::regclass
+  ) THEN
+    ALTER TABLE cfg.site_reference_asset DROP CONSTRAINT ck_cfg_sra_role;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'fk_cfg_sra_role'
+       AND conrelid = 'cfg.site_reference_asset'::regclass
+  ) THEN
+    ALTER TABLE cfg.site_reference_asset
+      ADD CONSTRAINT fk_cfg_sra_role
+      FOREIGN KEY (asset_role) REFERENCES cfg.reference_asset_role(role);
+  END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS ix_cfg_sra_asset ON cfg.site_reference_asset (reference_asset_id);
 
