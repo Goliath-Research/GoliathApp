@@ -67,6 +67,46 @@ BAO_TOKEN_FILE=/root/root.token GOLIATH_APPROLE_BOUND_CIDRS=<app hosts> \
   and `goliath-portal` that create `VALID UNTIL` logins inside the `goliath_gateway`
   / `goliath_portal` group roles and drop them on revocation.
 
+`configure.sh` is safe to re-run: it reads the mount and auth listings into a variable
+before matching them, so an existing `approle/`, `transit/`, `goliath-kv/` or `database/`
+is never enabled twice.
+
+### Database engine on Neon
+
+- Neon accepts only plaintext passwords from the issuer (`Neon only supports being given
+  plaintext passwords`), so `configure.sh` sets `password_authentication=password` for
+  `*.neon.tech` hosts and `scram-sha-256` elsewhere. Override with
+  `GOLIATH_PG_PASSWORD_AUTHENTICATION=password|scram-sha-256`. With `password` the
+  plaintext still travels only inside the `sslmode=verify-full` connection, and Neon stores
+  a SCRAM verifier.
+- Point `GOLIATH_PG_ISSUER_HOST` at the **direct** endpoint (`ep-...` without `-pooler`).
+  Neon roles are branch-wide, so one `database/config` entry on `GoliathApp` issues logins
+  that also work on every other application database of the same branch; `CONNECT`
+  comes from the `goliath_gateway` / `goliath_portal` group roles.
+- Run `postgres_issuer_role.sql` once per branch as the schema owner, then
+  `GOLIATH_PG_ROTATE_ROOT=1` so only OpenBao knows the issuer password.
+
+### Issued logins live and die with the AppRole token
+
+An issued database login is a child lease of the token that read
+`database/creds/<role>`. Revoking that token, or letting it expire, revokes the lease and
+drops the `v-approle-*` role at once, even if the lease TTL says otherwise. So:
+
+- do not `bao token revoke -self` after reading credentials in a smoke test; revoke the
+  database lease with `bao write sys/leases/revoke lease_id=...` when you are done;
+- the platform client logs in afresh right before each issue and never reports more
+  lifetime than the token has left (`OpenBaoSecretProvider.issue_database_credential`);
+- keep the AppRole `token_ttl` (1h) at least as long as `GOLIATH_DB_LOGIN_TTL` (1h).
+
+Smoke test for one role (from an address in the AppRole CIDR binding):
+
+```bash
+bao write auth/approle/role/goliath-gateway/secret-id ttl=5m num_uses=1   # one-use secret id
+# log in with it, read database/creds/goliath-gateway, connect with sslmode=verify-full,
+# check pg_has_role(current_user, 'goliath_gateway', 'member') and no SUPERUSER/CREATEROLE,
+# then revoke the lease and confirm the role is gone from pg_roles and login fails.
+```
+
 Then mint scoped operator tokens and revoke root:
 
 ```bash

@@ -204,6 +204,23 @@ class OpenBaoClient:
             assert self._token is not None
             return self._token
 
+    def renew_login(self) -> None:
+        """Start a fresh AppRole login now (token auth keeps its scoped token).
+
+        Leases issued with a token are its children: OpenBao revokes them when the token
+        expires or is revoked. Issuing a database login right after a fresh login keeps
+        the login from dying with an almost-expired token.
+        """
+        if self.config.auth_method != "approle":
+            return
+        with self._lock:
+            self._login()
+
+    def token_remaining_seconds(self) -> float:
+        """Seconds until the current token expires (``inf`` for a non-expiring token)."""
+        self.token()
+        return self._token_expires_at - time.time()
+
     def request(self, method: str, path: str, payload: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
         status, doc = self._raw(method, path, payload, self.token())
         if status == 403 and self.config.auth_method == "approle":
@@ -383,15 +400,23 @@ class OpenBaoSecretProvider(SecretProvider):
         return int((doc.get("data") or {}).get("version") or 0)
 
     def issue_database_credential(self, role: str) -> DatabaseCredential:
+        # The issued login is a child lease of the client token: OpenBao drops the role when
+        # that token expires or is revoked, whatever the lease says. Log in afresh first and
+        # never report more lifetime than the token has left.
+        self.client.renew_login()
         doc = self.client.request("GET", f"{self.database_mount}/creds/{self._clean_path(role)}")
         data = doc.get("data") or {}
         if not data.get("username") or not data.get("password") or not doc.get("lease_id"):
             raise SecretProviderError(f"OpenBao returned no database credential for role {role!r}")
+        lease_seconds = int(doc.get("lease_duration") or 0)
+        token_left = self.client.token_remaining_seconds()
+        if token_left != float("inf"):
+            lease_seconds = max(0, min(lease_seconds, int(token_left)))
         return DatabaseCredential(
             username=str(data["username"]),
             password=str(data["password"]),
             lease_id=str(doc["lease_id"]),
-            lease_duration_seconds=int(doc.get("lease_duration") or 0),
+            lease_duration_seconds=lease_seconds,
             renewable=bool(doc.get("renewable")),
             issued_at_utc=datetime.now(timezone.utc),
         )
