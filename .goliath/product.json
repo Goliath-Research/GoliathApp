@@ -3,7 +3,7 @@
   "id": "goliathapp",
   "name": "GoliathApp",
   "tagline": "General-purpose enterprise platform for access control, OpenBao-backed secrets, audited workflows, and distributed workers—extensible for regulated and HIPAA-compliant child apps.",
-  "description": "GoliathApp is a general-purpose, enterprise-hardened platform meant to be extended by specialized applications. Role-based access control, OpenBao-backed secrets and field-encryption key management, verified TLS, hash-chained audit history, and a database-backed workflow engine sit at the core. Applications define actions and compliance overlays (including HIPAA technical safeguards) on top of the same platform while distributed workers execute tasks with scoped credentials and no upstream product dependency.",
+  "description": "GoliathApp is a general-purpose, enterprise-hardened platform meant to be extended by specialized applications. Role-based access control, OpenBao-backed secrets and field-encryption key management, verified TLS, hash-chained audit history, and a database-backed workflow engine sit at the core. Applications define actions and compliance overlays (including HIPAA technical safeguards) on top of the same platform while distributed workers execute tasks with scoped credentials and no upstream product dependency. GoliathApp is licensed under the MIT License, with intellectual property owned by Goliath Research Inc.",
   "category": "platform",
   "features": [
     {
@@ -74,6 +74,6 @@
   },
   "related": [],
   "dependsOn": [],
-  "license": "unlicensed",
+  "license": "MIT",
   "status": "active"
 }
