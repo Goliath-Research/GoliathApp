@@ -95,8 +95,35 @@ and a quorum of unseal custodians, and revoke it immediately afterwards.
 In production (`GOLIATH_ENV=production`):
 
 - `local` key and secret providers are refused by the application, and a production
-  database (`goliath.environment = 'production'`) refuses `portal.data_key` rows from
-  any kind whose `portal.key_provider_kind.production_allowed` is false.
+  database refuses `portal.data_key` rows from any kind whose
+  `portal.key_provider_kind.production_allowed` is false. A database is in production
+  mode when `portal.fn_is_production_database()` is true: the `goliath.environment`
+  setting is `production` **or** the database-stored flag is `production`.
+
+### Marking the database as production
+
+On self-managed PostgreSQL you may set the setting for the database:
+
+```sql
+ALTER DATABASE "GoliathApp" SET goliath.environment = 'production';
+```
+
+Managed hosts such as Neon reject `ALTER DATABASE`, `ALTER ROLE` and compute settings for
+custom `goliath.*` settings, so use the database-stored flag instead. It works everywhere,
+is written by the schema owner only (`goliath_portal` and `goliath_gateway` cannot read or
+write `portal.database_environment`), and is applied once per database:
+
+```sql
+SELECT portal.sp_database_environment_set('production');   -- as the schema owner
+SELECT portal.fn_is_production_database();                 -- true, from any new session
+```
+
+The stored flag cannot be lifted by a session: `SET goliath.environment = 'development'`
+does not downgrade it. Leaving production on purpose (for example restoring a copy for
+tests) needs `portal.sp_database_environment_set('development', p_allow_downgrade => true)`.
+Take a backup branch before changing a live database, and verify with a fresh connection
+that omits any `-c goliath.environment=...` option. The flag is re-applied by
+`apply_schema.sh` without being reset.
 - The gateway and workers refuse to run as a superuser or as an owner of the platform
   schemas. Move them to issued logins (or a non-owner login) **before** deploying this
   release; `GOLIATH_ALLOW_OWNER_DB_LOGIN=1` is a temporary, audited escape hatch.

@@ -146,6 +146,10 @@ REVOKE EXECUTE ON FUNCTION wf.fn_validate_output_node(jsonb, jsonb, text, intege
 -- the gateway issues storage credentials through wf.sp_worker_storage_credential_issue only.
 REVOKE EXECUTE ON FUNCTION portal.fn_storage_credential_reconciliation(timestamptz) FROM PUBLIC, goliath_portal, goliath_gateway;
 REVOKE EXECUTE ON FUNCTION portal.fn_trg_data_key_provider_policy() FROM PUBLIC, goliath_portal, goliath_gateway;
+-- Database-stored production flag: owner-only table and setter; the roles see only the boolean
+-- portal.fn_is_production_database().
+REVOKE ALL ON TABLE portal.database_environment FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.sp_database_environment_set(text, boolean) FROM PUBLIC, goliath_portal, goliath_gateway;
 REVOKE EXECUTE ON FUNCTION wf.fn_jsonb_references_storage_endpoint(jsonb, text, text, integer) FROM PUBLIC, goliath_portal, goliath_gateway;
 REVOKE EXECUTE ON FUNCTION wf.sp_worker_storage_credential_issue(bigint, text, text, text, text, bigint, text, text, text) FROM PUBLIC, goliath_portal;
 GRANT EXECUTE ON FUNCTION wf.sp_worker_storage_credential_issue(bigint, text, text, text, text, bigint, text, text, text) TO goliath_gateway;
