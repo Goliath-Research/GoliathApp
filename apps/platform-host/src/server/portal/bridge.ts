@@ -1,7 +1,7 @@
 import "server-only";
 
-import type { Pool, PoolClient, QueryResultRow } from "pg";
-import { Pool as PgPool } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
+import { getPortalPoolManager } from "../db/runtime";
 import { isAnyProductBridgeConfigured } from "../product/portal-db";
 import { getRequestProductDefinition } from "../product/request-product";
 import { resolvePortalBridgeConfig } from "./env";
@@ -104,24 +104,21 @@ export type SemanticFieldRow = {
   role: string;
 };
 
-const pools = new Map<string, Pool>();
-
 export function isPortalBridgeConfigured(): boolean {
   return isAnyProductBridgeConfigured();
 }
 
-async function getPool(): Promise<Pool> {
+/**
+ * Check out a client for the request's product. With OpenBao-issued logins the pool
+ * manager rotates every product pool onto each new login and drains the old ones.
+ */
+async function connectPortalClient(): Promise<PoolClient> {
   const product = await getRequestProductDefinition();
   const cfg = resolvePortalBridgeConfig(product);
   if (!cfg) {
     throw new PortalBridgeMisconfiguredError();
   }
-  let pool = pools.get(cfg.productId);
-  if (!pool) {
-    pool = new PgPool({ connectionString: cfg.connString, ssl: cfg.ssl, max: 5 });
-    pools.set(cfg.productId, pool);
-  }
-  return pool;
+  return getPortalPoolManager().connect({ productId: cfg.productId, connString: cfg.connString, ssl: cfg.ssl });
 }
 
 export class PortalBridgeMisconfiguredError extends Error {
@@ -305,7 +302,7 @@ function mapPgPortalError(err: unknown): never {
 }
 
 async function withClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await (await getPool()).connect();
+  const client = await connectPortalClient();
   try {
     return await fn(client);
   } finally {

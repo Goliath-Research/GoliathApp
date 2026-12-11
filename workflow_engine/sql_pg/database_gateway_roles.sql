@@ -61,7 +61,8 @@ BEGIN
           'fn_semantic_property_json_type',
           'fn_semantic_property_allows_null',
           'fn_semantic_user_organization_ids',
-          'fn_semantic_raise'
+          'fn_semantic_raise',
+          'sp_semantic_seed_read_permission'
         ]
       )
   LOOP
@@ -102,6 +103,8 @@ BEGIN
 END $$;
 
 REVOKE EXECUTE ON FUNCTION portal.sp_platform_god_architect_class_acl_sync() FROM PUBLIC, goliath_portal;
+REVOKE EXECUTE ON FUNCTION portal.sp_security_meta_grant_god_architect_to_user(integer)
+  FROM PUBLIC, goliath_portal, goliath_gateway;
 REVOKE EXECUTE ON FUNCTION portal.fn_session_role_permission_assert_editable(integer, integer, integer, integer, text)
   FROM PUBLIC, goliath_portal, goliath_gateway;
 

@@ -35,7 +35,7 @@ test.describe("layered security (CI postgres)", () => {
     const createUser = await request.post("/api/portal/security", {
       data: {
         action: "upsert_user",
-        email: `restricted_${suffix}@test`,
+        email: `restricted_${suffix}@test.example`,
         fullName: `Restricted ${suffix}`,
       },
     });

@@ -1,6 +1,7 @@
 import { defaultGoliathAppProduct } from "../product/database-env";
 import type { ConnectionOptions } from "node:tls";
 import { resolvePortalBridgeConfigForProduct } from "../product/portal-db";
+import type { PortalDbCredentialSource } from "../product/portal-db";
 import type { VerifyingPgSslMode } from "../product/pg-tls";
 import type { PlatformProductDefinition } from "../product/types";
 
@@ -9,6 +10,7 @@ export type PortalBridgeConfig = {
   ssl: ConnectionOptions;
   sslmode: VerifyingPgSslMode;
   productId: string;
+  credentials: PortalDbCredentialSource;
 };
 
 export function resolvePortalBridgeConfig(
@@ -23,6 +25,7 @@ export function resolvePortalBridgeConfig(
     ssl: cfg.ssl,
     sslmode: cfg.sslmode,
     productId: product.id,
+    credentials: cfg.credentials,
   };
 }
 

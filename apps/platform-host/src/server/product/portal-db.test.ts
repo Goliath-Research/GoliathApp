@@ -135,4 +135,52 @@ describe("portal-db TLS enforcement (W3)", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("issued logins ignore static passwords and return credential-free URLs", () => {
+    setEnv({
+      PGHOST: "db.internal",
+      PGDATABASE: "GoliathApp",
+      GOLIATH_PORTAL_PASSWORD: "static-secret",
+      PGPASSWORD: "static-secret",
+    });
+    const cfg = resolvePortalBridgeConfigForProduct(defaultGoliathAppProduct(), "issued");
+    expect(cfg?.credentials).toBe("issued");
+    expect(cfg?.connString).toBe("postgresql://db.internal:5432/GoliathApp");
+    expect(cfg?.connString).not.toContain("static-secret");
+
+    setEnv({ GOLIATH_PORTAL_DB: "postgresql://u:p@db.internal:5432/portal?sslmode=verify-full" });
+    const override = resolvePortalBridgeConfigForProduct(defaultGoliathAppProduct(), "issued");
+    expect(override?.connString).toBe("postgresql://db.internal:5432/portal");
+  });
+
+  it("issued logins only need host and database for child products", () => {
+    setEnv({
+      GOLIATH_PRODUCT_CHILD_A_PGHOST: "pg.example",
+      GOLIATH_PRODUCT_CHILD_A_PGDATABASE: "ChildProductDb",
+    });
+    const product = {
+      id: "child-a",
+      displayName: "Child A",
+      portalSubtitle: "",
+      hostnames: ["child-a.example"],
+      database: databaseEnvForProduct("child-a"),
+    };
+    expect(resolvePortalBridgeConfigForProduct(product, "static")).toBeNull();
+    expect(resolvePortalBridgeConfigForProduct(product, "issued")?.connString).toBe(
+      "postgresql://pg.example:5432/ChildProductDb",
+    );
+  });
+
+  it("fails closed when GOLIATH_REQUIRE_ISSUED_DB_LOGIN=1 has no credential role", () => {
+    setEnv({
+      PGHOST: "db.internal",
+      PGDATABASE: "portal",
+      GOLIATH_PORTAL_PASSWORD: "static-secret",
+      GOLIATH_REQUIRE_ISSUED_DB_LOGIN: "1",
+      GOLIATH_DB_CREDENTIAL_ROLE: undefined,
+    });
+    expect(() => resolvePortalBridgeConfigForProduct(defaultGoliathAppProduct())).toThrow(
+      /GOLIATH_REQUIRE_ISSUED_DB_LOGIN/,
+    );
+  });
 });
