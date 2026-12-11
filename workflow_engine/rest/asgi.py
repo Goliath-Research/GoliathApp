@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from typing import Any, Callable, Optional
+import uuid
 
 from anyio.to_thread import run_sync
+
+_log = logging.getLogger(__name__)
 
 from .auth import (
     AuthError,
@@ -111,25 +115,42 @@ def create_app(
 
             status, payload = await run_sync(_dispatch)
         except AuthForbidden as exc:
-            status, payload = 403, {"error": exc.message}
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning("gateway forbidden [%s]: %s", correlation_id, exc.message)
+            status, payload = 403, {"error": exc.message, "correlation_id": correlation_id}
         except AuthError as exc:
-            status, payload = 401, {"error": exc.message}
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning("gateway auth error [%s]: %s", correlation_id, exc.message)
+            status, payload = 401, {"error": exc.message, "correlation_id": correlation_id}
         except WorkerEnrollError as exc:
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning("worker enroll error [%s]: %s", correlation_id, exc.message)
             status = 403 if exc.forbidden else 400
-            payload = {"error": exc.message}
+            payload = {"error": exc.message, "correlation_id": correlation_id}
         except WorkerAuthError as exc:
-            status, payload = 401, {"error": str(exc)}
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning("worker auth rejected [%s]: %s", correlation_id, exc)
+            status, payload = 401, {"error": "worker authentication failed", "correlation_id": correlation_id}
         except EventIngestForbidden as exc:
-            status, payload = 403, {"error": exc.message}
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning("event ingest forbidden [%s]: %s", correlation_id, exc.message)
+            status, payload = 403, {"error": "event ingest forbidden", "correlation_id": correlation_id}
         except KeyError as exc:
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning("gateway missing field/resource [%s]: %s", correlation_id, exc)
             status = 404 if method == "GET" else 400
             payload = {
-                "error": str(exc) if method == "GET" else f"missing field: {exc}",
+                "error": "resource not found" if method == "GET" else f"missing field: {exc}",
+                "correlation_id": correlation_id,
             }
         except ValueError as exc:
-            status, payload = 400, {"error": str(exc)}
-        except Exception as exc:
-            status, payload = 500, {"error": str(exc)}
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning("gateway bad request [%s]: %s", correlation_id, exc)
+            status, payload = 400, {"error": "invalid request payload", "correlation_id": correlation_id}
+        except Exception:
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.exception("unhandled gateway error [%s]", correlation_id)
+            status, payload = 500, {"error": "internal gateway error", "correlation_id": correlation_id}
 
         if status == 204:
             await send(

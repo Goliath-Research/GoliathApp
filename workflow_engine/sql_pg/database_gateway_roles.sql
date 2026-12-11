@@ -82,6 +82,8 @@ BEGIN
 END $$;
 
 -- History ledger and signature internals (docs/history-and-audit.md): schema owner only; sessions use sp_session_*.
+-- Ledger anchor procs (platform_ledger_anchors.sql) take a session token but read the full ledger
+-- checkpoint, so they are schema owner only too: anchoring is an operator task, not a web portal action.
 DO $$
 DECLARE
   v_sig regprocedure;
@@ -93,13 +95,65 @@ BEGIN
     WHERE n.nspname = 'portal'
       AND p.prokind = 'f'
       AND (p.proname LIKE 'fn\_ledger\_%' OR p.proname LIKE 'sp\_ledger\_%'
-           OR p.proname LIKE 'fn\_signature\_%')
+           OR p.proname LIKE 'fn\_signature\_%'
+           OR p.proname LIKE 'sp\_session\_ledger\_anchor\_%')
   LOOP
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, goliath_portal', v_sig);
   END LOOP;
 END $$;
 
 REVOKE EXECUTE ON FUNCTION portal.sp_platform_god_architect_class_acl_sync() FROM PUBLIC, goliath_portal;
+
+-- Phase 1 internal security/audit helpers: callable only by SECURITY DEFINER session procs or schema owner.
+DO $$
+DECLARE
+  v_sig regprocedure;
+BEGIN
+  FOR v_sig IN
+    SELECT p.oid::regprocedure
+    FROM pg_proc p
+    INNER JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'portal'
+      AND p.prokind = 'f'
+      AND p.proname = ANY (
+        ARRAY[
+          'fn_evaluate_idp_assurance',
+          'fn_session_assert_step_up',
+          'fn_access_audit_append',
+          'fn_access_audit_append_rows',
+          'fn_class_audits_reads',
+          'fn_active_break_glass_grant_id',
+          'fn_guard_break_glass_role_permissions',
+          'sp_break_glass_expire_due',
+          'fn_security_incident_class_id',
+          'fn_security_incident_no_delete',
+          'fn_validate_restricted_ciphertext',
+          'fn_trg_meta_objvalues_restricted_ciphertext',
+          'sp_replay_shred_ledger',
+          'fn_compute_ledger_checkpoint_bundle',
+          'fn_ledger_anchor_guard'
+        ]
+      )
+  LOOP
+    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, goliath_portal', v_sig);
+  END LOOP;
+END $$;
+
+REVOKE EXECUTE ON FUNCTION wf.fn_sanitize_worker_error(integer, text) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.fn_validate_worker_output_json(bigint, jsonb) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.fn_validate_output_node(jsonb, jsonb, text, integer) FROM PUBLIC, goliath_portal, goliath_gateway;
+
+-- Vault providers (GP-32 B): reconciliation and the provider-policy trigger are owner-only;
+-- the gateway issues storage credentials through wf.sp_worker_storage_credential_issue only.
+REVOKE EXECUTE ON FUNCTION portal.fn_storage_credential_reconciliation(timestamptz) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.fn_trg_data_key_provider_policy() FROM PUBLIC, goliath_portal, goliath_gateway;
+-- Database-stored production flag: owner-only table and setter; the roles see only the boolean
+-- portal.fn_is_production_database().
+REVOKE ALL ON TABLE portal.database_environment FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.sp_database_environment_set(text, boolean) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.fn_jsonb_references_storage_endpoint(jsonb, text, text, integer) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.sp_worker_storage_credential_issue(bigint, text, text, text, text, bigint, text, text, text) FROM PUBLIC, goliath_portal;
+GRANT EXECUTE ON FUNCTION wf.sp_worker_storage_credential_issue(bigint, text, text, text, text, bigint, text, text, text) TO goliath_gateway;
 
 REVOKE ALL ON ALL TABLES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA inv FROM PUBLIC, goliath_portal;
@@ -119,5 +173,21 @@ BEGIN
   END LOOP;
 END $$;
 
+-- Inventory action handlers (goliath_app/inv/db.py) log in as goliath_inv: stock procedures only.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'goliath_inv') THEN
+    CREATE ROLE goliath_inv LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+END $$;
+
+GRANT USAGE ON SCHEMA inv TO goliath_inv;
+GRANT EXECUTE ON FUNCTION inv.sp_stock_receive(integer, integer, integer, integer, numeric, text, numeric)
+  TO goliath_inv;
+GRANT EXECUTE ON FUNCTION inv.sp_stock_adjust(integer, integer, integer, numeric, text) TO goliath_inv;
+GRANT EXECUTE ON FUNCTION inv.sp_stock_issue_stub(integer, integer, integer, numeric, text, text)
+  TO goliath_inv;
+
 GRANT SELECT ON portal.mv_security_effective_grants TO goliath_portal;
-GRANT SELECT ON portal.external_identity_link_audit TO goliath_portal;
+-- portal.external_identity_link_audit is an audit ledger: no direct portal reads
+-- (the REVOKE ALL ON ALL TABLES above also clears grants from earlier releases).

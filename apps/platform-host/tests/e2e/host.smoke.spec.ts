@@ -47,6 +47,13 @@ test.describe("platform host", () => {
   test("health endpoint returns build metadata", async ({ request }) => {
     const res = await request.get("/api/health");
     expect(res.ok()).toBeTruthy();
+    expect(res.headers()["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers()["x-frame-options"]).toBe("DENY");
+    expect(res.headers()["cache-control"]).toContain("no-store");
+    expect(
+      res.headers()["content-security-policy-report-only"] ??
+        res.headers()["content-security-policy"],
+    ).toContain("frame-ancestors 'none'");
     const body = (await res.json()) as { status: string; service: string; packages: string[] };
     expect(body.status).toBe("ok");
     expect(body.service).toBe("goliath-platform-host");

@@ -1,0 +1,9 @@
+# Security contract: removing or weakening an enterprise control is a reviewed
+# contract change (see docs/compatibility-and-inheritance.md).
+/goliath_app/security/contract/                         @DavidAtGoliathResearch
+/workflow_engine/sql_pg/platform_security_contract.sql  @DavidAtGoliathResearch
+/workflow_engine/tests/test_security_contract.py        @DavidAtGoliathResearch
+/workflow_engine/tests/test_goliathapp_no_child_app_tokens.py @DavidAtGoliathResearch
+/workflow_engine/tests/helpers/forbidden_tokens.py      @DavidAtGoliathResearch
+/workflow_engine/sql_pg/database_gateway_roles.sql      @DavidAtGoliathResearch
+/docs/compatibility-and-inheritance.md                  @DavidAtGoliathResearch

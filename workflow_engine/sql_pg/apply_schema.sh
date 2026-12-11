@@ -11,7 +11,7 @@
 #   export PGDATABASE=goliath
 #   export PGUSER=postgres
 #   export PGPASSWORD='...'
-#   export PGSSLMODE=prefer
+#   export PGSSLROOTCERT=/path/to/ca.pem   # PGSSLMODE defaults to verify-full
 #   ./apply_schema.sh
 
 set -euo pipefail
@@ -23,7 +23,11 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 export PGPORT="${PGPORT:-5432}"
 : "${PGDATABASE:?Set PGDATABASE (libpq database name)}"
 : "${PGUSER:?Set PGUSER (libpq user)}"
-export PGSSLMODE="${PGSSLMODE:-prefer}"
+export PGSSLMODE="${PGSSLMODE:-verify-full}"
+case "$PGSSLMODE" in
+  verify-full|verify-ca) ;;
+  *) echo "PGSSLMODE=$PGSSLMODE does not verify the server certificate; use verify-full or verify-ca (set PGSSLROOTCERT)." >&2; exit 1 ;;
+esac
 
 if [[ -z "${PGPASSWORD:-}" && -z "${PGPASSFILE:-}" ]]; then
   echo "Set PGPASSWORD or PGPASSFILE for database authentication." >&2
@@ -153,6 +157,18 @@ SCRIPTS=(
   wf_run_history_retention.sql
   platform_electronic_signatures.sql
   platform_utc_timestamps.sql
+  platform_mfa_assurance.sql
+  platform_step_up_auth.sql
+  platform_access_audit.sql
+  platform_break_glass.sql
+  platform_security_incident.sql
+  platform_key_management.sql
+  platform_retention_shredding.sql
+  platform_ledger_anchors.sql
+  platform_worker_hardening.sql
+  platform_restore_drill.sql
+  platform_vault_providers.sql
+  platform_security_contract.sql
   database_gateway_roles.sql
 )
 

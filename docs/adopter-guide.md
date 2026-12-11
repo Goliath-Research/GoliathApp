@@ -57,6 +57,30 @@ The installable name on PyPI / in this tree is **`goliath-gateway`** (`workflow_
 | `goliath.application_profiles` | Optional module for **pipeline profile** file resolution when not using platform-only defaults | `workflow_engine/domain/application_extension.py` |
 | `goliath.auth_providers` | Portal auth provider plugins | `goliath_app/auth/providers.py` |
 | `goliath.execution_scope_hooks` | Workflow execution scope hooks | `workflow_engine/rest/execution_scope.py` |
+| `goliath.key_providers` | Field-encryption key providers (add a kind, or override one with `replace=True`) | `goliath_app/security/providers.py` |
+| `goliath.secret_providers` | Secret providers (KV secrets, issued database logins, storage credentials) | `goliath_app/security/providers.py` |
+
+### Choosing or adding a vault
+
+The platform ships three provider kinds. `openbao` is the default and the only
+built-in kind allowed in production. `local` is a file-backed provider for development
+and CI, refused whenever `GOLIATH_ENV`/`GOLIATH_ENVIRONMENT` is `production`.
+`azure_key_vault` is an optional plugin: `pip install 'goliath-gateway[azure]'`.
+
+To add a vault, publish an entry point under `goliath.key_providers` or
+`goliath.secret_providers`. Its target is a module, or a no-argument callable, that
+calls `register_key_provider` / `register_secret_provider(kind, builder,
+production_allowed=..., description=...)` from `goliath_app.security.providers`
+(`replace=True` overrides a built-in kind; `local` can never be production-allowed). Register the same
+kind in `portal.key_provider_kind` so `portal.data_key` accepts it, and model it as a
+`platform/KeyProvider` or `platform/SecretProvider` subclass in Meta. Select it with
+`GOLIATH_KEY_PROVIDER` / `GOLIATH_SECRET_PROVIDER`. A kind registered for production
+must keep the contract features `vault_field_key_rotation` and
+`production_provider_policy` (see `goliath-security-contract`).
+
+`goliath-vault providers` lists what is registered; `goliath-vault rotate-kek`,
+`anchor` and `verify-anchors` run the operator jobs in the
+[OpenBao runbook](security/openbao-runbook.md).
 
 Namespace **`goliath.application_profiles`** is how `goliath-workflow-run` and profile helpers resolve named profiles when the platform wheel is installed alone ([pipeline-profiles.md](pipeline-profiles.md)): without your entry point, loading named presets that lived in a product tree raises `FileNotFoundError` with a message pointing at that group.
 
@@ -224,6 +248,7 @@ Public repositories in the **Goliath-Research** GitHub organization include spec
 
 ## See also
 
+- [compatibility-and-inheritance.md](compatibility-and-inheritance.md) — what you inherit, the stable extension surface, registries you seed, and how to assert the security contract instead of pinning a commit  
 - [feature-catalog.md](feature-catalog.md) — one-page map of capabilities → docs  
 - [architecture.md](architecture.md) — diagrams and layer overview  
 - [platform.md](platform.md) — processes, env vars, and schema map  

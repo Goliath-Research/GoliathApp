@@ -2,15 +2,60 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from .store import ConfigStore
 
 
+_REFERENCE_AUTH_MODES = frozenset(
+    {
+        "azure_key_vault",
+        "encrypted_file",
+        "instance_profile",
+        "default_credential",
+        "application_default",
+        "workload_identity",
+        "credential_ref",
+    }
+)
+
+_SENSITIVE_CREDENTIAL_KEYS = frozenset(
+    {
+        "secretAccessKey",
+        "accessKeyId",
+        "sasToken",
+        "connectionString",
+        "password",
+        "clientSecret",
+        "privateKey",
+        "apiKey",
+        "token",
+        "applicationKey",
+        "ciphertext_b64",
+        "nonce_b64",
+        "$goliath_enc",
+    }
+)
+
+
 def redact_credential(secret: Dict[str, Any]) -> Dict[str, Any]:
-    """Return authMode-only view for list/portal APIs."""
-    return {"authMode": secret.get("authMode", "unknown")}
+    """Return non-secret authMode/reference summary for list/portal APIs."""
+    out: Dict[str, Any] = {"authMode": secret.get("authMode", "unknown")}
+    if secret.get("data_key_id"):
+        out["dataKeyId"] = secret["data_key_id"]
+    if secret.get("$goliath_enc") == "v1":
+        out["encrypted"] = True
+    return out
+
+
+def _strip_sensitive_fields(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    return {
+        k: v
+        for k, v in raw.items()
+        if k not in _SENSITIVE_CREDENTIAL_KEYS and not k.lower().endswith("secret")
+    }
 
 
 def assemble_storage_location(
@@ -18,6 +63,7 @@ def assemble_storage_location(
     *,
     provider: str,
     prefix: Optional[str] = None,
+    endpoint_name: Optional[str] = None,
     credential_name: Optional[str] = None,
     credential_version: Optional[str] = None,
     content_hash: Optional[str] = None,
@@ -25,14 +71,15 @@ def assemble_storage_location(
     auth_hint: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Build typed ``fastqSource`` / destination JSON for workers.
+    Build typed storage location JSON for workers without leaking plaintext secrets (W13).
 
-    Concrete secrets are embedded for transfer modes. Vault / encrypted_file
-    refs stay as references (workers resolve locally). Always attach change
-    tokens ``credentialName`` / ``credentialVersion`` / ``contentHash`` when
-    a named credential is used so dumb workers can refresh node-local caches.
+    Reference auth modes (``azure_key_vault``, ``encrypted_file``, managed identity /
+    ``instance_profile``, ``default_credential``, ``application_default``) pass only non-secret
+    reference attributes. Stored concrete or encrypted credentials emit a ``credential_ref``
+    descriptor so workers obtain short-lived scoped credentials locally and log access via
+    ``POST /v1/workers/storage/audit``.
     """
-    out = deepcopy(location)
+    out = _strip_sensitive_fields(deepcopy(location))
     out["type"] = provider
 
     if prefix is not None:
@@ -42,11 +89,11 @@ def assemble_storage_location(
     out.pop("credential_name", None)
     out.pop("authMode", None)
 
+    if isinstance(out.get("credentials"), dict):
+        out["credentials"] = _strip_sensitive_fields(out["credentials"])
+
     if secret is not None:
         auth = str(secret.get("authMode") or "")
-        # Vault / encrypted refs stay as references — workers resolve with
-        # MI / Fernet / node-local cache. Do not pull Key Vault secrets into
-        # the planner / task JSON.
         if auth in ("azure_key_vault", "encrypted_file"):
             out["credentials"] = {
                 k: v
@@ -63,11 +110,35 @@ def assemble_storage_location(
                     "encrypted_file_path",
                 )
             }
+        elif auth == "vault_ref":
+            # Vault-backed credential: the worker asks the gateway, which records the
+            # issuance in the storage ledger and returns a short-lived secret (G2/G6).
+            cred_ref: Dict[str, Any] = {
+                "authMode": "credential_ref",
+                "provider": provider,
+                "auditRequired": True,
+                "issuer": "gateway",
+                "issueEndpoint": "/v1/workers/storage/credentials",
+            }
+            if endpoint_name:
+                cred_ref["storageEndpointName"] = endpoint_name
+            out["credentials"] = cred_ref
+        elif auth in _REFERENCE_AUTH_MODES:
+            out["credentials"] = {"authMode": auth}
         else:
-            out["credentials"] = deepcopy(secret)
+            ref_creds: Dict[str, Any] = {
+                "authMode": "credential_ref",
+                "provider": provider,
+                "auditRequired": True,
+            }
+            if secret.get("data_key_id"):
+                ref_creds["dataKeyId"] = secret["data_key_id"]
+            if auth:
+                ref_creds["underlyingAuthMode"] = auth
+            out["credentials"] = ref_creds
     elif provider in ("file",):
         pass
-    elif auth_hint in ("instance_profile", "default_credential", "application_default"):
+    elif auth_hint in ("instance_profile", "default_credential", "application_default", "workload_identity"):
         out["credentials"] = {"authMode": auth_hint}
     elif "credentials" not in out:
         if provider == "s3":
@@ -76,6 +147,9 @@ def assemble_storage_location(
             out["credentials"] = {"authMode": "default_credential"}
         elif provider == "gcs":
             out["credentials"] = {"authMode": "application_default"}
+
+    if endpoint_name:
+        out["storageEndpointName"] = endpoint_name
 
     if credential_name:
         out["credentialName"] = credential_name
@@ -91,7 +165,11 @@ def assemble_storage_location(
                 creds["credentialVersion"] = credential_version
             if content_hash is not None:
                 creds["contentHash"] = content_hash
+            creds["auditRequired"] = True
             out["credentials"] = creds
+
+    if provider != "file":
+        out["auditRequired"] = True
 
     return out
 
@@ -105,7 +183,7 @@ def expand_storage_endpoint(
     credential_version: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Build typed ``fastqSource`` / destination JSON for workers.
+    Build a typed storage location (source or destination) JSON for workers.
 
     Location comes from ``cfg.storage_endpoint``; secrets from ``cfg.credential``
     referenced by ``credentialName`` (or embedded auth modes that need no secret).
@@ -157,12 +235,19 @@ def expand_storage_endpoint(
         location,
         provider=str(provider),
         prefix=prefix,
+        endpoint_name=endpoint_name,
         credential_name=cred_name,
         credential_version=cred_ver,
         content_hash=cred_hash,
         secret=secret,
         auth_hint=str(auth_hint) if auth_hint else None,
     )
+
+
+# A storage_profile names endpoints by role: ``<role>StorageEndpoint`` expands to ``<role>Storage``.
+# Roles are chosen by the child app (for example ``inputStorageEndpoint`` → ``inputStorage``);
+# the platform does not know any domain role names.
+_PROFILE_ENDPOINT_KEY = re.compile(r"^([a-z][A-Za-z0-9]*)StorageEndpoint$")
 
 
 def expand_storage_profile(
@@ -172,15 +257,17 @@ def expand_storage_profile(
     sample_prefix: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Expand a storage_profile document that references named endpoints.
+    Expand a storage_profile document that references named endpoints by role.
 
-    Expected profile shape::
+    Expected profile shape (role names are the child app's)::
 
         {
-          "fastqStorageEndpoint": "lab-aws",
-          "sampleStorageEndpoint": "archive-azure",
+          "inputStorageEndpoint": "lab-aws",
+          "archiveStorageEndpoint": "archive-azure",
           ...
         }
+
+    Every ``<role>StorageEndpoint`` key with a non-empty value becomes ``<role>Storage`` in the result.
     """
     rec = store.get("storage_profile", profile_name, published_only=True) or store.get(
         "storage_profile", profile_name
@@ -189,12 +276,9 @@ def expand_storage_profile(
         raise KeyError(f"storage_profile not found: {profile_name}")
     doc = deepcopy(rec.document)
     out: Dict[str, Any] = {"name": profile_name, "document": doc}
-    if doc.get("fastqStorageEndpoint"):
-        out["fastqStorage"] = expand_storage_endpoint(
-            store, doc["fastqStorageEndpoint"], prefix=sample_prefix
-        )
-    if doc.get("sampleStorageEndpoint"):
-        out["sampleStorage"] = expand_storage_endpoint(
-            store, doc["sampleStorageEndpoint"], prefix=sample_prefix
-        )
+    for key in sorted(doc):
+        match = _PROFILE_ENDPOINT_KEY.match(str(key))
+        endpoint = doc.get(key)
+        if match and isinstance(endpoint, str) and endpoint:
+            out[f"{match.group(1)}Storage"] = expand_storage_endpoint(store, endpoint, prefix=sample_prefix)
     return out

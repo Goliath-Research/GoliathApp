@@ -26,6 +26,8 @@ if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = "rest"
 
+from goliath_app.security.providers import SecretProvider, secret_provider_from_env
+
 from .connection import resolve_connection_config
 from .db import open_gateway_db
 from goliath_worker.wake import (
@@ -42,12 +44,28 @@ from .db_client import (
     worker_fail_task,
     worker_heartbeat,
     worker_open_session,
+    worker_record_storage_access,
     worker_request_task,
     worker_submit_result,
 )
 from .postgres_wake import resolve_wake_publisher
 from .worker_wake import NullWorkerWakePublisher, WorkerWakePublisher, bind_worker_wake_publisher, publish_wakes_after_event_ingest
 from .worker_wake_hub import WorkerWakeHub, WorkerWakeWaitConflict
+
+
+_SAFE_FAIL_DETAIL_RE = re.compile(r"^[A-Za-z0-9 _.:/=\-,()#]+$")
+
+
+def sanitize_fail_task_message(message: Optional[str]) -> Optional[str]:
+    """Validate optional fail_task detail against character and length allow-lists (W16)."""
+    if message is None:
+        return None
+    cleaned = message.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 160 or not _SAFE_FAIL_DETAIL_RE.fullmatch(cleaned):
+        raise ValueError("error_message exceeds 160 characters or contains disallowed characters")
+    return cleaned
 
 
 class RestGateway:
@@ -57,8 +75,10 @@ class RestGateway:
         *,
         wake_publisher: Optional[WorkerWakePublisher] = None,
         wake_hub: Optional[WorkerWakeHub] = None,
+        secret_provider: Optional[SecretProvider] = None,
     ) -> None:
         self.db = db
+        self._secret_provider = secret_provider
         self._wake_publisher: WorkerWakePublisher = wake_publisher or NullWorkerWakePublisher()
         self._wake_hub: WorkerWakeHub = wake_hub if wake_hub is not None else WorkerWakeHub()
         bind_worker_wake_publisher(self._wake_publisher)
@@ -66,6 +86,52 @@ class RestGateway:
     @property
     def backend(self) -> str:
         return self.db.backend
+
+    def secret_provider(self) -> SecretProvider:
+        """The configured SecretProvider (GOLIATH_SECRET_PROVIDER, default openbao), built on first use."""
+        if self._secret_provider is None:
+            self._secret_provider = secret_provider_from_env()
+        return self._secret_provider
+
+    def _issue_storage_credential(self, worker_auth: WorkerCallAuth, body: dict[str, Any]) -> tuple[int, Any]:
+        """credential_ref resolution (G2/G6): ledger first, then a short-lived secret from the vault."""
+        endpoint = str(body.get("storage_endpoint_name") or "").strip()
+        raw_node = body.get("node_execution_id")
+        if not endpoint:
+            raise KeyError("storage_endpoint_name")
+        if raw_node is None:
+            raise KeyError("node_execution_id")
+        node_execution_id = int(raw_node)
+        correlation_id = "sci-" + secrets.token_hex(16)
+        issued = self.db.worker_issue_storage_credential(
+            worker_auth,
+            storage_endpoint_name=endpoint,
+            node_execution_id=node_execution_id,
+            correlation_id=correlation_id,
+        )
+        try:
+            secret = self.secret_provider().issue_secret(str(issued["secret_ref"]))
+        except Exception as exc:
+            self.db.worker_issue_storage_credential(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                node_execution_id=node_execution_id,
+                correlation_id=correlation_id,
+                outcome="error",
+                error_code=type(exc).__name__[:64],
+            )
+            return 503, {"error": "credential issuance failed", "correlation_id": correlation_id}
+        return 200, {
+            "storage_endpoint_name": endpoint,
+            "provider": issued["provider"],
+            "bucket_or_container": issued["bucket_or_container"],
+            "object_prefix": issued["object_prefix"],
+            "credentials": secret.data,
+            "lease_duration_seconds": secret.lease_duration_seconds,
+            "renewable": secret.renewable,
+            "correlation_id": correlation_id,
+            "audit_id": issued["audit_id"],
+        }
 
     def dispatch(
         self,
@@ -180,14 +246,66 @@ class RestGateway:
         if method == "POST" and m:
             if worker_auth is None:
                 return 401, {"error": "worker session auth required"}
+            safe_detail = sanitize_fail_task_message(
+                str(body["error_message"]) if body.get("error_message") is not None else None
+            )
             worker_fail_task(
                 self.db,
                 int(m.group(1)),
                 worker_auth,
                 int(body["error_code"]),
-                body.get("error_message"),
+                safe_detail,
             )
             return 204, None
+
+        if method == "POST" and path == "/v1/workers/storage/credentials":
+            if worker_auth is None:
+                return 401, {"error": "worker session auth required"}
+            return self._issue_storage_credential(worker_auth, body)
+
+        if method == "POST" and path == "/v1/workers/storage/audit":
+            if worker_auth is None:
+                return 401, {"error": "worker session auth required"}
+            storage_endpoint_name = str(body.get("storage_endpoint_name") or "").strip()
+            provider = str(body.get("provider") or "").strip()
+            operation = str(body.get("operation") or "").strip().lower()
+            bucket_or_container = str(body.get("bucket_or_container") or "").strip()
+            object_key = str(body.get("object_key") or "").strip()
+            if not operation:
+                raise KeyError("operation")
+            if not bucket_or_container:
+                raise KeyError("bucket_or_container")
+            if not object_key:
+                raise KeyError("object_key")
+            raw_bytes = body.get("bytes_transferred")
+            raw_inst = body.get("workflow_instance_id")
+            raw_node = body.get("node_execution_id")
+            result = worker_record_storage_access(
+                self.db,
+                worker_auth,
+                storage_endpoint_name=storage_endpoint_name or "unspecified",
+                provider=provider or "unspecified",
+                operation=operation,
+                bucket_or_container=bucket_or_container,
+                object_key=object_key,
+                outcome=str(body.get("outcome") or "allowed").strip().lower(),
+                object_version_id=(
+                    str(body["object_version_id"])
+                    if body.get("object_version_id") is not None
+                    else None
+                ),
+                bytes_transferred=int(raw_bytes) if raw_bytes is not None else None,
+                content_sha256=(
+                    str(body["content_sha256"]) if body.get("content_sha256") is not None else None
+                ),
+                error_code=str(body["error_code"]) if body.get("error_code") is not None else None,
+                correlation_id=(
+                    str(body["correlation_id"]) if body.get("correlation_id") is not None else None
+                ),
+                workflow_instance_id=int(raw_inst) if raw_inst is not None else None,
+                node_execution_id=int(raw_node) if raw_node is not None else None,
+            )
+            return 200, result
 
         if method == "POST" and path == "/v1/events":
             event_type = str(body.get("event_type") or "").strip()

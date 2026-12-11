@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from tests.helpers.forbidden_tokens import APPLICATION_STORAGE_KEYS
 
 from workflow_engine.tests.test_portal_record_editors import (  # noqa: F401  (pytest fixtures)
     _lit,
@@ -37,7 +38,7 @@ def test_redaction_sql_names_no_application_keys() -> None:
     text = (SQL_PG / "portal_study_ops_api.sql").read_text(encoding="utf-8")
     body = text[text.index("FUNCTION portal.fn_redact_json_credentials") :]
     body = body[: body.index("$$;")]
-    for key in ("fastq", "h5", "sampleDestination", "sampleStorage"):
+    for key in APPLICATION_STORAGE_KEYS:
         assert key not in body
 
 

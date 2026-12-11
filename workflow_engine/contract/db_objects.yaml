@@ -81,6 +81,10 @@ objects:
       required: true
       parameters:
         - { name: workflow_instance_id, type: bigint, direction: in }
+    - name: wf.sp_worker_record_storage_access
+      kind: function
+      required: true
+      notes: Worker `POST /v1/workers/storage/audit` — records cloud storage access in portal.storage_access_audit.
 
   event_api:
     - name: wf.sp_ingest_event
@@ -395,7 +399,7 @@ objects:
       required: true
       parameters:
         - { name: study_row_id, type: bigint, direction: in }
-      notes: Persist published fastqSource + sampleDestination endpoint ids on cfg.study.document_json
+      notes: Persist published inputSource + sampleDestination endpoint ids on cfg.study.document_json
     - name: portal.sp_get_study_action_config_overlay
       kind: procedure
       required: true

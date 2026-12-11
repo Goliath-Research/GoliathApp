@@ -23,7 +23,7 @@ Helpers here cover both sides:
 
 from __future__ import annotations
 
-from goliath_worker.platform_env import _L_ALIGN_DOCKER, _L_SHARE_CHMOD, _L_WORK_ROOT, env_first
+from goliath_worker.platform_env import env_first
 import logging
 import os
 import shutil
@@ -44,14 +44,14 @@ def _docker_bin() -> str:
 
 def _chmod_image() -> str:
     return (
-        env_first(("GOLIATH_SHARE_CHMOD_IMAGE", _L_SHARE_CHMOD)) or "alpine:3.20"
+        env_first("GOLIATH_SHARE_CHMOD_IMAGE") or "alpine:3.20"
     )
 
 
 def work_roots() -> tuple[Path, ...]:
     """Resolved ``/work``-equivalent roots (NFS bind mounts included)."""
     roots: list[Path] = []
-    extra = env_first(("GOLIATH_WORK_ROOT", _L_WORK_ROOT)) or ""
+    extra = env_first("GOLIATH_WORK_ROOT") or ""
     if extra:
         try:
             roots.append(Path(extra).expanduser().resolve())
@@ -91,7 +91,7 @@ def align_docker_user() -> str:
     ``--user`` and write as root; pair with ``docker_umask_*``.
     """
     explicit = (
-        env_first(("GOLIATH_ALIGN_DOCKER_USER", _L_ALIGN_DOCKER)) or ""
+        env_first("GOLIATH_ALIGN_DOCKER_USER") or ""
     ).strip()
     if explicit:
         return explicit
