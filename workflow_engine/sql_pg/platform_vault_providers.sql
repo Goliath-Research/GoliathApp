@@ -3,8 +3,12 @@
 
   - portal.key_provider_kind: registry of key provider kinds with a production flag
     (replaces CK_portal_data_key_provider). G8: with the database setting
-    goliath.environment = 'production', data keys of a kind that is not
-    production-allowed (always 'local') are refused.
+    production mode, data keys of a kind that is not production-allowed (always
+    'local') are refused. Production mode is on when the session/database setting
+    goliath.environment is 'production' OR the database-stored flag
+    portal.database_environment says so. The stored flag exists for managed hosts
+    (for example Neon) that reject ALTER DATABASE/ROLE ... SET goliath.environment;
+    a session setting can only add production mode, never lift the stored flag.
   - Meta: platform/OpenBaoKeyProvider, abstract platform/SecretProvider,
     platform/LocalSecretProvider, platform/OpenBaoSecretProvider.
   - portal.sp_session_data_keys_for_rewrap: data keys still wrapped by an older
@@ -58,13 +62,81 @@ BEGIN
 END
 $kpk_upgrade$;
 
+-- Database-stored environment flag (singleton). Owner-only: no grants to PUBLIC,
+-- goliath_portal or goliath_gateway; readable by them only through the boolean
+-- portal.fn_is_production_database(). Written only by portal.sp_database_environment_set.
+CREATE TABLE IF NOT EXISTS portal.database_environment (
+  singleton boolean PRIMARY KEY DEFAULT true,
+  environment text NOT NULL,
+  set_by text NOT NULL DEFAULT session_user,
+  set_at_utc timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT ck_portal_database_environment_singleton CHECK (singleton),
+  CONSTRAINT ck_portal_database_environment_value CHECK (environment IN ('development', 'production'))
+);
+
+REVOKE ALL ON portal.database_environment FROM PUBLIC;
+
+-- Production when EITHER the goliath.environment setting OR the stored flag says so.
+-- SECURITY DEFINER so callers need no table access; the setting is only ever ORed in,
+-- so a session can never downgrade a database whose stored flag is 'production'.
 CREATE OR REPLACE FUNCTION portal.fn_is_production_database()
 RETURNS boolean
 LANGUAGE sql
 STABLE
+SECURITY DEFINER
+SET search_path = portal, pg_temp
 AS $$
-  SELECT lower(COALESCE(current_setting('goliath.environment', true), '')) IN ('prod', 'production');
+  SELECT lower(COALESCE(current_setting('goliath.environment', true), '')) IN ('prod', 'production')
+      OR COALESCE(
+           (SELECT lower(e.environment) IN ('prod', 'production')
+              FROM portal.database_environment e
+             WHERE e.singleton),
+           false);
 $$;
+
+-- Owner/superuser helper: SELECT portal.sp_database_environment_set('production');
+-- Moving a production database back needs p_allow_downgrade => true (deliberate, never accidental).
+CREATE OR REPLACE FUNCTION portal.sp_database_environment_set(
+  p_environment text,
+  p_allow_downgrade boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE plpgsql
+SET search_path = portal, pg_temp
+AS $$
+DECLARE
+  v_env text;
+  v_current text;
+BEGIN
+  v_env := CASE lower(btrim(COALESCE(p_environment, '')))
+    WHEN 'production' THEN 'production'
+    WHEN 'prod' THEN 'production'
+    WHEN 'development' THEN 'development'
+    WHEN 'dev' THEN 'development'
+    ELSE NULL
+  END;
+  IF v_env IS NULL THEN
+    RAISE EXCEPTION 'DATABASE_ENVIRONMENT_INVALID: expected production or development'
+      USING ERRCODE = '22023';
+  END IF;
+
+  SELECT e.environment INTO v_current FROM portal.database_environment e WHERE e.singleton;
+  IF v_current = 'production' AND v_env <> 'production' AND NOT COALESCE(p_allow_downgrade, false) THEN
+    RAISE EXCEPTION 'DATABASE_ENVIRONMENT_DOWNGRADE_REFUSED: pass p_allow_downgrade => true to leave production'
+      USING ERRCODE = '42501';
+  END IF;
+
+  INSERT INTO portal.database_environment (singleton, environment, set_by, set_at_utc)
+  VALUES (true, v_env, session_user, now())
+  ON CONFLICT (singleton) DO UPDATE
+    SET environment = EXCLUDED.environment,
+        set_by = EXCLUDED.set_by,
+        set_at_utc = EXCLUDED.set_at_utc;
+  RETURN v_env;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION portal.sp_database_environment_set(text, boolean) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION portal.fn_trg_data_key_provider_policy()
 RETURNS trigger
