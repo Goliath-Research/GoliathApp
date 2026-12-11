@@ -65,14 +65,14 @@ export PGHOST=localhost
 export PGPORT=5432
 export PGDATABASE=goliath_docs_test
 export PGUSER=postgres
-export PGSSLMODE=prefer
+export PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt   # Debian/Ubuntu; PGSSLMODE defaults to verify-full
 # export PGPASSWORD='…'   # set in your shell or CI secret store, never in repo
 
 psql -v ON_ERROR_STOP=1 -c "SELECT current_user, version();"
 bash workflow_engine/sql_pg/apply_schema.sh
 ```
 
-**Compatibility:** Scripts target **PostgreSQL 15+**; **17+** is recommended where noted ([schema-apply.md](schema-apply.md)). Hosted providers (including **Neon**) must expose a compatible server and TLS; use `sslmode` appropriate to your policy (`require` / `verify-full`).
+**Compatibility:** Scripts target **PostgreSQL 15+**; **17+** is recommended where noted ([schema-apply.md](schema-apply.md)). Hosted providers (including **Neon**) must expose a compatible server and TLS; use **`sslmode=verify-full`** and set `PGSSLROOTCERT` to the provider CA or your OS bundle ([platform.md](platform.md)).
 
 ## Platform seeds (Python, not raw SQL)
 

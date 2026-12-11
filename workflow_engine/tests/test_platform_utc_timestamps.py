@@ -28,6 +28,13 @@ MIGRATION = SQL_PG / "platform_utc_timestamps.sql"
 NON_UTC_ZONES = ("America/New_York", "Asia/Kolkata", "Pacific/Kiritimati")
 TOLERANCE_SECONDS = 120
 
+# Defaults that are deliberately a fixed offset from the current instant, not the instant itself.
+# Each must still be now() plus an interval (a true UTC instant), and land exactly that far ahead.
+DELIBERATE_OFFSET_DEFAULTS: dict[str, tuple[re.Pattern[str], int]] = {
+    # platform_worker_hardening.sql: enrollments expire 24 hours after they are created (W18).
+    "wf.worker_enrollment.expires_at_utc": (re.compile(r"^\(now\(\) \+ '24:00:00'::interval\)$"), 86400),
+}
+
 _LOCAL_WALL_CLOCK = re.compile(
     r"(now|clock_timestamp|statement_timestamp|transaction_timestamp)\(\)\s+AT\s+TIME\s+ZONE\s+'utc'", re.I
 )
@@ -128,12 +135,21 @@ def test_every_timestamp_default_is_the_current_instant_in_a_non_utc_session(utc
         ).fetchall()
         assert len(defaults) > 50
         late = []
+        seen_offsets = set()
         for column, expr in defaults:
             # The expression is a catalog default read back from pg_attrdef, not user input.
             drift = _drift_seconds(conn, sql.SQL(expr))  # pyrefly: ignore
-            if drift > TOLERANCE_SECONDS:
-                late.append(f"{column} = {expr} is off by {drift:.0f}s")
+            expected = 0
+            if column in DELIBERATE_OFFSET_DEFAULTS:
+                pattern, expected = DELIBERATE_OFFSET_DEFAULTS[column]
+                seen_offsets.add(column)
+                if not pattern.match(expr):
+                    late.append(f"{column} = {expr} is not the expected now() + interval default")
+                    continue
+            if abs(drift - expected) > TOLERANCE_SECONDS:
+                late.append(f"{column} = {expr} is off by {drift:.0f}s (expected {expected}s)")
         assert not late, "\n".join(late)
+        assert seen_offsets == set(DELIBERATE_OFFSET_DEFAULTS), "stale DELIBERATE_OFFSET_DEFAULTS entry"
 
 
 @pytest.mark.parametrize("zone", NON_UTC_ZONES)

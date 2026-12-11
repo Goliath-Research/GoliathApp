@@ -165,6 +165,36 @@ class GatewayDb(Protocol):
         occurred_at_utc: Optional[str] = None,
     ) -> dict[str, Any]: ...
 
+    def worker_record_storage_access(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        provider: str,
+        operation: str,
+        bucket_or_container: str,
+        object_key: str,
+        outcome: str = "allowed",
+        object_version_id: Optional[str] = None,
+        bytes_transferred: Optional[int] = None,
+        content_sha256: Optional[str] = None,
+        error_code: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+        workflow_instance_id: Optional[int] = None,
+        node_execution_id: Optional[int] = None,
+    ) -> dict[str, Any]: ...
+
+    def worker_issue_storage_credential(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        node_execution_id: int,
+        correlation_id: str,
+        outcome: str = "allowed",
+        error_code: Optional[str] = None,
+    ) -> dict[str, Any]: ...
+
     def get_worker_capabilities(self, worker_id: int) -> list[str]: ...
 
     def fetch_worker_event_ingest_overlay(self, worker_id: int) -> dict[str, str]: ...
@@ -443,6 +473,36 @@ class GatewayDbBase(ABC):
         payload_json: Optional[dict[str, Any]] = None,
         correlation_key: Optional[str] = None,
         occurred_at_utc: Optional[str] = None,
+    ) -> dict[str, Any]: ...
+
+    def worker_record_storage_access(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        provider: str,
+        operation: str,
+        bucket_or_container: str,
+        object_key: str,
+        outcome: str = "allowed",
+        object_version_id: Optional[str] = None,
+        bytes_transferred: Optional[int] = None,
+        content_sha256: Optional[str] = None,
+        error_code: Optional[str] = None,
+        correlation_id: Optional[str] = None,
+        workflow_instance_id: Optional[int] = None,
+        node_execution_id: Optional[int] = None,
+    ) -> dict[str, Any]: ...
+
+    def worker_issue_storage_credential(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        node_execution_id: int,
+        correlation_id: str,
+        outcome: str = "allowed",
+        error_code: Optional[str] = None,
     ) -> dict[str, Any]: ...
 
     @abstractmethod

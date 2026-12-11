@@ -29,13 +29,13 @@ export function resolveMetaEditorComponent(
   props: MetaEditorComponentProps,
 ): ReactNode | null {
   if (!manifestKey) return null;
-  const factory = REGISTRY[manifestKey];
-  if (!factory) {
+  const renderEditor = REGISTRY[manifestKey];
+  if (!renderEditor) {
     return (
       <p role="alert">
         Unknown editorComponents key <code>{manifestKey}</code> — not registered in host bundle.
       </p>
     );
   }
-  return factory(props);
+  return renderEditor(props);
 }

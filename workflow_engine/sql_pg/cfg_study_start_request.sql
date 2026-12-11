@@ -285,13 +285,13 @@ BEGIN
   v_cohort_caption := concat(coalesce(v_sample_count, 0), ' group(s), ', coalesce(v_existing, 0), ' sample(s)');
 
   SELECT concat(
-           'FASTQ: ', coalesce(src.name, '(unset)'),
+           'input: ', coalesce(src.name, '(unset)'),
            ' | archive: ', coalesce(dst.name, '(unset)')
          )
     INTO v_storage_caption
   FROM cfg.study s
   LEFT JOIN cfg.storage_endpoint src
-    ON src.id = nullif(s.document_json #>> '{storage,fastqSourceEndpointId}', '')::bigint
+    ON src.id = nullif(s.document_json #>> '{storage,inputSourceEndpointId}', '')::bigint
   LEFT JOIN cfg.storage_endpoint dst
     ON dst.id = nullif(s.document_json #>> '{storage,sampleDestinationEndpointId}', '')::bigint
   WHERE s.id = p_study_row_id;
