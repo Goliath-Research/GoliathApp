@@ -27,6 +27,7 @@ nav:
   - Overview: index.md
   - Getting started:
       - Adopter guide: adopter-guide.md
+      - Compatibility and inheritance: compatibility-and-inheritance.md
       - Operator portal (end users): operator-portal-guide.md
       - Platform generic Meta: platform-generic-meta.md
       - Platform security Meta: platform-security-meta.md
@@ -34,6 +35,9 @@ nav:
       - Platform self-model plan: platform-self-model.md
       - Layered security model: platform-layered-security.md
       - History and audit: history-and-audit.md
+      - Security groundwork plan: security/enterprise-security-groundwork-plan.md
+      - Backup and restore runbook: security/backup-and-restore-runbook.md
+      - OpenBao runbook: security/openbao-runbook.md
       - Architecture: architecture.md
       - Platform visualization (UI): visualization.md
       - Feature catalog: feature-catalog.md

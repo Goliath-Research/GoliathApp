@@ -3,6 +3,27 @@
   Twin of sql_mssql/portal_contract_api.sql.
 */
 
+/*
+  Process-pack modalities are a registry, not a CHECK list. The platform ships
+  none: each child application registers the modalities it sells, with optional
+  case-insensitive LIKE patterns used to infer a modality from a profile or
+  procedure name, and at most one default. Inference returns NULL when nothing
+  matches, and start-run entitlement checks fail closed on NULL.
+*/
+CREATE TABLE IF NOT EXISTS "Contract"."ProcessPackModalities" (
+  "Modality" varchar(32) NOT NULL PRIMARY KEY,
+  "DisplayName" text NOT NULL DEFAULT '',
+  "NamePatterns" text[] NOT NULL DEFAULT '{}'::text[],
+  "IsDefault" boolean NOT NULL DEFAULT false,
+  "SortOrder" integer NOT NULL DEFAULT 100,
+  "RegisteredBy" text NOT NULL DEFAULT 'application',
+  "CreatedAtUtc" timestamptz NOT NULL DEFAULT (now()),
+  CONSTRAINT "CK_PPM_Modality" CHECK ("Modality" ~ '^[a-z][a-z0-9_]{0,31}$')
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS "UX_PPM_Default"
+  ON "Contract"."ProcessPackModalities" ("IsDefault") WHERE "IsDefault";
+
 CREATE TABLE IF NOT EXISTS "Contract"."ContractProcessPackEntitlements" (
   "ContractID" integer NOT NULL,
   "Modality" varchar(32) NOT NULL,
@@ -11,9 +32,6 @@ CREATE TABLE IF NOT EXISTS "Contract"."ContractProcessPackEntitlements" (
   "EffectiveToUtc" timestamptz NULL,
   "CreatedAtUtc" timestamptz NOT NULL DEFAULT (now()),
   CONSTRAINT "PK_Contract_ProcessPackEntitlements" PRIMARY KEY ("ContractID", "Modality"),
-  CONSTRAINT "CK_CPPE_Modality" CHECK (
-    "Modality" IN ('meth' || 'ylation', 'rnaseq', 'prote' || 'om' || 'ics')
-  ),
   CONSTRAINT "CK_CPPE_Range" CHECK (
     "EffectiveToUtc" IS NULL OR "EffectiveToUtc" >= "EffectiveFromUtc"
   )
@@ -38,48 +56,73 @@ BEGIN
   END IF;
 END $$;
 
+-- Upgrade: register modalities already entitled (no row is orphaned), then swap
+-- the fixed CHECK list for a foreign key to the registry.
+DO $$
+BEGIN
+  INSERT INTO "Contract"."ProcessPackModalities" ("Modality", "DisplayName", "RegisteredBy")
+  SELECT DISTINCT e."Modality", e."Modality", 'migration'
+  FROM "Contract"."ContractProcessPackEntitlements" e
+  WHERE e."Modality" ~ '^[a-z][a-z0-9_]{0,31}$'
+  ON CONFLICT ("Modality") DO NOTHING;
+
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_CPPE_Modality') THEN
+    ALTER TABLE "Contract"."ContractProcessPackEntitlements" DROP CONSTRAINT "CK_CPPE_Modality";
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'FK_CPPE_Modality') THEN
+    ALTER TABLE "Contract"."ContractProcessPackEntitlements"
+      ADD CONSTRAINT "FK_CPPE_Modality"
+      FOREIGN KEY ("Modality") REFERENCES "Contract"."ProcessPackModalities" ("Modality");
+  END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION portal.fn_infer_process_pack(
   p_name text,
   p_document jsonb DEFAULT NULL
 )
 RETURNS varchar(32)
 LANGUAGE plpgsql
-IMMUTABLE
+STABLE
 AS $$
 DECLARE
   v_mod text;
   v_n text;
+  v_hit varchar(32);
 BEGIN
   v_mod := lower(btrim(COALESCE(p_document #>> '{regulatory,primary_modality}', '')));
-  IF v_mod IN ('meth' || 'ylation', 'rnaseq', 'prote' || 'om' || 'ics') THEN
+  IF EXISTS (SELECT 1 FROM "Contract"."ProcessPackModalities" m WHERE m."Modality" = v_mod) THEN
     RETURN v_mod;
   END IF;
   v_mod := lower(btrim(COALESCE(p_document #>> '{catalog,family}', '')));
-  IF v_mod IN ('meth' || 'ylation', 'rnaseq', 'prote' || 'om' || 'ics') THEN
+  IF EXISTS (SELECT 1 FROM "Contract"."ProcessPackModalities" m WHERE m."Modality" = v_mod) THEN
     RETURN v_mod;
   END IF;
   v_n := lower(COALESCE(p_name, ''));
-  IF v_n LIKE '%rnaseq%'
-     OR v_n LIKE 'rna-%'
-     OR v_n LIKE 'rna\_%' ESCAPE '\'
-     OR v_n LIKE '%rna.seq%' THEN
-    RETURN 'rnaseq';
+  IF v_n <> '' THEN
+    SELECT m."Modality" INTO v_hit
+      FROM "Contract"."ProcessPackModalities" m
+     WHERE EXISTS (SELECT 1 FROM unnest(m."NamePatterns") pat WHERE v_n LIKE lower(pat))
+     ORDER BY m."SortOrder", m."Modality"
+     LIMIT 1;
+    IF v_hit IS NOT NULL THEN
+      RETURN v_hit;
+    END IF;
   END IF;
-  IF v_n LIKE '%proteom%' THEN
-    RETURN 'prote' || 'om' || 'ics';
-  END IF;
-  RETURN 'meth' || 'ylation';
+  SELECT m."Modality" INTO v_hit FROM "Contract"."ProcessPackModalities" m WHERE m."IsDefault";
+  RETURN v_hit;
 END;
 $$;
 
 CREATE OR REPLACE FUNCTION portal.fn_infer_process_pack_from_context(p_context jsonb)
 RETURNS varchar(32)
 LANGUAGE sql
-IMMUTABLE
+STABLE
 AS $$
   SELECT CASE
-    WHEN lower(btrim(COALESCE(p_context #>> '{regulatory,primary_modality}', '')))
-         IN ('meth' || 'ylation', 'rnaseq', 'prote' || 'om' || 'ics')
+    WHEN EXISTS (
+      SELECT 1 FROM "Contract"."ProcessPackModalities" m
+       WHERE m."Modality" = lower(btrim(COALESCE(p_context #>> '{regulatory,primary_modality}', '')))
+    )
       THEN lower(btrim(p_context #>> '{regulatory,primary_modality}'))
     ELSE portal.fn_infer_process_pack(
       COALESCE(p_context->>'pipelineProfile', p_context->>'pipelineProcedure'),
@@ -292,7 +335,7 @@ BEGIN
   INSERT INTO "Contract"."ContractProcessPackEntitlements" ("ContractID", "Modality", "Enabled")
   SELECT DISTINCT p_contract_id, lower(btrim(j.value)), true
   FROM jsonb_array_elements_text(COALESCE(p_modalities, '[]'::jsonb)) j
-  WHERE lower(btrim(j.value)) IN ('meth' || 'ylation', 'rnaseq', 'prote' || 'om' || 'ics');
+  WHERE lower(btrim(j.value)) IN (SELECT m."Modality" FROM "Contract"."ProcessPackModalities" m);
 
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN QUERY SELECT v_n;

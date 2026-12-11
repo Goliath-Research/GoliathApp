@@ -55,10 +55,22 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install PostgreSQL client
         run: bash scripts/ci/install_postgresql_client.sh "${{ matrix.postgres }}"
+
+      - name: Enable TLS on the PostgreSQL service (clients use verify-full)
+        run: bash scripts/ci/enable_postgres_tls.sh "${{ job.services.postgres.id }}"
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: goliath_ci
+          PGDATABASE: goliathapp_schema_test
+
+      - name: Start OpenBao (pinned, dev TLS) for vault integration tests
+        run: bash scripts/ci/start_openbao.sh
 
       - name: Report PostgreSQL server version and pg_jsonschema availability
         run: bash scripts/ci/report_postgres_capabilities.sh
@@ -97,10 +109,17 @@ jobs:
         run: ../third_party/vendor/exograph/0.29.1/linux-x86_64/exo build
         working-directory: exo
 
+      - name: Fetch base branch for the security contract comparison
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
       - name: Gateway unit tests
         run: |
           python -m pytest \
             workflow_engine/tests/test_connection.py \
+            workflow_engine/tests/test_portal_db_tls.py \
+            workflow_engine/tests/test_inv_db_tls.py \
             workflow_engine/tests/test_gateway_reclaim_and_deploy.py \
             workflow_engine/tests/test_asgi.py \
             workflow_engine/tests/test_gateway_auth.py \
@@ -129,6 +148,7 @@ jobs:
             workflow_engine/tests/test_portal_workflow_editors.py \
             workflow_engine/tests/test_portal_admin_config_editors.py \
             workflow_engine/tests/test_domain_program_compile.py \
+            workflow_engine/tests/test_domain_program_mermaid.py \
             workflow_engine/tests/test_action_method_derivation.py \
             workflow_engine/tests/test_semantic_entity_class_access.py \
             workflow_engine/tests/test_meta_catalog_projection.py \
@@ -140,6 +160,7 @@ jobs:
             workflow_engine/tests/test_portal_session_active_role.py \
             workflow_engine/tests/test_platform_security_meta.py \
             workflow_engine/tests/test_platform_god_architect.py \
+            workflow_engine/tests/test_role_permission_global_escalation.py \
             workflow_engine/tests/test_god_architect_operator_entitlements.py \
             workflow_engine/tests/test_security_meta_upgrade_path.py \
             workflow_engine/tests/test_portal_session_identity.py \
@@ -159,6 +180,22 @@ jobs:
             workflow_engine/tests/test_wf_run_history_retention.py \
             workflow_engine/tests/test_platform_electronic_signatures.py \
             workflow_engine/tests/test_platform_utc_timestamps.py \
+            workflow_engine/tests/test_security_audit_ci.py \
+            workflow_engine/tests/test_worker_api_tls.py \
+            workflow_engine/tests/test_worker_storage_audit.py \
+            workflow_engine/tests/test_platform_phase1_security.py \
+            workflow_engine/tests/test_database_environment_flag.py \
+            workflow_engine/tests/test_storage_credential_encryption.py \
+            workflow_engine/tests/test_platform_phase2_data_protection.py \
+            workflow_engine/tests/test_worker_hardening_phase3.py \
+            workflow_engine/tests/test_platform_phase3_4_hardening.py \
+            workflow_engine/tests/test_platform_semantic_audit_and_deep_outputs.py \
+            workflow_engine/tests/test_output_schema_policy_deep.py \
+            workflow_engine/tests/test_platform_extension_registries.py \
+            workflow_engine/tests/test_security_contract.py \
+            workflow_engine/tests/test_vault_providers_unit.py \
+            workflow_engine/tests/test_openbao_vault_integration.py \
+            workflow_engine/tests/test_openbao_deploy_template.py \
             -q
         env:
           POSTGRES_HOST: localhost
@@ -169,6 +206,8 @@ jobs:
           GOLIATH_PROTOCOL_TESTS: "1"
           GOLIATH_MQTT_HOST: localhost
           GOLIATH_MQTT_PORT: "1883"
+          GOLIATH_CONTRACT_BASE_REF: origin/${{ github.base_ref }}
+          GOLIATH_REQUIRE_OPENBAO_TESTS: "1"
 
   product-manifest:
     runs-on: ubuntu-latest
@@ -177,7 +216,7 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Validate .goliath/product.json
         run: |
@@ -191,7 +230,7 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - uses: actions/setup-node@v4
         with:
@@ -240,10 +279,19 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: "3.14"
 
       - name: Install PostgreSQL client
         run: bash scripts/ci/install_postgresql_client.sh "${{ matrix.postgres }}"
+
+      - name: Enable TLS on the PostgreSQL service (clients use verify-full)
+        run: bash scripts/ci/enable_postgres_tls.sh "${{ job.services.postgres.id }}"
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: goliath_ci
+          PGDATABASE: goliathapp_schema_test
 
       - name: Report PostgreSQL server version and pg_jsonschema availability
         run: bash scripts/ci/report_postgres_capabilities.sh
@@ -292,7 +340,7 @@ jobs:
           CI: "1"
           PLAYWRIGHT_AUTH_E2E: "1"
           GOLIATH_PLATFORM_HOST_E2E_INTEGRATION: "1"
-          PGSSLMODE: disable
+          PGSSLMODE: verify-full
           PLAYWRIGHT_SCREENSHOT_DIR: ${{ github.workspace }}/playwright-artifacts
 
       - name: Upload authenticated E2E screenshots

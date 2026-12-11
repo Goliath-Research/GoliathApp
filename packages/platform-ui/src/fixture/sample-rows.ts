@@ -33,7 +33,7 @@ export const FIXTURE_PLATFORM_ROWS: FixtureRow[] = [
   { id: "wd1", kind: "workflow_definition", label: "SamplePrepPipeline" },
   { id: "wr1", kind: "workflow_run", label: "Instance #1042" },
   { id: "ws1", kind: "workflow_step", label: "ALIGNMENT_QC" },
-  { id: "dp1", kind: "domain_program", label: "ingest_fastq" },
+  { id: "dp1", kind: "domain_program", label: "ingest_inputs" },
   { id: "ar1", kind: "artifact", label: "BAM output" },
   { id: "ev1", kind: "event", label: "workflow.instance.started" },
   { id: "sub1", kind: "subscription", label: "worker.wake" },

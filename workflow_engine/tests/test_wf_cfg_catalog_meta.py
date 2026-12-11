@@ -57,10 +57,16 @@ def test_wf_and_cfg_catalogs_are_in_meta(editor_env: dict[str, str]) -> None:
     ).strip()
     assert excluded == ""
     # portal_auth_defaults is only integer timeout keys, not secrets.
-    keys = _psql("SELECT key FROM cfg.portal_auth_defaults ORDER BY key", env).splitlines()
+    # COLLATE "C" keeps the order byte-wise, independent of the server's locale.
+    keys = _psql('SELECT key FROM cfg.portal_auth_defaults ORDER BY key COLLATE "C"', env).splitlines()
     assert keys == [
+        "portal_breach_notification_days",  # platform_security_incident.sql
+        "portal_break_glass_max_duration_seconds",  # platform_break_glass.sql
+        "portal_break_glass_min_justification_chars",  # platform_break_glass.sql
+        "portal_break_glass_review_period_seconds",  # platform_break_glass.sql
         "portal_session_absolute_seconds",
         "portal_session_idle_seconds",
+        "portal_step_up_max_age_seconds",  # platform_step_up_auth.sql
         "worker_heartbeat_seconds",
         "worker_session_max_failed_attempts",
         "worker_session_miss_factor",

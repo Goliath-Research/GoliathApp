@@ -35,3 +35,15 @@ Session APIs live in `portal_session_security_admin_api.sql`; enforcement is in 
 ## Production apply
 
 After `apply_schema.sh` (includes layered security SQL) and `seed_platform_nav_tree.sql`, `organization_admin` receives `platform.security.admin` alongside existing meta permissions. **`god_architect`** receives the same operator permission and NavTree grant set, plus `platform.model.architect`, via `portal.sp_sync_god_architect_operator_entitlements()`.
+
+## Enterprise & HIPAA technical safeguards (W6–W10)
+
+GoliathApp ships core platform safeguards in `workflow_engine/sql_pg/` and `apps/platform-host/` so descendant applications inherit them automatically:
+
+- **MFA assurance (`platform_mfa_assurance.sql`):** `platform/IdentityProvider` defines authentication policy (`token_claims`, `idp_policy_attested`, or `none`), required `amr` / `acr` values, and `MaxAuthAgeSeconds`, evaluated at session open (`sp_session_open_for_scope_identity`).
+- **Step-up re-authentication (`platform_step_up_auth.sql`):** `"Meta"."Methods"` carries `RequiresStepUp` and `StepUpMaxAgeSeconds`; calling a protected method without recent MFA re-authentication raises `GS428` (mapped by `platform-host` to HTTP `428` `STEP_UP_REQUIRED`).
+- **Read & cloud-storage access auditing (`platform_access_audit.sql`):** `"Meta"."Fields"` supports field-level `Sensitivity` (`none`, `internal`, `sensitive`, `restricted`; default `none`), `"Meta"."Classes"` supports inherited `AuditReads`, and all Meta/semantic reads plus portal and worker cloud-storage operations (`POST /v1/workers/storage/audit`) append to hash-chained `portal.access_audit` and `portal.storage_access_audit` ledgers.
+- **Break-glass emergency access (`platform_break_glass.sql`):** A trigger-protected `break_glass` role and `platform/BreakGlassGrant` require step-up auth, structured justification, and a bounded duration; expired grants are immediately excluded from selectable roles, reads and `"Meta"."ObjValuesHistory"` tag `BreakGlassGrantID`, and non-self admin review is enforced.
+- **Security incident workflow (`platform_security_incident.sql`):** Non-deletable `platform/SecurityIncident` tracks incident status, calculates breach notification deadlines, attaches audit evidence from `portal.access_audit` and `portal.storage_access_audit`, and reports overdue notifications.
+
+See [Security groundwork plan](security/enterprise-security-groundwork-plan.md) and [History and audit](history-and-audit.md) for the full design and ledger schemas.

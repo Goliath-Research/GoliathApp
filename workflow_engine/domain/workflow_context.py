@@ -417,18 +417,22 @@ def bind_resolved_project_paths(
     if not out.get("centroid2Dir") and cmp.get("centroid2Dir"):
         out["centroid2Dir"] = cmp["centroid2Dir"]
     if not out.get("outputDir"):
-        _det = "M" + "ethylDetector"
-        _map = "M" + "ethylMapper"
-        _enr = "M" + "ethylEnricher"
-        _cls = "M" + "ethylClassifier"
-        if _det in action_name or out.get("discoveryCsv"):
-            out["outputDir"] = cmp.get("detectOutDir")
-        elif _map in action_name:
-            out["outputDir"] = cmp.get("mapperOutDir")
-        elif _enr in action_name:
-            out["outputDir"] = cmp.get("enricherOutDir")
-        elif _cls in action_name:
-            out["outputDir"] = cmp.get("classifierOutDir") or cmp.get("detectOutDir")
+        from .application_extension import application_extension_attr
+
+        rules = application_extension_attr("ACTION_OUTPUT_DIR_RULES", ()) or ()
+        for needle, keys in rules:
+            # ``input.<key>`` matches when the input carries that key; otherwise
+            # the needle is a substring of the action name. First match wins.
+            if needle.startswith("input."):
+                matched = bool(out.get(needle[len("input.") :]))
+            else:
+                matched = bool(needle) and needle in action_name
+            if matched:
+                for key in keys:
+                    if cmp.get(key):
+                        out["outputDir"] = cmp.get(key)
+                        break
+                break
     return out
 
 

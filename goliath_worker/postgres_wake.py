@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 import psycopg
 
+from goliath_worker.pg_tls import default_sslmode, require_verified_tls
 from goliath_worker.platform_env import resolve_database_url_override
 from goliath_worker.wake import WorkerWakeMessage, logical_wake_channel_to_pg_notify, pg_notify_payload_json
 
@@ -32,13 +33,13 @@ def postgres_wake_publisher_enabled() -> bool:
 def build_postgres_conninfo(*, use_managed_identity: bool = False) -> str:
     override = resolve_database_url_override()
     if override:
-        return override
+        return require_verified_tls(override)
 
     host = _env("PGHOST") or _env("POSTGRES_HOST", "localhost")
     port = _env("PGPORT") or _env("POSTGRES_PORT", "5432")
     db = _env("PGDATABASE") or _env("POSTGRES_DB", "goliath")
     user = quote(_env("PGUSER") or _env("POSTGRES_USER", "postgres"), safe="")
-    sslmode = _env("PGSSLMODE", "prefer")
+    sslmode = default_sslmode()
     if use_managed_identity:
         return f"postgresql://{user}@{host}:{port}/{db}?sslmode={sslmode}"
     password = quote(_env("PGPASSWORD") or _env("POSTGRES_PASSWORD"), safe="")
@@ -54,10 +55,36 @@ def _database_access_token() -> str:
     return get_database_access_token()
 
 
+_DB_LOGINS: Any = None
+_DB_LOGINS_LOCK = threading.Lock()
+
+
+def _issued_db_logins() -> Any:
+    """OpenBao-issued short-lived logins when GOLIATH_DB_CREDENTIAL_ROLE is set (G2)."""
+    global _DB_LOGINS
+    with _DB_LOGINS_LOCK:
+        if _DB_LOGINS is None:
+            from goliath_app.security.db_credentials import database_logins_from_env
+
+            _DB_LOGINS = database_logins_from_env() or False
+        return _DB_LOGINS or None
+
+
 def _connect(conninfo: str, *, use_managed_identity: bool = False) -> psycopg.Connection[Any]:
-    if use_managed_identity:
-        return psycopg.connect(conninfo, password=_database_access_token())
-    return psycopg.connect(conninfo)
+    from goliath_app.security.db_credentials import enforce_non_owner_login
+
+    logins = None if use_managed_identity else _issued_db_logins()
+    if logins is not None:
+        login = logins.login()
+        conn = psycopg.connect(conninfo, user=login.user, password=login.password)
+    elif use_managed_identity:
+        conn = psycopg.connect(conninfo, password=_database_access_token())
+    else:
+        conn = psycopg.connect(conninfo)
+    enforce_non_owner_login(conn)
+    if not conn.closed:
+        conn.commit()
+    return conn
 
 
 class PostgresWorkerWakePublisher:
@@ -69,7 +96,7 @@ class PostgresWorkerWakePublisher:
         *,
         use_managed_identity: bool = False,
     ) -> None:
-        self._conninfo = conninfo
+        self._conninfo = require_verified_tls(conninfo)
         self._use_managed_identity = use_managed_identity
         self._lock = threading.Lock()
         self._conn: Optional[psycopg.Connection[Any]] = None

@@ -76,3 +76,8 @@ The host **does not** create a sign-in button unless the same `providerId` exist
 - Playwright — `/api/auth/providers` public metadata
 
 Full OIDC callback against a live IdP requires operator-supplied registration (not performed in CI).
+
+## MFA assurance and step-up re-authentication
+
+- **Assurance claims:** OIDC callback extracts `amr`, `acr`, and `auth_time` from verified ID tokens and evaluates them against the scope's `platform/IdentityProvider` policy (`token_claims`, `idp_policy_attested`, or `none`) via `apps/platform-host/src/server/auth/assurance.ts` and `portal.fn_evaluate_idp_assurance`.
+- **Step-up re-authentication:** Methods marked `RequiresStepUp` (with `StepUpMaxAgeSeconds`) raise `GS428` when recent MFA assurance is absent or stale. `platform-host` translates `GS428` to HTTP `428` (`STEP_UP_REQUIRED`); clients redirect through `/api/auth/oidc/[providerId]/start?step_up=1` (`prompt=login`, `max_age`, `acr_values`) and record step-up completion in callback.

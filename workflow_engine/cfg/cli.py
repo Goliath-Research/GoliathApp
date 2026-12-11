@@ -15,8 +15,6 @@ if str(_REPO_ROOT) not in sys.path:
 
 from goliath_worker.platform_env import env_first, resolve_site_manifest, resolve_work_root  # noqa: E402
 
-_L_CFG = "M" + "ETHYL_CFG_STORE"
-
 
 def _repo_root() -> Path:
     return _REPO_ROOT
@@ -31,7 +29,7 @@ def _ensure_import_paths() -> None:
 
 
 def _default_store_dir() -> Path:
-    explicit = env_first(("GOLIATH_CFG_STORE", _L_CFG))
+    explicit = env_first("GOLIATH_CFG_STORE")
     if explicit:
         return Path(explicit)
     return resolve_work_root() / "goliath" / "cfg-store"
@@ -222,12 +220,13 @@ def _cmd_verify_workflow(args: argparse.Namespace) -> int:
     if not program.is_file():
         program = repo / args.program
     site = Path(args.site) if args.site else resolve_site_manifest()
-    procedure = (
-        Path(args.procedure)
-        if args.procedure
-        else repo
-        / "workflow_engine/domain/profiles/procedures/buffy_wgbs_pangenome_gene_fc.procedure.json"
-    )
+    if args.procedure:
+        procedure = Path(args.procedure)
+    else:
+        from domain.application_extension import application_extension_attr
+
+        default_rel = application_extension_attr("DEFAULT_VERIFY_PROCEDURE")
+        procedure = repo / str(default_rel) if default_rel else Path("")
     result = run_verify_workflow(
         program=program,
         site_path=site if site.is_file() else None,
@@ -398,6 +397,12 @@ def _cmd_materialize_study_lists(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_render_mermaid(args: argparse.Namespace) -> int:
+    from domain.mermaid import run_cli
+
+    return run_cli(args)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="goliath-cfg", description="Configuration registry CLI")
     p.add_argument(
@@ -486,7 +491,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser(
         "verify-workflow",
-        help="Verify DomainProgram graph (IF/orphans/catalog) + optional reference-genome bake/DB",
+        help="Verify DomainProgram graph (IF/orphans/catalog) + optional site bake/DB",
     )
     s.add_argument(
         "--program",
@@ -502,7 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--procedure",
         default=None,
-        help="Procedure JSON whose actionConfig overlays site (Buffy WGBS default)",
+        help="Procedure JSON whose actionConfig overlays site (default: application DEFAULT_VERIFY_PROCEDURE)",
     )
     s.add_argument(
         "--check-db",
@@ -604,6 +609,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--work-root", default="/work")
     s.add_argument("--study", default=None, help="Limit to one study name")
     s.set_defaults(func=_cmd_materialize_study_lists)
+
+    from domain.mermaid import add_cli_arguments as add_mermaid_cli_arguments
+
+    s = sub.add_parser(
+        "render-mermaid",
+        help="Render DomainProgram JSON fixtures as Mermaid flowcharts or Markdown catalogs",
+    )
+    add_mermaid_cli_arguments(s)
+    s.set_defaults(func=_cmd_render_mermaid)
 
     return p
 
