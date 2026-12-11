@@ -140,6 +140,32 @@ In production (`GOLIATH_ENV=production`):
   mode when `portal.fn_is_production_database()` is true: the `goliath.environment`
   setting is `production` **or** the database-stored flag is `production`.
 
+### Platform host (TypeScript portal) issued logins
+
+`apps/platform-host` reads the same variables (`GOLIATH_OPENBAO_*`,
+`GOLIATH_DB_CREDENTIAL_ROLE=goliath-portal`, `GOLIATH_REQUIRE_ISSUED_DB_LOGIN=1`) through
+`src/server/db/`:
+
+- **Startup fails closed.** `src/instrumentation.ts` validates the policy and obtains the
+  first login before serving; the process exits if `GOLIATH_REQUIRE_ISSUED_DB_LOGIN=1` has
+  no `GOLIATH_DB_CREDENTIAL_ROLE`, OpenBao is misconfigured, or the first login fails. With a
+  role set, `GOLIATH_PORTAL_PASSWORD` / `PGPASSWORD` / `GOLIATH_PRODUCT_*_GOLIATH_PORTAL_PASSWORD`
+  and any user/password inside `GOLIATH_PORTAL_DB` URLs are ignored.
+- **Fresh login per credential.** Each `database/creds/goliath-portal` read follows a fresh
+  AppRole login, and the login's lifetime is capped to what that token has left (as in the
+  Python client). TLS to OpenBao is always verified against `GOLIATH_OPENBAO_CACERT`.
+- **Rotation.** One branch-wide login is shared by every product pool (GoliathApp and child
+  product databases on the same branch). At about two thirds of its lifetime (margin
+  `max(30s, 0.33 × ttl)`) a new login is issued in the background; the current pools are
+  retired (no new checkouts), new requests open pools with the new user and password,
+  retired pools end once their in-flight clients are released, and the old login is revoked
+  with `auth/token/revoke-self` on its own token (the default policy allows it), which drops
+  the role. If OpenBao is briefly unreachable the current login keeps serving until it expires.
+- **Shutdown.** SIGTERM/SIGINT drain pools and revoke the current login (best effort; Next.js
+  may exit first, in which case OpenBao drops the role when the token expires).
+- Local development without `GOLIATH_DB_CREDENTIAL_ROLE` and without
+  `GOLIATH_REQUIRE_ISSUED_DB_LOGIN` keeps the static `goliath_portal` password.
+
 ### Marking the database as production
 
 On self-managed PostgreSQL you may set the setting for the database:

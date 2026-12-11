@@ -7,6 +7,7 @@ import {
 } from "./pg-tls";
 import { defaultGoliathAppProduct } from "./database-env";
 import { getPlatformProductRegistry } from "./registry";
+import { resolveDatabaseLoginMode } from "../db/login-mode";
 
 function envValue(name: string): string | undefined {
   const v = process.env[name]?.trim();
@@ -21,9 +22,31 @@ function readWithFallback(primary: string, fallbacks: string[]): string | undefi
   return undefined;
 }
 
+export type PortalDbCredentialSource = "static" | "issued";
+
+/** Drop any user/password from a libpq URL (issued logins supply their own). */
+export function stripUrlCredentials(connString: string): string {
+  const url = new URL(connString);
+  url.username = "";
+  url.password = "";
+  return url.toString();
+}
+
+/**
+ * Connection target for a product. ``credentials`` defaults to the platform login policy:
+ * ``issued`` (GOLIATH_DB_CREDENTIAL_ROLE set) ignores every static password and returns a
+ * credential-free URL; ``static`` keeps the development password workflow. A
+ * GOLIATH_REQUIRE_ISSUED_DB_LOGIN=1 host without a role throws instead of using a password.
+ */
 export function resolvePortalBridgeConfigForProduct(
   product: PlatformProductDefinition,
-): { connString: string; ssl: ConnectionOptions; sslmode: VerifyingPgSslMode } | null {
+  credentials: PortalDbCredentialSource = resolveDatabaseLoginMode().kind,
+): {
+  connString: string;
+  ssl: ConnectionOptions;
+  sslmode: VerifyingPgSslMode;
+  credentials: PortalDbCredentialSource;
+} | null {
   const db: PlatformProductDatabaseEnv = product.database;
   const fallbackSslMode = readWithFallback(db.sslModeEnv, []) ?? DEFAULT_PG_SSLMODE;
   const isDefaultApp =
@@ -37,33 +60,49 @@ export function resolvePortalBridgeConfigForProduct(
 
   const override = envValue(db.portalDbEnv);
   if (override) {
-    return resolvePortalPgConnection({
+    const resolved = resolvePortalPgConnection({
       connString: override,
       sslModeSource: db.portalDbEnv,
       fallbackSslMode,
       fallbackSslRootCert,
     });
+    return credentials === "issued"
+      ? { ...resolved, connString: stripUrlCredentials(resolved.connString), credentials }
+      : { ...resolved, credentials };
   }
 
   const host = readWithFallback(db.hostEnv, isDefaultApp ? ["POSTGRES_HOST"] : []);
   const port = readWithFallback(db.portEnv, isDefaultApp ? ["POSTGRES_PORT"] : []) ?? "5432";
   const database = readWithFallback(db.databaseEnv, isDefaultApp ? ["POSTGRES_DB"] : []);
+  if (!host || !database) {
+    return null;
+  }
+  if (credentials === "issued") {
+    const resolved = resolvePortalPgConnection({
+      connString: `postgresql://${host}:${port}/${database}`,
+      sslModeSource: db.sslModeEnv,
+      fallbackSslMode,
+      fallbackSslRootCert,
+    });
+    return { ...resolved, credentials };
+  }
+
   const user = readWithFallback(db.userEnv, []) ?? "goliath_portal";
   const password = readWithFallback(db.passwordEnv, isDefaultApp ? ["PGPASSWORD", "POSTGRES_PASSWORD"] : []);
-
-  if (!host || !database || !password) {
+  if (!password) {
     return null;
   }
 
   const encodedUser = encodeURIComponent(user);
   const encodedPassword = encodeURIComponent(password);
   const rawConnString = `postgresql://${encodedUser}:${encodedPassword}@${host}:${port}/${database}`;
-  return resolvePortalPgConnection({
+  const resolved = resolvePortalPgConnection({
     connString: rawConnString,
     sslModeSource: db.sslModeEnv,
     fallbackSslMode,
     fallbackSslRootCert,
   });
+  return { ...resolved, credentials };
 }
 
 export function isAnyProductBridgeConfigured(): boolean {
