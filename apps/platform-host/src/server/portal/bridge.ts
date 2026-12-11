@@ -1,6 +1,13 @@
 import "server-only";
 
 import type { PoolClient, QueryResultRow } from "pg";
+import {
+  decryptMetaDocumentRestrictedFields,
+  encryptMetaDocumentRestrictedFields,
+  hasPlaintextRestrictedField,
+  type DataKeyRecord,
+  type RegisterDataKeyInput,
+} from "../crypto/meta-restricted-fields";
 import { getPortalPoolManager } from "../db/runtime";
 import { isAnyProductBridgeConfigured } from "../product/portal-db";
 import { getRequestProductDefinition } from "../product/request-product";
@@ -720,23 +727,95 @@ export async function portalSessionMetaClassFields(
   });
 }
 
+async function registerSessionDataKey(
+  client: PoolClient,
+  sessionToken: string,
+  input: RegisterDataKeyInput,
+): Promise<void> {
+  await client.query(
+    `SELECT data_key_id
+     FROM portal.sp_session_data_key_register($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      sessionToken,
+      input.dataKeyId,
+      input.subjectRef,
+      input.purpose,
+      input.providerKind,
+      input.providerRef,
+      input.kekVersion,
+      input.wrappedKeyB64,
+    ],
+  );
+}
+
+async function fetchSessionDataKey(
+  client: PoolClient,
+  sessionToken: string,
+  dataKeyId: string,
+): Promise<DataKeyRecord | null> {
+  const res = await client.query(
+    `SELECT data_key_id, provider_kind, provider_ref, kek_version, wrapped_key_b64, status
+     FROM portal.sp_session_data_key_get($1, $2)`,
+    [sessionToken, dataKeyId],
+  );
+  const row = res.rows[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    dataKeyId: String(row.data_key_id),
+    providerKind: String(row.provider_kind),
+    providerRef: String(row.provider_ref),
+    kekVersion: String(row.kek_version),
+    wrappedKeyB64: row.wrapped_key_b64 == null ? null : String(row.wrapped_key_b64),
+    status: String(row.status),
+  };
+}
+
 export async function portalSessionMetaObjInsert(
   sessionToken: string,
   className: string,
   document: unknown,
 ): Promise<number> {
   return withClient(async (client) => {
+    let inTx = false;
     try {
+      const restrictedRes = await client.query(
+        `SELECT field_name
+         FROM portal.sp_session_meta_restricted_fields($1, $2)`,
+        [sessionToken, className],
+      );
+      const restrictedFields = new Set(restrictedRes.rows.map((r) => String(r.field_name)));
+      let payload: unknown = document ?? {};
+
+      if (hasPlaintextRestrictedField(payload, restrictedFields)) {
+        await client.query("BEGIN");
+        inTx = true;
+        const encrypted = await encryptMetaDocumentRestrictedFields(payload, {
+          className,
+          restrictedFields,
+          registerDataKey: (input) => registerSessionDataKey(client, sessionToken, input),
+        });
+        payload = encrypted.document;
+      }
+
       const result = await client.query(
         `SELECT portal.sp_session_meta_obj_insert($1, $2, $3::jsonb) AS obj_id`,
-        [sessionToken, className, JSON.stringify(document ?? {})],
+        [sessionToken, className, JSON.stringify(payload)],
       );
       const objId = result.rows[0]?.obj_id;
       if (objId == null) {
         throw new Error("sp_session_meta_obj_insert returned no row");
       }
+      if (inTx) {
+        await client.query("COMMIT");
+        inTx = false;
+      }
       return Number(objId);
     } catch (err) {
+      if (inTx) {
+        await client.query("ROLLBACK").catch(() => undefined);
+      }
       mapPgPortalError(err);
     }
   });
@@ -748,13 +827,42 @@ export async function portalSessionMetaObjUpdate(
   document: unknown,
 ): Promise<void> {
   return withClient(async (client) => {
+    let inTx = false;
     try {
+      const restrictedRes = await client.query(
+        `SELECT class_name, field_name
+         FROM portal.sp_session_meta_obj_restricted_fields($1, $2)`,
+        [sessionToken, objId],
+      );
+      const restrictedFields = new Set(restrictedRes.rows.map((r) => String(r.field_name)));
+      const className = restrictedRes.rows[0] ? String(restrictedRes.rows[0].class_name) : "";
+      let payload: unknown = document ?? {};
+
+      if (className && hasPlaintextRestrictedField(payload, restrictedFields)) {
+        await client.query("BEGIN");
+        inTx = true;
+        const encrypted = await encryptMetaDocumentRestrictedFields(payload, {
+          className,
+          restrictedFields,
+          subjectRef: `meta:obj:${objId}`,
+          registerDataKey: (input) => registerSessionDataKey(client, sessionToken, input),
+        });
+        payload = encrypted.document;
+      }
+
       await client.query(`SELECT portal.sp_session_meta_obj_update($1, $2, $3::jsonb)`, [
         sessionToken,
         objId,
-        JSON.stringify(document ?? {}),
+        JSON.stringify(payload),
       ]);
+      if (inTx) {
+        await client.query("COMMIT");
+        inTx = false;
+      }
     } catch (err) {
+      if (inTx) {
+        await client.query("ROLLBACK").catch(() => undefined);
+      }
       mapPgPortalError(err);
     }
   });
@@ -851,11 +959,32 @@ export async function portalSessionMetaObjGet(
       if (!row) {
         throw new PortalMetaNotFoundError("meta object not found");
       }
+      const className = String(row.class_name);
+      const restrictedRes = await client.query(
+        `SELECT field_name
+         FROM portal.sp_session_meta_obj_restricted_fields($1, $2)`,
+        [sessionToken, objId],
+      );
+      const restrictedFields = new Set(restrictedRes.rows.map((r) => String(r.field_name)));
+      let document: unknown = row.document;
+      if (restrictedFields.size > 0) {
+        const authRes = await client.query(
+          `SELECT portal.sp_session_can_decrypt_restricted($1, $2) AS authorized`,
+          [sessionToken, objId],
+        );
+        const authorized = Boolean(authRes.rows[0]?.authorized);
+        document = await decryptMetaDocumentRestrictedFields(document, {
+          className,
+          restrictedFields,
+          authorized,
+          getDataKeyRecord: (dataKeyId) => fetchSessionDataKey(client, sessionToken, dataKeyId),
+        });
+      }
       return {
         objId: Number(row.obj_id),
         classId: Number(row.class_id),
-        className: String(row.class_name),
-        document: row.document,
+        className,
+        document,
       };
     } catch (err) {
       mapPgPortalError(err);

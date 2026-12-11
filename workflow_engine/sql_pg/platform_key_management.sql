@@ -2,11 +2,68 @@
   W11 — Pluggable KeyProvider (abstract platform/KeyProvider + LocalKeyProvider + AzureKeyVaultKeyProvider) & platform/DataKey
   W12 — Restricted Meta field ciphertext enforcement & keyed blind index
   W13 — Encrypted cfg.credential ciphertext columns & key rotation
+  G1  — Live restricted Meta field write encryption & authorized read decryption helpers
 
   Idempotent: safe to re-run with apply_schema.sh. UTC timestamps only.
 */
 
 BEGIN;
+
+DO $restricted_perm_seed$
+DECLARE
+  v_class_id int;
+  v_obj_id int;
+  v_op_id int;
+  v_bg_role int;
+  v_perm_id int;
+BEGIN
+  SELECT c."ID" INTO v_class_id
+  FROM "Meta"."Classes" c
+  WHERE c."Name" = 'portal/NavNode'
+  LIMIT 1;
+
+  IF v_class_id IS NOT NULL THEN
+    SELECT o."ID" INTO v_obj_id FROM "Meta"."Objs" o ORDER BY o."ID" LIMIT 1;
+    IF v_obj_id IS NULL THEN
+      INSERT INTO "Meta"."Objs" ("ClassID") VALUES (v_class_id)
+      RETURNING "ID" INTO v_obj_id;
+    END IF;
+
+    SELECT op."ID" INTO v_op_id
+    FROM "Meta"."Operations" op
+    WHERE op."Name" = 'meta.permission_anchor'
+    LIMIT 1;
+
+    IF v_op_id IS NULL THEN
+      INSERT INTO "Meta"."Operations" ("Name", "ClassID")
+      VALUES ('meta.permission_anchor', v_class_id)
+      RETURNING "ID" INTO v_op_id;
+    END IF;
+
+    INSERT INTO "RBAC"."Permissions" ("Name", "ObjID", "OperationID")
+    SELECT 'meta.restricted.read', v_obj_id, v_op_id
+    WHERE NOT EXISTS (
+      SELECT 1 FROM "RBAC"."Permissions" p WHERE p."Name" = 'meta.restricted.read'
+    );
+
+    SELECT p."ID" INTO v_perm_id
+    FROM "RBAC"."Permissions" p
+    WHERE p."Name" = 'meta.restricted.read'
+    LIMIT 1;
+
+    SELECT r."ID" INTO v_bg_role
+    FROM "RBAC"."Roles" r
+    WHERE r."Name" = 'break_glass'
+    LIMIT 1;
+
+    IF v_perm_id IS NOT NULL AND v_bg_role IS NOT NULL THEN
+      INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
+      VALUES (v_bg_role, v_perm_id)
+      ON CONFLICT DO NOTHING;
+    END IF;
+  END IF;
+END
+$restricted_perm_seed$;
 
 CREATE TABLE IF NOT EXISTS portal.data_key (
   data_key_id text PRIMARY KEY,
@@ -368,6 +425,16 @@ BEGIN
   IF v_ctx.active_scope_id IS NULL THEN
     PERFORM portal.fn_semantic_raise('GS403', 'active scope required');
   END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_ctx.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+  IF NOT (
+    portal.fn_session_has_permission(v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'meta.restricted.read')
+    OR portal.fn_session_meta_permission_in_active_scope(v_ctx.session_id, v_ctx.user_id, 'meta.object.write', v_ctx.active_scope_id)
+    OR portal.fn_session_has_permission(v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'platform.security.admin')
+  ) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'permission denied for data key access');
+  END IF;
 
   RETURN QUERY
   SELECT
@@ -413,6 +480,16 @@ BEGIN
   END IF;
   IF v_ctx.active_scope_id IS NULL THEN
     PERFORM portal.fn_semantic_raise('GS403', 'active scope required');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_ctx.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+  IF NOT (
+    portal.fn_session_has_permission(v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'meta.restricted.read')
+    OR portal.fn_session_meta_permission_in_active_scope(v_ctx.session_id, v_ctx.user_id, 'meta.object.write', v_ctx.active_scope_id)
+    OR portal.fn_session_has_permission(v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'platform.security.admin')
+  ) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'permission denied for data key access');
   END IF;
 
   RETURN QUERY
@@ -546,6 +623,111 @@ BEGIN
   WHERE fr."ClassID" = v_class_id
     AND fr."Sensitivity" = 'restricted'
   ORDER BY fr."Name";
+END;
+$$;
+
+-- G1: Resolve restricted fields for an existing Meta object without requiring meta.schema.read
+-- or triggering a read-audit row (used by obj_get and obj_update).
+CREATE OR REPLACE FUNCTION portal.sp_session_meta_obj_restricted_fields(
+  p_session_token text,
+  p_obj_id integer
+)
+RETURNS TABLE (
+  class_id integer,
+  class_name text,
+  field_name text,
+  declared_on_class_name text
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "Meta", "RBAC", pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_ctx record;
+  v_class_id int;
+  v_class_name text;
+BEGIN
+  SELECT * INTO v_ctx FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_ctx.session_id IS NULL OR COALESCE(v_ctx.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF v_ctx.active_scope_id IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'active scope required for meta instance access');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_ctx.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+
+  PERFORM portal.fn_session_meta_assert_obj_in_active_scope(p_obj_id, v_ctx.active_scope_id);
+  IF NOT (
+    portal.fn_meta_effective_object_action(v_ctx.user_id, v_ctx.active_scope_id, p_obj_id, 'read', v_ctx.session_id)
+    OR portal.fn_meta_effective_object_action(v_ctx.user_id, v_ctx.active_scope_id, p_obj_id, 'update', v_ctx.session_id)
+  ) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'meta object permission denied');
+  END IF;
+
+  SELECT o."ClassID"::integer, c."Name"::text
+  INTO v_class_id, v_class_name
+  FROM "Meta"."Objs" o
+  JOIN "Meta"."Classes" c ON c."ID" = o."ClassID"
+  WHERE o."ID" = p_obj_id;
+
+  IF v_class_id IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS404', 'meta object not found');
+  END IF;
+
+  RETURN QUERY
+  SELECT v_class_id, v_class_name, fr."Name"::text, dc."Name"::text
+  FROM "Meta"."VClassFieldsResolved" fr
+  JOIN "Meta"."Classes" dc ON dc."ID" = fr."DeclaredOnClassID"
+  WHERE fr."ClassID" = v_class_id
+    AND fr."Sensitivity" = 'restricted'
+  ORDER BY fr."Name";
+END;
+$$;
+
+-- G1: Fail-closed authorization check for decrypting restricted fields on a Meta object.
+CREATE OR REPLACE FUNCTION portal.sp_session_can_decrypt_restricted(
+  p_session_token text,
+  p_obj_id integer
+)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "Meta", "RBAC", pg_temp
+AS $$
+DECLARE
+  v_ctx record;
+BEGIN
+  SELECT * INTO v_ctx FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_ctx.session_id IS NULL OR COALESCE(v_ctx.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF v_ctx.active_scope_id IS NULL THEN
+    RETURN false;
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_ctx.session_id) THEN
+    RETURN false;
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM portal."ScopedMetaObjects" sm
+    WHERE sm."ObjID" = p_obj_id
+      AND sm."ScopeID" = v_ctx.active_scope_id
+  ) THEN
+    RETURN false;
+  END IF;
+  IF NOT portal.fn_meta_effective_object_action(
+    v_ctx.user_id, v_ctx.active_scope_id, p_obj_id, 'read', v_ctx.session_id
+  ) THEN
+    RETURN false;
+  END IF;
+  RETURN portal.fn_session_has_permission(
+    v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'meta.restricted.read'
+  );
 END;
 $$;
 

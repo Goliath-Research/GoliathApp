@@ -17,6 +17,12 @@ from goliath_app.portal.connection import PortalConnectionConfig, resolve_portal
 from goliath_app.portal.errors import PortalSemanticError
 from goliath_app.portal.models import SemanticCatalogEntry, SessionOpenResult
 from goliath_app.portal.registry import result_model_for
+from goliath_app.security.key_providers import KeyProvider
+from goliath_app.security.meta_fields import (
+    meta_obj_get_decrypted,
+    meta_obj_insert_encrypted,
+    meta_obj_update_encrypted,
+)
 from goliath_app.semantic.filters import FilterTemplate
 from goliath_app.semantic.models import FilterOrganizationsParams, ListOrganizationsParams, OrganizationRow
 
@@ -222,3 +228,65 @@ class PortalClient:
             filter_override=filter_override,
         )
         return [OrganizationRow.model_validate(r.model_dump()) for r in result]
+
+    def meta_obj_insert(
+        self,
+        session_token: str,
+        class_name: str,
+        document: dict[str, object],
+        *,
+        key_provider: Optional[KeyProvider] = None,
+        subject_ref: Optional[str] = None,
+    ) -> int:
+        with self._connect() as conn:
+            try:
+                return meta_obj_insert_encrypted(
+                    conn,
+                    session_token,
+                    class_name,
+                    document,
+                    key_provider=key_provider,
+                    subject_ref=subject_ref,
+                )
+            except psycopg.Error as exc:
+                raise _semantic_error_from(exc) from exc
+
+    def meta_obj_update(
+        self,
+        session_token: str,
+        obj_id: int,
+        document: dict[str, object],
+        *,
+        key_provider: Optional[KeyProvider] = None,
+        subject_ref: Optional[str] = None,
+    ) -> None:
+        with self._connect() as conn:
+            try:
+                meta_obj_update_encrypted(
+                    conn,
+                    session_token,
+                    obj_id,
+                    document,
+                    key_provider=key_provider,
+                    subject_ref=subject_ref,
+                )
+            except psycopg.Error as exc:
+                raise _semantic_error_from(exc) from exc
+
+    def meta_obj_get(
+        self,
+        session_token: str,
+        obj_id: int,
+        *,
+        key_provider: Optional[KeyProvider] = None,
+    ) -> dict[str, object]:
+        with self._connect() as conn:
+            try:
+                return meta_obj_get_decrypted(
+                    conn,
+                    session_token,
+                    obj_id,
+                    key_provider=key_provider,
+                )
+            except psycopg.Error as exc:
+                raise _semantic_error_from(exc) from exc
