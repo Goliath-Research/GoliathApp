@@ -15,7 +15,8 @@ An application that ships this engine applies the list once per release, to the 
 | `PGDATABASE` | Database name (required) |
 | `PGUSER` | Role name (required) |
 | `PGPASSWORD` or `PGPASSFILE` | Authentication |
-| `PGSSLMODE` | TLS mode (default `prefer`) |
+| `PGSSLMODE` | TLS mode: `verify-full` (default) or `verify-ca`; other modes are refused |
+| `PGSSLROOTCERT` | PEM path to the CA that signed the server certificate (Debian/Ubuntu: `/etc/ssl/certs/ca-certificates.crt`; RHEL: `/etc/pki/tls/certs/ca-bundle.crt`; macOS: `/etc/ssl/cert.pem`). Prefer a file path over `system` (see TLS note in [platform.md](platform.md)) |
 
 The script checks `current_user` and `version()`, applies each file with `psql -q -v ON_ERROR_STOP=1 -f`, then runs `workflow_engine/contract/validate_contract.py` when `python3` or `.venv/bin/python` is available. It does not set `check_function_bodies`.
 
@@ -33,7 +34,8 @@ The authoritative order is the `SCRIPTS` array in `apply_schema.sh`. Grouped as 
 4. Graph and admin: `wf_apply_validation_plan.sql`, `wf_execution_scope.sql`, `04_admin.sql`, `wf_repo_create_workflow_graph.sql`, `wf_sql_collection_bindings.sql`, `portal_workflow_api.sql`, `wf_drop_platform_sample_storage.sql`.
 5. Meta, RBAC, contract, onboarding, portal shell: `meta_schema.sql`, `meta_model_phase_a.sql` … `meta_model_phase_d.sql`, `meta_model_phase_e.sql` (after `meta_api_parity.sql`), `meta_model_semantic.sql` (after `portal_semantic_api.sql`), …
 6. Config and portal: `cfg_schema.sql`, … `portal_rbac_api.sql`, `portal_session_api.sql`, `portal_session_nav_api.sql` (drops prior overloads via `portal._drop_if_proc` before widening `sp_session_operator_nav_tree`), `portal_session_identity_api.sql`, `portal_nav_meta.sql`, `portal_session_meta_api.sql`, `portal_session_platform_api.sql`, `portal_operator_views_api.sql`, `portal_semantic_schema.sql`, …
-7. Gateway roles: `database_gateway_roles.sql` creates `goliath_portal` and `goliath_gateway`, grants execute on `portal.sp_*` to the portal role, and revokes semantic compiler internals from direct callers.
+7. Enterprise security and resilience (applied before role grants): `platform_mfa_assurance.sql`, `platform_step_up_auth.sql`, `platform_access_audit.sql`, `platform_break_glass.sql`, `platform_security_incident.sql`, `platform_key_management.sql`, `platform_retention_shredding.sql`, `platform_ledger_anchors.sql`, `platform_worker_hardening.sql`, `platform_restore_drill.sql`, `platform_vault_providers.sql` (key and secret provider registry, production provider policy, storage credential issuance), `platform_security_contract.sql` (publishes the [security contract](compatibility-and-inheritance.md#security-contract) version and features).
+8. Gateway roles: `database_gateway_roles.sql` creates `goliath_portal`, `goliath_gateway`, and `goliath_inv`, grants execute on `portal.sp_*` to the portal role and on `inv.sp_stock_receive`, `inv.sp_stock_adjust`, and `inv.sp_stock_issue_stub` to the inventory role, and revokes semantic compiler internals from direct callers.
 
 After apply, seed the core semantic catalog once per environment:
 

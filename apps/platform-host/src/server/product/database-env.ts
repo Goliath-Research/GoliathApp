@@ -10,6 +10,7 @@ export function databaseEnvForProduct(productId: string): PlatformProductDatabas
     userEnv: `GOLIATH_PRODUCT_${normalized}_GOLIATH_PORTAL_USER`,
     passwordEnv: `GOLIATH_PRODUCT_${normalized}_GOLIATH_PORTAL_PASSWORD`,
     sslModeEnv: `GOLIATH_PRODUCT_${normalized}_PGSSLMODE`,
+    sslRootCertEnv: `GOLIATH_PRODUCT_${normalized}_PGSSLROOTCERT`,
   };
 }
 
@@ -27,6 +28,7 @@ export function defaultGoliathAppProduct(): PlatformProductDefinition {
       userEnv: "GOLIATH_PORTAL_USER",
       passwordEnv: "GOLIATH_PORTAL_PASSWORD",
       sslModeEnv: "PGSSLMODE",
+      sslRootCertEnv: "PGSSLROOTCERT",
     },
   };
 }

@@ -10,24 +10,11 @@ from __future__ import annotations
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
 from .reference_selection import (
-    GENOME_SELECTION_KEYS,
-    SELECTION_TO_ASSET_ROLE,
     selected_asset_names,
+    selection_asset_roles,
+    selection_keys,
 )
 from .store import ConfigRecord, ConfigStore
-
-# ck_cfg_sra_role in cfg_wf_relationships.sql — not a Python wish-list.
-SQL_SITE_ASSET_ROLES = frozenset(
-    {
-        "reference_genome",
-        "annotation_gtf",
-        "pangenome_bundle",
-        "mapper_cache",
-        "houseman_seed_basis",
-        "hitimed_hierarchy_basis",
-        "other",
-    }
-)
 
 
 def plan_site_asset_links(
@@ -39,48 +26,32 @@ def plan_site_asset_links(
 ) -> Dict[str, Any]:
     """Return ``linked`` / ``skipped`` rows for one site.
 
-    ``pangenome_wgbs`` has no CHECK role. If stock ``pangenome`` is also pinned,
-    WGBS is skipped (swap the pin / ``@links`` row for a WGBS-only site). If
-    only WGBS is pinned, it occupies ``pangenome_bundle``. Dual bind is a model
-    change (widen ``ck_cfg_sra_role`` and ``uq_cfg_sra_site_role``).
+    Roles come from the installed reference-selection resolvers and must be
+    registered in ``cfg.reference_asset_role`` (the database enforces that with a
+    foreign key). ``uq_cfg_sra_site_role`` allows one asset per role per site, so a
+    second pin mapped to an already-used role is skipped with a reason.
     """
     names = selected_asset_names(site_doc, published_assets)
     versions = _asset_versions(published_assets)
+    roles = selection_asset_roles()
     linked: List[Dict[str, str]] = []
     skipped: List[Dict[str, str]] = []
     used_roles: set[str] = set()
 
-    for key in GENOME_SELECTION_KEYS:
+    for key in selection_keys():
         asset_name = names.get(key)
         if not asset_name:
             continue
-        role = SELECTION_TO_ASSET_ROLE.get(key)
+        role = roles.get(key)
         if role is None:
             skipped.append(
                 {
                     "selection_key": key,
                     "asset_name": asset_name,
-                    "reason": "no SELECTION_TO_ASSET_ROLE mapping",
+                    "reason": "resolver declares no asset role for this key",
                 }
             )
             continue
-        if role not in SQL_SITE_ASSET_ROLES:
-            if "pangenome_bundle" not in used_roles and "pangenome" not in names:
-                role = "pangenome_bundle"
-            else:
-                skipped.append(
-                    {
-                        "selection_key": key,
-                        "asset_name": asset_name,
-                        "asset_role": role,
-                        "reason": (
-                            "ck_cfg_sra_role has no WGBS pangenome role; "
-                            "uq_cfg_sra_site_role allows one pangenome_bundle "
-                            "per site (swap this asset into @links for a WGBS site)"
-                        ),
-                    }
-                )
-                continue
         if role in used_roles:
             skipped.append(
                 {
@@ -159,7 +130,7 @@ def apply_site_asset_links_to_db(
         if not asset_row or asset_row.get("id") is None:
             raise KeyError(
                 f"cfg.reference_asset {asset_name}@{asset_version} missing; "
-                "deploy cfg_reference_assets_seed.sql first"
+                "publish the reference asset first"
             )
         asset_id = int(asset_row["id"])
         _exec_link(db, site_id, asset_id, role)

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { resolvePortalForbiddenBody, resolvePortalNotFoundBody } from "./errors-normalization";
+import {
+  buildStepUpRequiredBody,
+  resolvePortalForbiddenBody,
+  resolvePortalNotFoundBody,
+  STEP_UP_REQUIRED_CODE,
+} from "./errors-normalization";
 
 describe("resolvePortalNotFoundBody", () => {
   it("keeps class-not-found messaging distinct from instance APIs", () => {
@@ -22,5 +27,12 @@ describe("resolvePortalNotFoundBody", () => {
     expect(crossScope).toBe(missing);
     expect(missing).toBe(unmapped);
     expect(crossScope).toBe("meta object not found");
+  });
+
+  it("formats step-up error payload with distinct STEP_UP_REQUIRED code", () => {
+    expect(buildStepUpRequiredBody("fresh MFA required")).toEqual({
+      error: "fresh MFA required",
+      code: STEP_UP_REQUIRED_CODE,
+    });
   });
 });

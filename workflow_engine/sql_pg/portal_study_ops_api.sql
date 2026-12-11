@@ -83,14 +83,63 @@ BEGIN
 END;
 $$;
 
+-- Study storage binding: one input-source endpoint (where a study's raw inputs
+-- are read from) and one sample-destination endpoint, both published
+-- cfg.storage_endpoint ids kept on cfg.study.document_json.storage.
+-- OUT columns and parameter names changed in the security-contract release, so
+-- the old signatures are dropped first (CREATE OR REPLACE cannot rename them).
+DROP FUNCTION IF EXISTS portal.sp_set_study_storage(bigint, bigint, bigint);
+DROP FUNCTION IF EXISTS portal.sp_get_study_storage(bigint);
+
+-- Upgrade: an earlier release stored the input-source id under an
+-- application-named key ending in "SourceEndpointId". Move a single such key to
+-- inputSourceEndpointId (only when the new key is absent). Idempotent.
+DO $$
+DECLARE
+  r record;
+  v_key text;
+  v_doc jsonb;
+BEGIN
+  FOR r IN
+    SELECT s.id, s.document_json
+      FROM cfg.study s
+     WHERE jsonb_typeof(s.document_json -> 'storage') = 'object'
+       AND NOT (s.document_json -> 'storage') ? 'inputSourceEndpointId'
+  LOOP
+    SELECT k INTO v_key
+      FROM jsonb_object_keys(r.document_json -> 'storage') AS k
+     WHERE k ~ '^[a-z][A-Za-z0-9]*SourceEndpointId$'
+       AND k <> 'inputSourceEndpointId';
+    IF v_key IS NULL THEN
+      CONTINUE;
+    END IF;
+    IF (SELECT count(*) FROM jsonb_object_keys(r.document_json -> 'storage') AS k
+         WHERE k ~ '^[a-z][A-Za-z0-9]*SourceEndpointId$') <> 1 THEN
+      RAISE NOTICE 'cfg.study %: several *SourceEndpointId keys; left unchanged', r.id;
+      CONTINUE;
+    END IF;
+    v_doc := jsonb_set(
+      r.document_json #- ARRAY['storage', v_key],
+      '{storage,inputSourceEndpointId}',
+      r.document_json -> 'storage' -> v_key,
+      true
+    );
+    UPDATE cfg.study
+       SET document_json = v_doc,
+           content_hash = encode(digest(v_doc::text, 'sha256'), 'hex'),
+           updated_at_utc = now()
+     WHERE id = r.id;
+  END LOOP;
+END $$;
+
 CREATE OR REPLACE FUNCTION portal.sp_get_study_storage(p_study_row_id bigint)
 RETURNS TABLE (
   study_row_id bigint,
   study_name text,
-  fastq_source_endpoint_id bigint,
-  fastq_source_name text,
-  fastq_source_provider text,
-  fastq_source_status text,
+  input_source_endpoint_id bigint,
+  input_source_name text,
+  input_source_provider text,
+  input_source_status text,
   sample_destination_endpoint_id bigint,
   sample_destination_name text,
   sample_destination_provider text,
@@ -102,7 +151,7 @@ AS $$
   SELECT
     s.id,
     s.name,
-    NULLIF(s.document_json #>> '{storage,fastqSourceEndpointId}', '')::bigint,
+    NULLIF(s.document_json #>> '{storage,inputSourceEndpointId}', '')::bigint,
     src.name,
     src.provider,
     src.status,
@@ -112,7 +161,7 @@ AS $$
     dst.status
   FROM cfg.study s
   LEFT JOIN cfg.storage_endpoint src
-    ON src.id = NULLIF(s.document_json #>> '{storage,fastqSourceEndpointId}', '')::bigint
+    ON src.id = NULLIF(s.document_json #>> '{storage,inputSourceEndpointId}', '')::bigint
   LEFT JOIN cfg.storage_endpoint dst
     ON dst.id = NULLIF(s.document_json #>> '{storage,sampleDestinationEndpointId}', '')::bigint
   WHERE s.id = p_study_row_id;
@@ -120,16 +169,16 @@ $$;
 
 CREATE OR REPLACE FUNCTION portal.sp_set_study_storage(
   p_study_row_id bigint,
-  p_fastq_source_endpoint_id bigint DEFAULT NULL,
+  p_input_source_endpoint_id bigint DEFAULT NULL,
   p_sample_destination_endpoint_id bigint DEFAULT NULL
 )
 RETURNS TABLE (
   study_row_id bigint,
   study_name text,
-  fastq_source_endpoint_id bigint,
-  fastq_source_name text,
-  fastq_source_provider text,
-  fastq_source_status text,
+  input_source_endpoint_id bigint,
+  input_source_name text,
+  input_source_provider text,
+  input_source_status text,
   sample_destination_endpoint_id bigint,
   sample_destination_name text,
   sample_destination_provider text,
@@ -148,12 +197,12 @@ BEGIN
     RAISE EXCEPTION 'cfg.study not found';
   END IF;
 
-  IF p_fastq_source_endpoint_id IS NOT NULL
+  IF p_input_source_endpoint_id IS NOT NULL
      AND NOT EXISTS (
        SELECT 1 FROM cfg.storage_endpoint e
-       WHERE e.id = p_fastq_source_endpoint_id AND e.status = 'published'
+       WHERE e.id = p_input_source_endpoint_id AND e.status = 'published'
      ) THEN
-    RAISE EXCEPTION 'fastq_source_endpoint_id must be a published storage endpoint';
+    RAISE EXCEPTION 'input_source_endpoint_id must be a published storage endpoint';
   END IF;
   IF p_sample_destination_endpoint_id IS NOT NULL
      AND NOT EXISTS (
@@ -167,10 +216,10 @@ BEGIN
   IF jsonb_typeof(v_doc->'storage') IS DISTINCT FROM 'object' THEN
     v_doc := jsonb_set(v_doc, '{storage}', '{}'::jsonb, true);
   END IF;
-  IF p_fastq_source_endpoint_id IS NULL THEN
-    v_doc := v_doc #- '{storage,fastqSourceEndpointId}';
+  IF p_input_source_endpoint_id IS NULL THEN
+    v_doc := v_doc #- '{storage,inputSourceEndpointId}';
   ELSE
-    v_doc := jsonb_set(v_doc, '{storage,fastqSourceEndpointId}', to_jsonb(p_fastq_source_endpoint_id), true);
+    v_doc := jsonb_set(v_doc, '{storage,inputSourceEndpointId}', to_jsonb(p_input_source_endpoint_id), true);
   END IF;
   IF p_sample_destination_endpoint_id IS NULL THEN
     v_doc := v_doc #- '{storage,sampleDestinationEndpointId}';
