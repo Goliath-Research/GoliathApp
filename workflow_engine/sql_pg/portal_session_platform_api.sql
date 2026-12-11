@@ -162,6 +162,11 @@ BEGIN
 END;
 $$;
 
+/*
+  The session's active scope only. With p_include_inactive, a session acting as
+  organization_admin in that scope also sees the inactive scopes of the same
+  organization. God Architect sees every scope.
+*/
 CREATE OR REPLACE FUNCTION portal.sp_session_list_scopes(
   p_session_token text,
   p_include_inactive boolean DEFAULT false
@@ -179,9 +184,59 @@ STABLE
 SECURITY DEFINER
 SET search_path = portal, "RBAC", pg_temp
 AS $$
+DECLARE
+  v_ctx record;
+  v_role_id integer;
+  v_org_id integer;
+  v_org_admin boolean := false;
 BEGIN
-  PERFORM portal.fn_session_operator_require(p_session_token, '/app/admin/scopes');
-  RETURN QUERY SELECT * FROM portal.sp_list_scopes(p_include_inactive);
+  SELECT *
+  INTO v_ctx
+  FROM portal.fn_session_operator_require(p_session_token, '/app/admin/scopes')
+  LIMIT 1;
+
+  IF portal.fn_session_is_god_architect(v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id) THEN
+    RETURN QUERY SELECT * FROM portal.sp_list_scopes(p_include_inactive);
+    RETURN;
+  END IF;
+
+  IF COALESCE(p_include_inactive, false) THEN
+    SELECT s."OrganizationID"
+    INTO v_org_id
+    FROM "RBAC"."Scopes" s
+    WHERE s."ScopeID" = v_ctx.active_scope_id
+      AND s."ScopeType" = 'organization';
+
+    v_role_id := portal.fn_session_active_role_id(v_ctx.session_id);
+    v_org_admin := v_org_id IS NOT NULL
+      AND v_role_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1 FROM "RBAC"."Roles" r
+        WHERE r."ID" = v_role_id AND r."Name" = 'organization_admin'
+      )
+      AND portal.fn_session_role_grant_valid(v_ctx.user_id, v_ctx.active_scope_id, v_role_id);
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    s."ScopeID",
+    s."ScopeType"::text,
+    s."Name"::text,
+    s."OrganizationID",
+    s."OwnerUserID",
+    s."Active"
+  FROM "RBAC"."Scopes" s
+  WHERE (
+      s."ScopeID" = v_ctx.active_scope_id
+      AND (COALESCE(p_include_inactive, false) OR s."Active")
+    )
+    OR (
+      v_org_admin
+      AND s."ScopeType" = 'organization'
+      AND s."OrganizationID" = v_org_id
+      AND NOT s."Active"
+    )
+  ORDER BY s."Name";
 END;
 $$;
 
@@ -209,13 +264,31 @@ SECURITY DEFINER
 SET search_path = portal, "RBAC", "Onboarding", pg_temp
 AS $$
 DECLARE
-  v_ctx record;
+  v_scope_id integer;
 BEGIN
-  SELECT * INTO v_ctx FROM portal.fn_session_operator_require(p_session_token, '/app/admin/invitations') LIMIT 1;
-  IF p_scope_id IS NOT NULL AND p_scope_id IS DISTINCT FROM v_ctx.active_scope_id THEN
-    PERFORM portal.fn_semantic_raise('GS403', 'invitation scope is outside the active scope');
-  END IF;
-  RETURN QUERY SELECT * FROM portal.sp_list_invitations(v_ctx.active_scope_id, p_status);
+  -- p_scope_id is kept for signature compatibility only; rows are always limited
+  -- to the session's active scope so one tenant cannot list another's invitations.
+  SELECT r.active_scope_id INTO v_scope_id
+  FROM portal.fn_session_operator_require(p_session_token, '/app/admin/invitations') r
+  LIMIT 1;
+
+  RETURN QUERY
+  SELECT
+    i."InvitationID",
+    i."BatchID",
+    i."ScopeID",
+    i."Email"::text,
+    i."DefaultRoleID",
+    i."GrantType"::text,
+    i."Status"::text,
+    i."ExpiresAtUtc",
+    i."AcceptedByUserID",
+    i."AcceptedAtUtc",
+    i."CreatedAtUtc"
+  FROM "Onboarding"."Invitations" i
+  WHERE i."ScopeID" = v_scope_id
+    AND (p_status IS NULL OR i."Status" = p_status)
+  ORDER BY i."CreatedAtUtc" DESC;
 END;
 $$;
 
