@@ -81,9 +81,8 @@ is never enabled twice.
   a SCRAM verifier.
 - Point `GOLIATH_PG_ISSUER_HOST` at the **direct** endpoint (`ep-...` without `-pooler`).
   Neon roles are branch-wide, so one `database/config` entry on `GoliathApp` issues logins
-  that also work on the child app databases of the same branch (for example
-  `GoliathOmics_v2`); `CONNECT` comes from the `goliath_gateway` / `goliath_portal` group
-  roles.
+  that also work on every other application database of the same branch; `CONNECT`
+  comes from the `goliath_gateway` / `goliath_portal` group roles.
 - Run `postgres_issuer_role.sql` once per branch as the schema owner, then
   `GOLIATH_PG_ROTATE_ROOT=1` so only OpenBao knows the issuer password.
 
