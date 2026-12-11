@@ -53,7 +53,7 @@ jobs:
             -v "$GITHUB_WORKSPACE/.github/mosquitto_ci.conf:/mosquitto/config/mosquitto.conf:ro" \
             eclipse-mosquitto:2
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -213,7 +213,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -227,7 +227,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
@@ -276,7 +276,7 @@ jobs:
           node-version: "22"
           cache: npm
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
 
