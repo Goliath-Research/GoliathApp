@@ -28,8 +28,14 @@ class _StubDb:
     def close(self) -> None:
         pass
 
-    def get_worker_cluster_security(self, worker_id: int) -> None:
-        return None
+    def get_worker_cluster_security(self, worker_id: int) -> dict[str, object]:
+        _ = worker_id
+        return {
+            "allowed_source_cidrs": ["127.0.0.1/32"],
+            "ip_bind_opt_out": False,
+            "attestation_kind": None,
+            "arc_resource_id": None,
+        }
 
     def get_worker_capabilities(self, worker_id: int) -> list[str]:
         _ = worker_id
@@ -112,7 +118,34 @@ class AsgiGatewayTests(unittest.IsolatedAsyncioTestCase):
                     },
                 )
         self.assertEqual(response.status_code, 401)
-        self.assertIn("invalid token", response.json()["error"])
+        body = response.json()
+        self.assertEqual(body["error"], "worker authentication failed")
+        self.assertIn("correlation_id", body)
+        self.assertNotIn("invalid token", response.text)
+
+    async def test_unhandled_exception_does_not_leak_internal_details(self) -> None:
+        gateway = RestGateway(_stub_db())
+
+        def _boom(*args: object, **kwargs: object) -> dict[str, object]:
+            raise RuntimeError("SECRET_INTERNAL_STACK_LEAK")
+
+        with patch("rest.gateway.worker_request_task", side_effect=_boom):
+            app = create_app(gateway)
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                response = await client.post(
+                    "/v1/workers/tasks/request",
+                    json={"worker_id": 1},
+                    headers={
+                        "Authorization": "Bearer session",
+                        "X-Goliath-Worker-Token": "identity",
+                    },
+                )
+        self.assertEqual(response.status_code, 500)
+        body = response.json()
+        self.assertEqual(body["error"], "internal gateway error")
+        self.assertIn("correlation_id", body)
+        self.assertNotIn("SECRET_INTERNAL_STACK_LEAK", response.text)
 
     async def test_events_requires_worker_auth_or_key_headers(self) -> None:
         app = create_app(RestGateway(_stub_db()))

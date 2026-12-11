@@ -1,67 +1,197 @@
-"""Resolve site ``reference_selection`` pins into concrete genome paths."""
+"""Resolve site ``reference_selection`` pins through application resolvers.
+
+The platform owns the generic mechanics: matching a pin to a published
+``cfg.reference_asset`` by inventory prefix, binding pins to
+``cfg.site_reference_asset`` roles, and reporting which concrete files exist.
+What a pin *means* (file names, index siblings, action-config bakes) belongs to
+the child application, which supplies one or more resolvers:
+
+* the application extension attribute ``REFERENCE_SELECTION_RESOLVERS``
+  (see ``domain.application_extension.EXTENSION_ATTRIBUTES``), or
+* :func:`register_reference_selection_resolver` at import time.
+
+A ``reference_selection`` key that no resolver claims is an error, never a
+silent no-op, so a site manifest cannot quietly lose its pins when an
+application is not installed.
+"""
 
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Protocol,
+    Sequence,
+    Union,
+    runtime_checkable,
+)
 
-from goliath_worker.platform_env import resolve_require_mojo_linear_raw
-
-# Filenames for the current selected pins (operators change pins, not code defaults
-# for science knobs — these are inventory layout conventions for materialize).
-LINEAR_FASTA_NAME = "Homo_sapiens.GRCh38.dna.primary_assembly.fa"
-# MojoFq2bamMeth dense-v1 pack siblings (default k=15). Shipped under the same
-# linear/GRCh38/<ensembl-release>/ prefix as the FASTA; Phase 0 s3_sync pulls them.
-LINEAR_MOJO_K = 15
-PANGENOME_FILES = {
-    "gbz": "hprc-v1.1-mc-grch38.d9.gbz",
-    "dist": "hprc-v1.1-mc-grch38.d9.autoindex.1.70.dist",
-    "min": "hprc-v1.1-mc-grch38.d9.autoindex.1.70.shortread.withzip.min",
-    "zipcodes": "hprc-v1.1-mc-grch38.d9.autoindex.1.70.shortread.zipcodes",
-    "ref_paths": "hprc-v1.1-mc-grch38.d9.paths.sub",
-}
-
-# Map reference_selection keys → cfg.site_reference_asset.asset_role.
-# pangenome_wgbs_bundle is the inventory asset_type only: ck_cfg_sra_role has
-# no WGBS role, and uq_cfg_sra_site_role allows one pangenome_bundle per site.
-# Site SQL seed links d9-1.70; swap d9-bs-1.70 in @links for a WGBS site.
-SELECTION_TO_ASSET_ROLE = {
-    "linear": "reference_genome",
-    "gene_annotation": "annotation_gtf",
-    "pangenome": "pangenome_bundle",
-    "pangenome_wgbs": "pangenome_wgbs_bundle",
-    "houseman_seed": "houseman_seed_basis",
-    "hitimed_hierarchy": "hitimed_hierarchy_basis",
-}
-
-# Selection keys that resolve to cfg.reference_asset inventory (genomes on QNAP).
-GENOME_SELECTION_KEYS = ("linear", "gene_annotation", "pangenome", "pangenome_wgbs")
-
-_WGBS_ALIGN_CFG = "meth" + "ylgrapher_wgbs"
-
-# Default filenames for the bisulfite pangenome bundle under d9-bs/1.70
-# (native dual-strand aligner / vg autoindex output names on QNAP).
-PANGENOME_WGBS_FILES = {
-    "c2t_gbz": "hprc-d9-bs.wl.C2T.giraffe.gbz",
-    "c2t_dist": "hprc-d9-bs.wl.C2T.dist",
-    "c2t_min": "hprc-d9-bs.wl.C2T.shortread.withzip.min",
-    "c2t_zipcodes": "hprc-d9-bs.wl.C2T.shortread.zipcodes",
-    "g2a_gbz": "hprc-d9-bs.wl.G2A.giraffe.gbz",
-    "g2a_dist": "hprc-d9-bs.wl.G2A.dist",
-    "g2a_min": "hprc-d9-bs.wl.G2A.shortread.withzip.min",
-    "g2a_zipcodes": "hprc-d9-bs.wl.G2A.shortread.zipcodes",
-    "cpg_tsv": "hprc-d9-bs.cpg.tsv",
-    # Copied from stock d9/1.70 into the BS prefix for self-contained sync.
-    "ref_paths": "hprc-v1.1-mc-grch38.d9.paths.sub",
-    "node_replacement_json": "hprc-d9-bs.wl.node.replacement.json",
-    # PrepareGenome original graph — required by downstream WGBS call prep.
-    "wl_gfa": "hprc-d9-bs.wl.gfa",
-}
+PublishedAssets = Union[
+    Sequence[Any],
+    Mapping[str, Mapping[str, Any]],
+    Iterable[Any],
+]
 
 
-def genomes_root(work_root: Path | str) -> Path:
+@runtime_checkable
+class ReferenceSelectionResolver(Protocol):
+    """Application contract for one family of ``reference_selection`` keys."""
+
+    @property
+    def name(self) -> str:
+        """Unique resolver name."""
+        ...
+
+    @property
+    def selection_keys(self) -> Sequence[str]:
+        """Keys under ``reference_selection`` this resolver owns, in link order."""
+        ...
+
+    @property
+    def asset_roles(self) -> Mapping[str, str]:
+        """selection key -> ``cfg.site_reference_asset.asset_role`` (registered in
+        ``cfg.reference_asset_role``). Keys absent here are resolved but not linked."""
+        ...
+
+    def apply(
+        self,
+        site_doc: Dict[str, Any],
+        *,
+        inventory_root: Path,
+        overwrite: bool,
+    ) -> Dict[str, Any]:
+        """Return ``site_doc`` with concrete paths filled from its pins."""
+        ...
+
+    def required_paths(
+        self,
+        site_doc: Mapping[str, Any],
+        resolved: Mapping[str, Any],
+    ) -> Sequence[Path]:
+        """Files that must exist for the pins in ``site_doc`` to be usable."""
+        ...
+
+
+@dataclass(frozen=True)
+class SimpleReferenceSelectionResolver:
+    """Resolver built from plain callables (handy for small applications and tests)."""
+
+    name: str
+    selection_keys: Sequence[str]
+    asset_roles: Mapping[str, str] = field(default_factory=dict)
+    apply_fn: Optional[Callable[..., Dict[str, Any]]] = None
+    required_paths_fn: Optional[Callable[..., Sequence[Path]]] = None
+
+    def apply(
+        self,
+        site_doc: Dict[str, Any],
+        *,
+        inventory_root: Path,
+        overwrite: bool,
+    ) -> Dict[str, Any]:
+        if self.apply_fn is None:
+            return site_doc
+        return self.apply_fn(site_doc, inventory_root=inventory_root, overwrite=overwrite)
+
+    def required_paths(
+        self,
+        site_doc: Mapping[str, Any],
+        resolved: Mapping[str, Any],
+    ) -> Sequence[Path]:
+        if self.required_paths_fn is None:
+            return ()
+        return self.required_paths_fn(site_doc, resolved)
+
+
+class UnclaimedReferenceSelectionError(ValueError):
+    """A ``reference_selection`` key has no installed resolver."""
+
+
+_REGISTERED: List[ReferenceSelectionResolver] = []
+
+
+def register_reference_selection_resolver(resolver: ReferenceSelectionResolver) -> None:
+    """Register ``resolver`` (idempotent by ``name``; later registration replaces)."""
+    if not isinstance(resolver, ReferenceSelectionResolver):
+        raise TypeError(f"{resolver!r} does not implement ReferenceSelectionResolver")
+    _REGISTERED[:] = [r for r in _REGISTERED if r.name != resolver.name]
+    _REGISTERED.append(resolver)
+
+
+def clear_registered_resolvers() -> None:
+    """Drop explicitly registered resolvers (tests)."""
+    _REGISTERED.clear()
+
+
+def reference_selection_resolvers() -> List[ReferenceSelectionResolver]:
+    """Application-declared resolvers followed by explicitly registered ones."""
+    from domain.application_extension import application_extension_attr
+
+    declared = list(application_extension_attr("REFERENCE_SELECTION_RESOLVERS", ()) or ())
+    out: List[ReferenceSelectionResolver] = []
+    seen: set[str] = set()
+    for resolver in [*declared, *_REGISTERED]:
+        if not isinstance(resolver, ReferenceSelectionResolver):
+            raise TypeError(f"{resolver!r} does not implement ReferenceSelectionResolver")
+        if resolver.name in seen:
+            out = [r for r in out if r.name != resolver.name]
+        seen.add(resolver.name)
+        out.append(resolver)
+    owners: Dict[str, str] = {}
+    for resolver in out:
+        for key in resolver.selection_keys:
+            if key in owners:
+                raise ValueError(
+                    f"reference_selection.{key} is claimed by both "
+                    f"{owners[key]!r} and {resolver.name!r}"
+                )
+            owners[key] = resolver.name
+    return out
+
+
+def selection_keys() -> List[str]:
+    """Every claimed ``reference_selection`` key, in resolver/link order."""
+    return [key for r in reference_selection_resolvers() for key in r.selection_keys]
+
+
+def selection_asset_roles() -> Dict[str, str]:
+    """selection key -> site asset role across all resolvers."""
+    roles: Dict[str, str] = {}
+    for resolver in reference_selection_resolvers():
+        roles.update({k: v for k, v in resolver.asset_roles.items() if k in resolver.selection_keys})
+    return roles
+
+
+def inventory_root(work_root: Path | str) -> Path:
+    """Reference asset inventory directory under the shared work root."""
     return Path(work_root) / "genomes"
+
+
+def _pins(site_doc: Mapping[str, Any]) -> Dict[str, Any]:
+    sel = site_doc.get("reference_selection") or {}
+    if not isinstance(sel, Mapping):
+        raise ValueError("reference_selection must be an object")
+    return {str(k): v for k, v in sel.items() if v not in (None, "")}
+
+
+def _require_claimed(site_doc: Mapping[str, Any], resolvers: Sequence[ReferenceSelectionResolver]) -> None:
+    claimed = {key for r in resolvers for key in r.selection_keys}
+    unclaimed = sorted(set(_pins(site_doc)) - claimed)
+    if unclaimed:
+        raise UnclaimedReferenceSelectionError(
+            "reference_selection keys with no installed resolver: "
+            + ", ".join(unclaimed)
+            + " (install the application that provides REFERENCE_SELECTION_RESOLVERS "
+            "or remove the pins)"
+        )
 
 
 def normalize_inventory_prefix(value: str) -> str:
@@ -99,99 +229,25 @@ def apply_reference_selection(
     work_root: Path | str = "/work",
     overwrite: bool = False,
 ) -> Dict[str, Any]:
+    """Fill concrete paths from ``reference_selection`` pins via the resolvers.
+
+    Missing concrete paths are filled (or always, with ``overwrite``). Raises
+    :class:`UnclaimedReferenceSelectionError` for pins no resolver owns.
     """
-    Fill ``reference_genome`` / ``annotation`` / ``pangenome_genome`` from
-    ``reference_selection`` when concrete paths are missing (or always if
-    ``overwrite``).
-    """
+    resolvers = reference_selection_resolvers()
+    _require_claimed(site_doc, resolvers)
     out = deepcopy(site_doc)
-    sel = out.get("reference_selection") or {}
-    root = genomes_root(work_root)
-
-    linear_rel = sel.get("linear")
-    if linear_rel:
-        fasta = root / linear_rel / LINEAR_FASTA_NAME
-        ref = dict(out.get("reference_genome") or {})
-        if overwrite or not ref.get("fasta"):
-            ref["fasta"] = str(fasta)
-        out["reference_genome"] = ref
-
-    ann_rel = sel.get("gene_annotation")
-    if ann_rel:
-        # Prefer gencode.vNN.annotation.gtf matching the version directory name
-        version = Path(ann_rel).name  # e.g. v49
-        gtf_name = f"gencode.{version}.annotation.gtf"
-        gtf = root / ann_rel / gtf_name
-        ann = dict(out.get("annotation") or {})
-        if overwrite or not ann.get("gtf"):
-            ann["gtf"] = str(gtf)
-        out["annotation"] = ann
-
-    pan_rel = sel.get("pangenome")
-    if pan_rel:
-        pan_dir = root / pan_rel
-        pan = dict(out.get("pangenome_genome") or {})
-        for key, fname in PANGENOME_FILES.items():
-            if overwrite or not pan.get(key):
-                pan[key] = str(pan_dir / fname)
-        linear_fasta = (out.get("reference_genome") or {}).get("fasta")
-        if overwrite or not pan.get("linear_ref_fasta"):
-            if linear_fasta:
-                pan["linear_ref_fasta"] = linear_fasta
-        out["pangenome_genome"] = pan
-
-    wgbs_rel = sel.get("pangenome_wgbs")
-    if wgbs_rel:
-        wgbs_dir = root / wgbs_rel
-        wgbs = dict(out.get("pangenome_wgbs_genome") or {})
-        # Nested c2t/g2a + scalars used by the WGBS genome resolver.
-        c2t = dict(wgbs.get("c2t") or {})
-        g2a = dict(wgbs.get("g2a") or {})
-        for key, fname in PANGENOME_WGBS_FILES.items():
-            path = str(wgbs_dir / fname)
-            if key.startswith("c2t_"):
-                nested_key = key[len("c2t_") :]
-                if overwrite or not c2t.get(nested_key):
-                    c2t[nested_key] = path
-            elif key.startswith("g2a_"):
-                nested_key = key[len("g2a_") :]
-                if overwrite or not g2a.get(nested_key):
-                    g2a[nested_key] = path
-            else:
-                if overwrite or not wgbs.get(key):
-                    wgbs[key] = path
-        wgbs["c2t"] = c2t
-        wgbs["g2a"] = g2a
-        if overwrite or not wgbs.get("index_prefix"):
-            wgbs["index_prefix"] = str(wgbs_dir / "hprc-d9-bs")
-        linear_fasta = (out.get("reference_genome") or {}).get("fasta")
-        if overwrite or not wgbs.get("linear_ref_fasta"):
-            if linear_fasta:
-                wgbs["linear_ref_fasta"] = linear_fasta
-        out["pangenome_wgbs_genome"] = wgbs
-        # Also bake WGBS align cfg into actionConfig for worker resolvedConfig.
-        ac = dict(out.get("actionConfig") or {})
-        mg = dict(ac.get(_WGBS_ALIGN_CFG) or {})
-        for key, val in wgbs.items():
-            if key in ("c2t", "g2a") or (overwrite or not mg.get(key)):
-                if key in ("c2t", "g2a"):
-                    nested = dict(mg.get(key) or {})
-                    nested.update(val)
-                    mg[key] = nested
-                elif overwrite or not mg.get(key):
-                    mg[key] = val
-        ac[_WGBS_ALIGN_CFG] = mg
-        out["actionConfig"] = ac
-
+    pins = _pins(out)
+    root = inventory_root(work_root)
+    for resolver in resolvers:
+        if not any(key in pins for key in resolver.selection_keys):
+            continue
+        out = resolver.apply(out, inventory_root=root, overwrite=overwrite)
     return out
 
 
 def _iter_published_assets(
-    published_assets: Union[
-        Sequence[Any],
-        Mapping[str, Mapping[str, Any]],
-        Iterable[Any],
-    ],
+    published_assets: PublishedAssets,
 ) -> Iterable[tuple[str, Mapping[str, Any]]]:
     if isinstance(published_assets, Mapping):
         for name, doc in published_assets.items():
@@ -212,11 +268,7 @@ def _iter_published_assets(
 
 def resolve_asset_name_for_prefix(
     pin: str,
-    published_assets: Union[
-        Sequence[Any],
-        Mapping[str, Mapping[str, Any]],
-        Iterable[Any],
-    ],
+    published_assets: PublishedAssets,
 ) -> Optional[str]:
     """Find published reference_asset name whose inventory prefix matches ``pin``."""
     want = normalize_inventory_prefix(pin)
@@ -238,22 +290,19 @@ def resolve_asset_name_for_prefix(
 
 def selected_asset_names(
     site_doc: Dict[str, Any],
-    published_assets: Union[
-        Sequence[Any],
-        Mapping[str, Mapping[str, Any]],
-        Iterable[Any],
-    ],
+    published_assets: PublishedAssets,
 ) -> Dict[str, str]:
-    """Return selection_key → reference_asset name by matching pin path to inventoryPrefix.
+    """Return selection_key -> reference_asset name by matching pin path to inventoryPrefix.
 
-    Pins under ``reference_selection`` (e.g. ``linear/GRCh38/ensembl-116``) must match
-    a published asset's ``inventoryPrefix`` (or recipe ``s3_sync``/``download`` key).
-    Raises ``ValueError`` when a genome pin is set but no published asset matches.
+    Each claimed pin must match exactly one published asset's ``inventoryPrefix``
+    (or recipe ``s3_sync``/``download`` key); otherwise ``ValueError``.
     """
-    sel = site_doc.get("reference_selection") or {}
+    resolvers = reference_selection_resolvers()
+    _require_claimed(site_doc, resolvers)
+    pins = _pins(site_doc)
     out: Dict[str, str] = {}
-    for key in GENOME_SELECTION_KEYS:
-        pin = sel.get(key)
+    for key in [k for r in resolvers for k in r.selection_keys]:
+        pin = pins.get(key)
         if not pin:
             continue
         name = resolve_asset_name_for_prefix(str(pin), published_assets)
@@ -266,126 +315,26 @@ def selected_asset_names(
     return out
 
 
-# bwa-meth index siblings of a linear FASTA. ``pbrun fq2bam_meth`` reads
-# ``{fa}.bwameth.c2t`` plus the BWA index of that converted reference. A plain
-# BWA index (``{fa}.amb`` / ``.ann`` / ``.bwt`` / ``.pac`` / ``.sa``) is not enough.
-_BWAMETH_INDEX_SUFFIXES = ("amb", "ann", "bwt", "pac", "sa")
-
-# GOLIATH_REQUIRE_MOJO_LINEAR=0 skips the Mojo linear pack on partial trees.
-_MOJO_LINEAR_OFF = frozenset({"0", "false", "no", "off"})
-
-
-def _record_path(path: Path, present: list[str], missing: list[str]) -> None:
-    if path.is_file():
-        present.append(str(path))
-    else:
-        missing.append(str(path))
-
-
-def selected_linear_engine(site_doc: Mapping[str, Any]) -> str:
-    """Configured linear aligner engine from site/action config.
-
-    Order: ``actionConfig.parabricks.engine``, ``actionConfig.sample_prep.engine``,
-    then top-level ``parabricks.engine``. Empty when unset — callers must not
-    assume a vendor. ``mojo`` selects the Mojo linear pack; any other value
-    (including ``parabricks``) does not.
-    """
-    candidates: list[Any] = []
-    action_config = site_doc.get("actionConfig")
-    if isinstance(action_config, Mapping):
-        for section in ("parabricks", "sample_prep"):
-            block = action_config.get(section)
-            if isinstance(block, Mapping) and block.get("engine") not in (None, ""):
-                candidates.append(block.get("engine"))
-    top = site_doc.get("parabricks")
-    if isinstance(top, Mapping) and top.get("engine") not in (None, ""):
-        candidates.append(top.get("engine"))
-    if not candidates:
-        return ""
-    return str(candidates[0]).strip().lower().replace("-", "_")
-
-
-def mojo_linear_pack_required(site_doc: Mapping[str, Any]) -> bool:
-    """True when the Mojo linear engine is selected and the pack gate is on.
-
-    ``GOLIATH_REQUIRE_MOJO_LINEAR`` defaults to required. ``0`` / ``false`` /
-    ``no`` / ``off`` skips ``{fa}.C2T.fa`` and the ``mojo_linear_k*`` pack even
-    if the engine is Mojo (partial trees). Other engines never require that pack.
-    """
-    flag = resolve_require_mojo_linear_raw().strip().lower()
-    if flag in _MOJO_LINEAR_OFF:
-        return False
-    return selected_linear_engine(site_doc) == "mojo"
-
-
-def linear_reference_index_paths(fasta: Path) -> list[Path]:
-    """FASTA index and bwa-meth c2t siblings required for a linear pin."""
-    converted = Path(str(fasta) + ".bwameth.c2t")
-    paths = [Path(str(fasta) + ".fai"), converted]
-    paths.extend(Path(str(converted) + f".{suffix}") for suffix in _BWAMETH_INDEX_SUFFIXES)
-    return paths
-
-
-def mojo_linear_pack_paths(fasta: Path) -> list[Path]:
-    """``{fa}.C2T.fa`` and the dense-v1 pack next to a linear FASTA."""
-    pack = Path(str(fasta) + f".mojo_linear_k{LINEAR_MOJO_K}")
-    return [
-        Path(str(fasta) + ".C2T.fa"),
-        pack / "meta.json",
-        pack / "kmers.bin",
-        pack / "offsets.bin",
-        pack / "postings.bin",
-    ]
-
-
 def verify_selected_paths(
     site_doc: Dict[str, Any],
     *,
     work_root: Path | str = "/work",
 ) -> Dict[str, Any]:
-    """Check that pinned concrete paths exist on disk."""
+    """Check that every file the resolvers require for the pinned assets exists."""
     resolved = apply_reference_selection(site_doc, work_root=work_root, overwrite=False)
-    missing: list[str] = []
+    pins = _pins(site_doc)
     present: list[str] = []
-    checks = [
-        (resolved.get("reference_genome") or {}).get("fasta"),
-        (resolved.get("annotation") or {}).get("gtf"),
-    ]
-    pan = resolved.get("pangenome_genome") or {}
-    for key in ("gbz", "dist", "min", "zipcodes", "ref_paths", "linear_ref_fasta"):
-        checks.append(pan.get(key))
-    wgbs = resolved.get("pangenome_wgbs_genome") or {}
-    if wgbs:
-        # original_gbz is optional (surject falls back to C2T). wl.gfa is required
-        # for WGBS call prep and is part of PANGENOME_WGBS_FILES.
-        for key in ("ref_paths", "cpg_tsv", "linear_ref_fasta", "wl_gfa"):
-            checks.append(wgbs.get(key))
-        if wgbs.get("node_replacement_json"):
-            checks.append(wgbs.get("node_replacement_json"))
-        for side in ("c2t", "g2a"):
-            nested = wgbs.get(side) or {}
-            if isinstance(nested, Mapping):
-                for key in ("gbz", "dist", "min", "zipcodes"):
-                    checks.append(nested.get(key))
-    for path_s in checks:
-        if not path_s:
+    missing: list[str] = []
+    seen: set[str] = set()
+    for resolver in reference_selection_resolvers():
+        if not any(key in pins for key in resolver.selection_keys):
             continue
-        _record_path(Path(path_s), present, missing)
-
-    # A linear pin needs the FASTA (above), its .fai, and the bwa-meth c2t index.
-    # The Mojo converted FASTA and dense pack are separate and only apply when
-    # that engine is selected.
-    selection = site_doc.get("reference_selection") or {}
-    if selection.get("linear"):
-        fasta_s = (resolved.get("reference_genome") or {}).get("fasta")
-        if fasta_s:
-            fasta_p = Path(fasta_s)
-            for path in linear_reference_index_paths(fasta_p):
-                _record_path(path, present, missing)
-            if mojo_linear_pack_required(site_doc):
-                for path in mojo_linear_pack_paths(fasta_p):
-                    _record_path(path, present, missing)
-
+        for path in resolver.required_paths(site_doc, resolved):
+            path_s = str(path)
+            if path_s in seen:
+                continue
+            seen.add(path_s)
+            (present if Path(path_s).is_file() else missing).append(path_s)
     return {
         "ok": not missing,
         "present": present,

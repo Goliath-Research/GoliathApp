@@ -40,7 +40,13 @@ export default defineConfig({
         reuseExistingServer: !process.env.CI,
         timeout: 180_000,
         ...(authE2e
-          ? { env: { GOLIATH_PLATFORM_HOST_E2E_INTEGRATION: "1" } as Record<string, string> }
+          ? {
+              env: {
+                GOLIATH_PLATFORM_HOST_E2E_INTEGRATION: "1",
+                ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
+                ...(process.env.PGSSLROOTCERT ? { PGSSLROOTCERT: process.env.PGSSLROOTCERT } : {}),
+              } as Record<string, string>,
+            }
           : {}),
       },
 });
