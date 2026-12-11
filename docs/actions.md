@@ -117,3 +117,10 @@ The derivation is idempotent and never deletes anything.
 | `known_duplicate` | One method on a `platform/*` class plus duplicates elsewhere. Tolerated: the platform class is the owner, and removing the duplicates is an owner decision. |
 
 Global or class-less actions (`no_owner`) are invalid. `workflow_engine/scripts/verify_action_owners.sh` lists them after a schema apply and exits non-zero when any exist.
+
+## Closed output schemas (W17)
+
+Action output schemas follow a closed-schema policy (`additionalProperties: false` and bounded string fields):
+
+- **CI verification:** `goliath_app/actions/output_schema_policy.py` checks `schemas/actions/platform_catalog.json` during `goliath-export-action-schemas --check`, allowing only explicitly reviewed entries in `schemas/actions/output_schema_exemptions.json`. The check walks nested objects and array items (up to 16 levels): every nested object must set `additionalProperties: false` and every nested string must be bounded. A nested exemption names the exact path (for example `validation.plan_iterations.iterations[]`) and a reason; exempting an action's top level does not open its nested objects.
+- **Runtime database enforcement:** `wf.fn_validate_worker_output_json` validates submitted worker results inside `wf.sp_worker_submit_result`. It recurses through `wf.fn_validate_output_node` into nested objects and array items (types, `enum`, `required`, closed `additionalProperties`, `maxItems`, `maxLength`, `pattern`), reports the failing path (for example `items[1].status`), and refuses documents nested deeper than 32 levels.

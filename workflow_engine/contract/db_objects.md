@@ -123,7 +123,7 @@ Deploy [`../sql/portal_workflow_api.sql`](../sql/portal_workflow_api.sql) (Azure
 | `portal.sp_create_workflow_graph` | Create portal-owned workflow graph; validates actions exist |
 | `portal.sp_create_and_start_instance` | Create instance + `sp_start_workflow_instance`; optional `scope_id` pack check + `study_row_id` link |
 | `portal.sp_link_study_instance` | Attach a run to `cfg.study` |
-| `portal.sp_get/set_study_storage` | Persist published FASTQ/archive endpoints on the study |
+| `portal.sp_get/set_study_storage` | Persist published input-source / sample-destination endpoints on the study |
 | `portal.sp_get/set_study_action_config_overlay` | Next-run `actionConfig` overlay (no mid-run rebake) |
 | `portal.sp_get/set_study_guardrails_editor` | Study overlay grid (`study_action_config_overlay`) |
 | `portal.sp_get/set_site_guardrails_editor` | Site full QC window (`sample_prep_guardrails`) |
@@ -177,28 +177,13 @@ FOREACH continuation is dispatched through `wf.wf_foreach_route_continue`, which
 |--------|---------|
 | `wf.sp_delete_workflow_def` | Remove definition (+ optional instances, through the retention purge `wf.sp_purge_run_history`) |
 
-### 5. Domain (optional, Azure SQL today)
+### 5. Application objects
 
-| Object | Purpose |
-|--------|---------|
-| `dbo.spMapDMP2Genes` | Map DMPs to genes (bisulfite mapper) |
-
-### 6. Workflow action catalog (SamplePrepPipeline)
-
-Registered by DomainProgram deploy ([`sample_prep.program.json`](../domain/fixtures/sample_prep.program.json) via `scripts/deploy_workflow_definitions.sh`). Legacy SQL seed: [`../sql/deprecated/wf_sample_prep_pipeline_seed.sql`](../sql/deprecated/wf_sample_prep_pipeline_seed.sql). Full I/O contract: [`sample_prep_capabilities.md`](sample_prep_capabilities.md).
-
-| action_name | capability |
-|-------------|------------|
-| `sample.download_fastq` | `sample.download-fastq` |
-| `sample.parabricks_fq2bam` | `parabricks.fq2bam` |
-| `sample.delete_fastqs` | `sample.delete-fastqs` |
-| `sample.` `meth` `yl_qc` | `meth` `-qc` |
-| sample fragment QC action (catalog) | fragment QC capability |
-| `sample.` `meth` `yl_extract` | `meth` `-extract` |
-| `sample.delete_bam` | `sample.delete-bam` |
-| `sample.qc_failed` | `sample.mark-failed` |
-
-DataDrivenPipeline actions (`pipeline.centroid`, `pipeline.detector`, …) are registered in [`../sql/wf_data_driven_pipeline_seed.sql`](../sql/wf_data_driven_pipeline_seed.sql).
+Domain stored procedures and workflow action catalogs (for example a sample
+preparation pipeline) belong to the child application that registers them, not
+to this contract. Applications register actions through the
+`goliath.action_catalogs` entry point and deploy their own DomainPrograms; see
+[`../../docs/compatibility-and-inheritance.md`](../../docs/compatibility-and-inheritance.md).
 
 ## Deployment order
 

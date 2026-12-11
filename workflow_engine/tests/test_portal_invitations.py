@@ -282,11 +282,9 @@ def test_admin_precreated_user_first_sign_in_link(invitation_env: dict[str, str]
         ).fetchone()
         assert row is not None
         assert int(row[1]) == user_id
-        audit = conn.execute(
-            "SELECT COUNT(*) FROM portal.external_identity_link_audit WHERE user_id = %s",
-            (user_id,),
-        ).fetchone()
-        assert audit is not None and int(audit[0]) >= 1
+    # The link audit is a ledger the portal role cannot read; check it as the owner.
+    audit = _psql(f"SELECT COUNT(*) FROM portal.external_identity_link_audit WHERE user_id = {user_id}", env)
+    assert int(audit) >= 1
 
 
 def test_wrong_issuer_refused(invitation_env: dict[str, str]) -> None:

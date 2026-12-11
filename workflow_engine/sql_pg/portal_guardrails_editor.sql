@@ -47,27 +47,31 @@ BEGIN
 END;
 $$;
 
+-- The "full published window" is the set of guardrail paths a site must carry.
+-- The application that owns the guardrails registers them (its own seed:
+-- INSERT ... ON CONFLICT DO NOTHING). With nothing registered the site editor
+-- refuses to publish (fail closed), so an upgrade can never silently drop a check.
+CREATE TABLE IF NOT EXISTS portal.guardrail_required_path (
+  path text[] NOT NULL PRIMARY KEY,
+  registered_by text NOT NULL DEFAULT 'application',
+  created_at_utc timestamptz NOT NULL DEFAULT (now()),
+  CONSTRAINT ck_portal_grp_path CHECK (
+    cardinality(path) BETWEEN 1 AND 8
+    AND array_position(path, NULL) IS NULL
+  )
+);
+
 CREATE OR REPLACE FUNCTION portal.fn_jsonb_full_window_ok(p_doc jsonb)
 RETURNS boolean
 LANGUAGE sql
-IMMUTABLE
+STABLE
 AS $$
-  SELECT
-    (p_doc #>> '{alignment_qc,core_guardrails,min_pf_percent}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,min_q30_percent}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,min_mean_quality}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,min_quality_post20}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,max_at_dropout}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,max_gc_dropout}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,median_insert_min_bp}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,median_insert_max_bp}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,max_deamination_qscore}') IS NOT NULL
-    AND (p_doc #>> '{alignment_qc,core_guardrails,min_oxog_qscore}') IS NOT NULL
-    AND (p_doc #>> '{extraction_qc,guardrails,min_cpg_weighted_mean_coverage}') IS NOT NULL
-    AND (p_doc #>> ARRAY['extraction_qc', 'guardrails', 'max_chh_m' || 'ethylation_level']) IS NOT NULL
-    AND (p_doc #>> ARRAY['extraction_qc', 'guardrails', 'max_chg_m' || 'ethylation_level']) IS NOT NULL
-    AND (p_doc #>> '{extraction_qc,guardrails,min_autosomal_coverage_uniformity_ratio}') IS NOT NULL
-    AND (p_doc #>> '{extraction_qc,guardrails,max_discard_fraction}') IS NOT NULL
+  SELECT EXISTS (SELECT 1 FROM portal.guardrail_required_path)
+     AND NOT EXISTS (
+       SELECT 1
+         FROM portal.guardrail_required_path r
+        WHERE (p_doc #>> r.path) IS NULL
+     );
 $$;
 
 CREATE OR REPLACE FUNCTION portal.fn_jsonb_replace_guardrail_keys(p_existing jsonb, p_qc jsonb)
@@ -180,7 +184,7 @@ BEGIN
 
   v_edited := portal.fn_jsonb_guardrail_slice(p_edited_effective);
   IF NOT portal.fn_jsonb_full_window_ok(v_edited) THEN
-    RAISE EXCEPTION 'site guardrails require the full published window';
+    RAISE EXCEPTION 'site guardrails require the full published window (every path in portal.guardrail_required_path; none registered means the owning application has not seeded them)';
   END IF;
 
   v_new := portal.fn_jsonb_replace_guardrail_keys(v_existing, v_edited);

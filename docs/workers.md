@@ -5,7 +5,7 @@ Workers never open the database. They call the REST gateway defined in `contract
 Clusters and workers live in GoliathApp's `wf` schema (`wf.cluster`, `wf.worker`, enrollment, session, and token tables). Child applications do not own these tables. In the Meta model, the only classes related to `platform/Site` are Cluster and Worker; a child-app class such as a lab or organization must not subclass or relate to Site. Operators edit clusters and workers on the portal **Workers and clusters** grid.
 
 
-Default base URL is `GOLIATH_API_BASE`, or `http://localhost:8080/v1`.
+Default base URL is `GOLIATH_API_BASE`, or `https://localhost:8080/v1`. Non-loopback URLs must use `https://`; loopback `http://` is permitted only with `GOLIATH_ALLOW_INSECURE_LOOPBACK_API=1`.
 
 ## Enrollment
 
@@ -43,6 +43,7 @@ Idle workers use the claim loop below as the **safety net**. **Wakes** are hints
 | Submit | `POST /v1/workers/tasks/{id}/submit` | `wf.sp_worker_submit_result` |
 | Heartbeat | `POST /v1/workers/tasks/{id}/heartbeat` | `wf.sp_worker_heartbeat` |
 | Fail | `POST /v1/workers/tasks/{id}/fail` | `wf.sp_worker_fail_task` (HTTP 204) |
+| Storage audit | `POST /v1/workers/storage/audit` | `wf.sp_worker_record_storage_access` (`portal.storage_access_audit`) |
 
 Request JSON always includes `worker_id` and `worker_token`. Claim accepts optional `capability` and `max_lease_seconds` (default 300, or `WORKER_LEASE_SECONDS` on the client). Submit sends `result_code` and optional `output_json`.
 
@@ -58,12 +59,13 @@ The request's `capability` field narrows inside that set. It cannot add a capabi
 
 While `desired_state` is `DRAINING` or `STOPPING`, the response has `has_task` false and `command` `DRAIN` or `STOP`. Heartbeat returns the same control fields (`rows_updated`, `desired_state`, `command`). An empty poll may omit `has_task` or send a null `node_execution_id`; the client treats that as idle.
 
-Optional checks, off unless the environment flag is set:
+Security defaults and checks on the gateway:
 
-- `GATEWAY_WORKER_IP_BIND` — client IP must fall in the cluster `allowed_source_cidrs` when that list is non-empty.
-- `GATEWAY_REQUIRE_ARC_ATTEST` — `X-Arc-Resource-Id` must equal the cluster `arc_resource_id` when one is stored. The client sends the header from `ARC_RESOURCE_ID` or from `GOLIATH_ARC_ENV` (default `/etc/goliath/arc.env`).
+- `GATEWAY_WORKER_IP_BIND` — enabled by default (`true`); client IP must fall in the cluster `allowed_source_cidrs` unless the cluster has an audited `ip_bind_opt_out`, failing closed (`403`) if metadata or CIDRs are missing or empty.
+- `GATEWAY_REQUIRE_ARC_ATTEST` — `X-Arc-Resource-Id` must equal the cluster `arc_resource_id`, enabled automatically when `cluster.attestation_kind = 'azure_arc'` and failing closed (`403`) if cluster metadata or `arc_resource_id` is missing or empty. The client sends the header from `ARC_RESOURCE_ID` or from `GOLIATH_ARC_ENV` (default `/etc/goliath/arc.env`).
+- Single-use expiring enrollments (`wf.worker_enrollment.expires_at_utc`), catalog error codes (`wf.error_code_catalog`), closed output schema checks on `sp_worker_submit_result`, and sanitized gateway HTTP responses with `correlation_id`. See [backup and restore runbook](security/backup-and-restore-runbook.md) for worker key rotation.
 
-`GATEWAY_REQUIRE_ENTRA` is read into the auth config and does not gate worker routes. Workers authenticate with `worker_token`.
+`GATEWAY_REQUIRE_ENTRA` is no longer accepted on the worker-only gateway; setting it raises `GatewayConfigError` at startup. Workers authenticate with `worker_token`.
 
 `WorkflowRestClient` also defines `create_workflow_instance`, `get_workflow_instance`, and `list_actions`. The gateway routes in this tree do not implement those paths.
 

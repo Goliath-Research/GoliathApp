@@ -72,4 +72,4 @@ class JsonPathStringOutput(StringValueOutput):
 
 
 class FsStatOutput(BoolValueOutput):
-    detail: Optional[str] = None
+    detail: Optional[str] = Field(default=None, max_length=256)

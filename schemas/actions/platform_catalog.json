@@ -883,7 +883,7 @@
           "schema_version": "1"
         },
         "output": {
-          "content_hash": "c6f08b9e761214dd0a9cd1b341e99e272b906b1286850bf16280f061be4294cc",
+          "content_hash": "18725a7a4e1893dfa4ee522c9787d63e6c7d1dfefd6e6bfcb25fba2b85a0bec3",
           "schema_id": "goliath.actions/engine/workflow.fs_stat/output/1",
           "schema_json": {
             "additionalProperties": false,
@@ -891,6 +891,7 @@
               "detail": {
                 "anyOf": [
                   {
+                    "maxLength": 256,
                     "type": "string"
                   },
                   {

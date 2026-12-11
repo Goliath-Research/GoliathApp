@@ -54,10 +54,6 @@ def _workflow_run() -> str:
     script = shutil.which("goliath-workflow-run")
     if script:
         return script
-    legacy = "meth" + "yl-workflow-run"
-    script = shutil.which(legacy)
-    if script:
-        return script
     assert False, "goliath-workflow-run is not on PATH; install workflow_engine"
 
 
