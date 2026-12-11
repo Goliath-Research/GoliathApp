@@ -100,13 +100,14 @@ class _FakeBao:
         self.calls: list[tuple[str, str, Optional[dict[str, Any]], dict[str, str]]] = []
         self.version = 1
         self.forbid_once = False
+        self.login_ttl = 3600
 
     def __call__(self, method: str, url: str, body: Optional[bytes], headers: dict[str, str]) -> tuple[int, bytes]:
         payload: dict[str, Any] = json.loads(body) if body else {}
         path = url.split("/v1/", 1)[1]
         self.calls.append((method, path, payload, headers))
         if path == "auth/approle/login":
-            return 200, json.dumps({"auth": {"client_token": "tok-1", "lease_duration": 3600}}).encode()
+            return 200, json.dumps({"auth": {"client_token": "tok-1", "lease_duration": self.login_ttl}}).encode()
         if self.forbid_once:
             self.forbid_once = False
             return 403, json.dumps({"errors": ["permission denied"]}).encode()
@@ -161,6 +162,18 @@ def test_secret_provider_refs_and_db_credentials(tmp_path: Path) -> None:
     for bad in ("sys/leases/lookup", "goliath-kv/data/../x", "transit/keys/goliath-kek", "kv:"):
         with pytest.raises(SecretProviderError):
             sp.issue_secret(bad)
+
+
+def test_db_credential_is_issued_on_a_fresh_login_and_capped_by_the_token(tmp_path: Path) -> None:
+    # The login is a child lease of the AppRole token; OpenBao drops it with the token.
+    fake = _FakeBao()
+    sp = OpenBaoSecretProvider(_client(tmp_path, fake))
+    sp.issue_database_credential("goliath-gateway")
+    sp.issue_database_credential("goliath-gateway")
+    assert sum(1 for c in fake.calls if c[1] == "auth/approle/login") == 2
+    fake.login_ttl = 120
+    cred = sp.issue_database_credential("goliath-portal")
+    assert 0 < cred.lease_duration_seconds <= 120
 
 
 def test_local_secret_provider_versions_and_cas(tmp_path: Path) -> None:

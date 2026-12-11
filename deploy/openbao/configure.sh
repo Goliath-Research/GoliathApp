@@ -11,6 +11,10 @@
 #   GOLIATH_PG_ISSUER_USER          login OpenBao uses to create short-lived roles
 #   GOLIATH_PG_ISSUER_PASSWORD_FILE its password (rotated away with GOLIATH_PG_ROTATE_ROOT=1)
 #   GOLIATH_PG_ISSUER_SSLROOTCERT   CA file for verify-full
+#   GOLIATH_PG_PASSWORD_AUTHENTICATION  how OpenBao sends passwords to PostgreSQL:
+#                                   scram-sha-256 (pre-hashed, the default) or password
+#                                   (plaintext over TLS). Neon (*.neon.tech) only accepts
+#                                   password, so that is the default for Neon hosts.
 #   GOLIATH_DB_LOGIN_TTL            default 1h; GOLIATH_DB_LOGIN_MAX_TTL default 4h
 set -euo pipefail
 
@@ -22,12 +26,17 @@ BAO_TOKEN="$(cat "$BAO_TOKEN_FILE")"
 export BAO_ADDR BAO_TOKEN
 [ -n "${BAO_CACERT:-}" ] && export BAO_CACERT
 
-mounted() { bao read -format=json sys/mounts 2>/dev/null | grep -q "\"$1/\""; }
-auth_enabled() { bao auth list -format=json | grep -q "\"$1/\""; }
+# Capture the JSON before matching: with `set -o pipefail`, `bao ... | grep -q` fails
+# with SIGPIPE when grep exits before bao has written a large listing, so an existing
+# mount looked missing and re-runs tried to enable it again.
+has_key() { grep -F -- "\"$2/\"" <<<"$1" >/dev/null; }
+mounted() { local doc; doc="$(bao read -format=json sys/mounts)" && has_key "$doc" "$1"; }
+auth_enabled() { local doc; doc="$(bao auth list -format=json)" && has_key "$doc" "$1"; }
 
 # Audit devices are declared in the server configuration (openbao.hcl); OpenBao 2.x
 # refuses to enable them through the API.
-if ! bao read -format=json sys/audit 2>/dev/null | grep -q '"type": *"file"'; then
+audit_doc="$(bao read -format=json sys/audit 2>/dev/null || true)"
+if ! grep -E '"type": *"file"' <<<"$audit_doc" >/dev/null; then
   echo "warning: no file audit device is configured (see deploy/openbao/openbao.hcl)" >&2
 fi
 
@@ -55,6 +64,15 @@ done
 
 if [ -n "${GOLIATH_PG_ISSUER_HOST:-}" ]; then
   : "${GOLIATH_PG_ISSUER_USER:?}" "${GOLIATH_PG_ISSUER_PASSWORD_FILE:?}" "${GOLIATH_PG_ISSUER_DB:?}"
+  case "$GOLIATH_PG_ISSUER_HOST" in
+    *.neon.tech) pw_auth_default=password ;;
+    *) pw_auth_default=scram-sha-256 ;;
+  esac
+  pw_auth="${GOLIATH_PG_PASSWORD_AUTHENTICATION:-$pw_auth_default}"
+  case "$pw_auth" in
+    password|scram-sha-256) ;;
+    *) echo "GOLIATH_PG_PASSWORD_AUTHENTICATION must be password or scram-sha-256" >&2; exit 2 ;;
+  esac
   mounted database || bao secrets enable -path=database database >/dev/null
   url="postgresql://{{username}}:{{password}}@${GOLIATH_PG_ISSUER_HOST}:${GOLIATH_PG_ISSUER_PORT:-5432}/${GOLIATH_PG_ISSUER_DB}?sslmode=verify-full"
   if [ -n "${GOLIATH_PG_ISSUER_SSLROOTCERT:-}" ]; then
@@ -65,7 +83,7 @@ if [ -n "${GOLIATH_PG_ISSUER_HOST:-}" ]; then
     connection_url="$url" \
     username="$GOLIATH_PG_ISSUER_USER" \
     password=@"$GOLIATH_PG_ISSUER_PASSWORD_FILE" \
-    password_authentication=scram-sha-256 \
+    password_authentication="$pw_auth" \
     allowed_roles="goliath-gateway,goliath-portal" >/dev/null
   for app in gateway portal; do
     bao write "database/roles/goliath-$app" \

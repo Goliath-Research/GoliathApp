@@ -32,3 +32,76 @@ def test_systemd_unit_grants_no_mlock_capability() -> None:
     assert "CAP_IPC_LOCK" not in unit
     assert "LimitMEMLOCK" not in unit
     assert re.search(r"^NoNewPrivileges=yes$", unit, re.M)
+
+
+# --- configure.sh against a fake `bao` CLI (no server needed) ---------------------------
+
+_FAKE_BAO = r"""#!/usr/bin/env bash
+# Logs every call; answers listings with large JSON so a reader that stops early
+# (grep -q) would hit SIGPIPE under `set -o pipefail`.
+echo "$*" >> "$FAKE_BAO_LOG"
+pad() { python3 -c 'import json,sys; print(json.dumps({"data": {k + "/": {"type": "t"} for k in sys.argv[1:]}, "pad": [str(i) for i in range(100000)]}, indent=2))' "$@"; }
+case "$*" in
+  "read -format=json sys/mounts") pad sys cubbyhole identity transit goliath-kv database; exit $? ;;
+  "auth list -format=json") pad token approle; exit $? ;;
+  "read -format=json sys/audit") echo '{"goliath-file/": {"type": "file"}}' ;;
+esac
+exit 0
+"""
+
+
+def _run_configure(tmp_path: Path, **env_over: str) -> list[str]:
+    import os
+    import subprocess
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    fake = bindir / "bao"
+    fake.write_text(_FAKE_BAO, encoding="utf-8")
+    fake.chmod(0o755)
+    token = tmp_path / "token"
+    token.write_text("not-a-real-token", encoding="utf-8")
+    pw = tmp_path / "issuer.pw"
+    pw.write_text("not-a-real-password", encoding="utf-8")
+    log = tmp_path / "bao.log"
+    log.write_text("", encoding="utf-8")
+    env = {
+        "PATH": f"{bindir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "BAO_ADDR": "https://vault.example:8200",
+        "BAO_TOKEN_FILE": str(token),
+        "FAKE_BAO_LOG": str(log),
+        "GOLIATH_PG_ISSUER_USER": "goliath_openbao",
+        "GOLIATH_PG_ISSUER_PASSWORD_FILE": str(pw),
+        "GOLIATH_PG_ISSUER_DB": "GoliathApp",
+        **env_over,
+    }
+    proc = subprocess.run(["bash", str(DEPLOY / "configure.sh")], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    return log.read_text(encoding="utf-8").splitlines()
+
+
+def test_configure_rerun_skips_existing_mounts_and_auth(tmp_path: Path) -> None:
+    calls = _run_configure(tmp_path, GOLIATH_PG_ISSUER_HOST="db.internal.example")
+    assert not [c for c in calls if c.startswith(("secrets enable", "auth enable"))], calls
+    assert any(c.startswith("write database/config/goliath-postgres") for c in calls)
+
+
+def test_configure_password_authentication_defaults(tmp_path: Path) -> None:
+    def pw_auth(calls: list[str]) -> str:
+        cfg = next(c for c in calls if c.startswith("write database/config/goliath-postgres"))
+        return re.search(r"password_authentication=(\S+)", cfg).group(1)  # type: ignore[union-attr]
+
+    assert pw_auth(_run_configure(tmp_path, GOLIATH_PG_ISSUER_HOST="db.internal.example")) == "scram-sha-256"
+    # Neon rejects pre-hashed passwords ("Neon only supports being given plaintext passwords").
+    neon = "ep-example-123.us-east-2.aws.neon.tech"
+    assert pw_auth(_run_configure(tmp_path, GOLIATH_PG_ISSUER_HOST=neon)) == "password"
+    assert pw_auth(_run_configure(tmp_path, GOLIATH_PG_ISSUER_HOST="db.internal.example",
+                                  GOLIATH_PG_PASSWORD_AUTHENTICATION="password")) == "password"
+
+
+def test_configure_rejects_unknown_password_authentication(tmp_path: Path) -> None:
+    import pytest
+
+    with pytest.raises(AssertionError, match="must be password or scram-sha-256"):
+        _run_configure(tmp_path, GOLIATH_PG_ISSUER_HOST="db.internal.example",
+                       GOLIATH_PG_PASSWORD_AUTHENTICATION="md5")
