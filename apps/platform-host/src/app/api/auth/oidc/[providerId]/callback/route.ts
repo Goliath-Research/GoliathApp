@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { headers } from "next/headers";
-import { getAuthProvider } from "@/server/auth/registry";
+import { getAuthProvider, listAllowedRedirectOrigins } from "@/server/auth/registry";
 import { exchangeOidcCallback } from "@/server/auth/oidc";
 import {
   clearOidcTransactionCookie,
@@ -16,7 +16,7 @@ import {
 } from "@/server/portal/bridge";
 import { evaluateOidcAssurancePolicy } from "@/server/auth/assurance";
 import { buildSessionSetCookie, SESSION_COOKIE_NAME } from "@/server/session/cookies";
-import { oidcCallbackUrl, requestOriginFromRequest } from "@/server/http/request-origin";
+import { allowlistedOriginFromRequest, oidcCallbackUrl } from "@/server/http/request-origin";
 
 function readCookieValue(header: string | null, name: string): string | null {
   if (!header) return null;
@@ -34,16 +34,17 @@ export async function GET(
   context: { params: Promise<{ providerId: string }> },
 ) {
   const { providerId } = await context.params;
-  const origin = requestOriginFromRequest(request);
   const cfg = getAuthProvider(providerId);
   if (!cfg || cfg.method !== "oidc_authorization_code") {
+    const origin = allowlistedOriginFromRequest(request, listAllowedRedirectOrigins());
     return NextResponse.redirect(new URL("/login?error=provider", origin));
   }
+  const origin = allowlistedOriginFromRequest(request, cfg.allowedOrigins ?? []);
   if (!isPortalBridgeConfigured()) {
     return NextResponse.redirect(new URL("/login?error=bridge", origin));
   }
 
-  const url = oidcCallbackUrl(request, providerId);
+  const url = oidcCallbackUrl(request, origin, providerId);
   const hdrs = await headers();
   const rawCookieHeader = hdrs.get("cookie");
   const tx = parseOidcTransactionCookie(rawCookieHeader);
