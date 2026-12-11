@@ -102,6 +102,8 @@ BEGIN
 END $$;
 
 REVOKE EXECUTE ON FUNCTION portal.sp_platform_god_architect_class_acl_sync() FROM PUBLIC, goliath_portal;
+REVOKE EXECUTE ON FUNCTION portal.sp_security_meta_grant_god_architect_to_user(integer)
+  FROM PUBLIC, goliath_portal, goliath_gateway;
 
 -- Phase 1 internal security/audit helpers: callable only by SECURITY DEFINER session procs or schema owner.
 DO $$
