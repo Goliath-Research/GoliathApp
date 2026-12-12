@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS portal.storage_object_data_key (
   storage_endpoint_name text NOT NULL,
   bucket_or_container text NOT NULL,
   object_key text NOT NULL,
-  workflow_instance_id bigint NULL REFERENCES wf.workflow_instance (id),
+  workflow_instance_id bigint NULL REFERENCES wf.workflow_instance (id) ON DELETE SET NULL,
   study_row_id bigint NULL,
   site_id bigint NULL,
   created_by_actor_kind text NOT NULL DEFAULT 'portal',
@@ -125,6 +125,41 @@ CREATE TABLE IF NOT EXISTS portal.storage_object_data_key (
   CONSTRAINT "CK_portal_storage_object_data_key_actor"
     CHECK (created_by_actor_kind IN ('portal', 'worker'))
 );
+
+DO $storage_object_data_key_fk_upgrade$
+DECLARE
+  v_conname text;
+BEGIN
+  FOR v_conname IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'portal.storage_object_data_key'::regclass
+      AND contype = 'f'
+      AND confrelid = 'wf.workflow_instance'::regclass
+      AND confdeltype <> 'n'
+  LOOP
+    EXECUTE format(
+      'ALTER TABLE portal.storage_object_data_key DROP CONSTRAINT %I',
+      v_conname
+    );
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'portal.storage_object_data_key'::regclass
+      AND contype = 'f'
+      AND confrelid = 'wf.workflow_instance'::regclass
+      AND confdeltype = 'n'
+  ) THEN
+    ALTER TABLE portal.storage_object_data_key
+      ADD CONSTRAINT storage_object_data_key_workflow_instance_id_fkey
+      FOREIGN KEY (workflow_instance_id)
+      REFERENCES wf.workflow_instance (id)
+      ON DELETE SET NULL;
+  END IF;
+END
+$storage_object_data_key_fk_upgrade$;
 
 CREATE INDEX IF NOT EXISTS "IX_portal_storage_object_data_key_scope"
   ON portal.storage_object_data_key (storage_endpoint_name, object_key);
