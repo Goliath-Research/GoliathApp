@@ -447,7 +447,7 @@ def test_g1_restricted_meta_fields_live_encrypt_decrypt_and_fail_closed(
             conn,
             admin_tok,
             obj_id,
-            {"NationalId": "111-22-3333"},
+            {"Label": "Subject One", "NationalId": "111-22-3333"},
             key_provider=provider,
             subject_ref=subject_ref,
         )
@@ -463,6 +463,7 @@ def test_g1_restricted_meta_fields_live_encrypt_decrypt_and_fail_closed(
         report = rotate_kek_and_rewrap(conn, admin_tok, provider, aad_for=str.encode)
         assert report.active_version == "v2"
         got_after_rot = meta_obj_get_decrypted(conn, admin_tok, obj_id, key_provider=provider)
+        assert got_after_rot["document"]["Label"] == "Subject One"
         assert got_after_rot["document"]["NationalId"] == "111-22-3333"
 
         # 6. KeyProvider failure fails closed on authorized read (unconfigured env -> KeyProviderSecurityError).
