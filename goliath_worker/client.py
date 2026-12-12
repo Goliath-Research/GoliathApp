@@ -518,3 +518,52 @@ class WorkflowRestClient:
                 "node_execution_id": node_execution_id,
             },
         )
+
+    def issue_storage_data_key(
+        self,
+        worker_id: int,
+        worker_token: str,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+        subject_ref: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """POST /v1/workers/storage/data-keys/issue — issue a lease-bound ``storage_object`` DEK (G3)."""
+        self._ensure_worker_session(worker_token)
+        if not self._session_token:
+            raise RuntimeError("worker session not open; call enroll or open_session")
+        body: Dict[str, Any] = {
+            "worker_id": worker_id,
+            "storage_endpoint_name": storage_endpoint_name,
+            "object_key": object_key,
+            "node_execution_id": node_execution_id,
+        }
+        if subject_ref is not None:
+            body["subject_ref"] = subject_ref
+        return self._post_json("/workers/storage/data-keys/issue", body)
+
+    def release_storage_data_key(
+        self,
+        worker_id: int,
+        worker_token: str,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+    ) -> Dict[str, Any]:
+        """POST /v1/workers/storage/data-keys/release — release a lease-bound ``storage_object`` DEK (G3)."""
+        self._ensure_worker_session(worker_token)
+        if not self._session_token:
+            raise RuntimeError("worker session not open; call enroll or open_session")
+        return self._post_json(
+            "/workers/storage/data-keys/release",
+            {
+                "worker_id": worker_id,
+                "data_key_id": data_key_id,
+                "storage_endpoint_name": storage_endpoint_name,
+                "object_key": object_key,
+                "node_execution_id": node_execution_id,
+            },
+        )

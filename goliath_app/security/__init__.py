@@ -27,6 +27,17 @@ from .meta_fields import (
     meta_obj_insert_encrypted,
     meta_obj_update_encrypted,
 )
+from .storage_object_keys import (
+    STORAGE_OBJECT_ENVELOPE_ALG,
+    STORAGE_OBJECT_ENVELOPE_VERSION,
+    STORAGE_OBJECT_KEY_PURPOSE,
+    decrypt_storage_object_bytes,
+    encrypt_storage_object_bytes,
+    storage_object_aad,
+    storage_object_key_issue,
+    storage_object_key_release,
+    validate_storage_object_key,
+)
 from .providers import (
     DEFAULT_PROVIDER_KIND,
     DatabaseCredential,
@@ -80,4 +91,13 @@ __all__ = [
     "meta_obj_get_decrypted",
     "meta_obj_insert_encrypted",
     "meta_obj_update_encrypted",
+    "STORAGE_OBJECT_ENVELOPE_ALG",
+    "STORAGE_OBJECT_ENVELOPE_VERSION",
+    "STORAGE_OBJECT_KEY_PURPOSE",
+    "decrypt_storage_object_bytes",
+    "encrypt_storage_object_bytes",
+    "storage_object_aad",
+    "storage_object_key_issue",
+    "storage_object_key_release",
+    "validate_storage_object_key",
 ]

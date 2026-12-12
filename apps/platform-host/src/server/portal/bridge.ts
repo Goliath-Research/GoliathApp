@@ -8,6 +8,10 @@ import {
   type DataKeyRecord,
   type RegisterDataKeyInput,
 } from "../crypto/meta-restricted-fields";
+import {
+  issueStorageObjectDataKey,
+  releaseStorageObjectDataKey,
+} from "../crypto/storage-object-keys";
 import { getPortalPoolManager } from "../db/runtime";
 import { isAnyProductBridgeConfigured } from "../product/portal-db";
 import { getRequestProductDefinition } from "../product/request-product";
@@ -1999,6 +2003,92 @@ export async function portalSessionSecurity(
             [sessionToken, String(body.dataKeyId ?? ""), String(body.reason ?? "manual key destruction")],
           );
           return { destroyed: Boolean(result.rows[0]?.destroyed) };
+        }
+        case "storage_data_key.issue": {
+          const storageEndpointName = String(body.storageEndpointName ?? "");
+          const objectKey = String(body.objectKey ?? "");
+          const subjectRef = body.subjectRef != null ? String(body.subjectRef) : null;
+          const correlationId = body.correlationId != null ? String(body.correlationId) : null;
+          const issued = await issueStorageObjectDataKey({
+            storageEndpointName,
+            objectKey,
+            subjectRef,
+            correlationId,
+            registerStorageDataKey: async (input) => {
+              const result = await client.query(
+                `SELECT data_key_id, storage_endpoint_name, bucket_or_container, object_key,
+                        subject_ref, status, audit_id, created_at_utc
+                 FROM portal.sp_session_storage_data_key_register($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                [
+                  sessionToken,
+                  input.dataKeyId,
+                  input.storageEndpointName,
+                  input.objectKey,
+                  input.subjectRef,
+                  input.providerKind,
+                  input.providerRef,
+                  input.kekVersion,
+                  input.wrappedKeyB64,
+                  input.correlationId,
+                ],
+              );
+              const row = result.rows[0];
+              if (!row) {
+                throw new Error("sp_session_storage_data_key_register returned no row");
+              }
+              return {
+                dataKeyId: String(row.data_key_id),
+                storageEndpointName: String(row.storage_endpoint_name),
+                bucketOrContainer: String(row.bucket_or_container),
+                objectKey: String(row.object_key),
+                subjectRef: row.subject_ref != null ? String(row.subject_ref) : null,
+                status: String(row.status),
+                auditId: Number(row.audit_id),
+                createdAtUtc: String(row.created_at_utc),
+              };
+            },
+          });
+          return { dataKey: issued };
+        }
+        case "storage_data_key.release": {
+          const dataKeyId = String(body.dataKeyId ?? "");
+          const storageEndpointName = String(body.storageEndpointName ?? "");
+          const objectKey = String(body.objectKey ?? "");
+          const correlationId = body.correlationId != null ? String(body.correlationId) : null;
+          const released = await releaseStorageObjectDataKey({
+            dataKeyId,
+            storageEndpointName,
+            objectKey,
+            correlationId,
+            releaseStorageDataKey: async () => {
+              const result = await client.query(
+                `SELECT data_key_id, storage_endpoint_name, bucket_or_container, object_key,
+                        subject_ref, provider_kind, provider_ref, kek_version, wrapped_key_b64,
+                        status, audit_id, recorded_at_utc
+                 FROM portal.sp_session_storage_data_key_release($1, $2, $3, $4, $5)`,
+                [sessionToken, dataKeyId, storageEndpointName, objectKey, correlationId],
+              );
+              const row = result.rows[0];
+              if (!row) {
+                return null;
+              }
+              return {
+                dataKeyId: String(row.data_key_id),
+                storageEndpointName: String(row.storage_endpoint_name),
+                bucketOrContainer: String(row.bucket_or_container),
+                objectKey: String(row.object_key),
+                subjectRef: row.subject_ref != null ? String(row.subject_ref) : null,
+                providerKind: String(row.provider_kind),
+                providerRef: String(row.provider_ref),
+                kekVersion: String(row.kek_version),
+                wrappedKeyB64: row.wrapped_key_b64 != null ? String(row.wrapped_key_b64) : null,
+                status: String(row.status),
+                auditId: Number(row.audit_id),
+                recordedAtUtc: String(row.recorded_at_utc),
+              };
+            },
+          });
+          return { dataKey: released };
         }
         case "credential.rotate": {
           const result = await client.query(

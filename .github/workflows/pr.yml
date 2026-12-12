@@ -187,6 +187,7 @@ jobs:
             workflow_engine/tests/test_database_environment_flag.py \
             workflow_engine/tests/test_storage_credential_encryption.py \
             workflow_engine/tests/test_meta_restricted_fields_unit.py \
+            workflow_engine/tests/test_storage_object_data_keys_unit.py \
             workflow_engine/tests/test_platform_phase2_data_protection.py \
             workflow_engine/tests/test_worker_hardening_phase3.py \
             workflow_engine/tests/test_platform_phase3_4_hardening.py \

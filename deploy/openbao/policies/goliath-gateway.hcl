@@ -29,6 +29,19 @@ path "goliath-kv/data/goliath/shared/storage/myqnapcloud-one/*" {
 # Dynamic storage engines (for example aws/creds/<role>) are granted per deployment:
 # add one path block per engine role the gateway may issue to workers.
 
+# G3: storage_object data-key wrapping and lease-bound unwrapping via OpenBao Transit.
+path "transit/encrypt/goliath-kek" {
+  capabilities = ["update"]
+}
+
+path "transit/decrypt/goliath-kek" {
+  capabilities = ["update"]
+}
+
+path "transit/keys/goliath-kek" {
+  capabilities = ["read"]
+}
+
 path "sys/leases/renew" {
   capabilities = ["update"]
 }

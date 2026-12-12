@@ -227,7 +227,7 @@ verify-anchors` (read-only `goliath-anchor-verifier`) reports `MATCH`, `TAMPERED
 `ANCHOR_ROW_MISMATCH` or `ANCHOR_INVALID`. Schedule both daily and alert on anything
 other than `MATCH`.
 
-## 7. Storage credentials
+## 7. Storage credentials and `storage_object` data keys (`G2` / `G3`)
 
 A storage credential with `auth_mode = 'vault_ref'` keeps only a `secretRef`
 (`kv:<path>` or `<mount>/creds/<role>`). Workers call
@@ -236,6 +236,30 @@ writes a `credential_issue` row to `portal.storage_access_audit` first, then ask
 vault; a vault failure is recorded as `outcome = 'error'`.
 `portal.fn_storage_credential_reconciliation(since)` lists accesses without an
 issuance, accesses before issuance, and issuances never used.
+
+For client-side encrypted storage objects (`G3`), `portal.data_key` supports
+`purpose = 'storage_object'` paired with a scope-binding row in
+`portal.storage_object_data_key` (`storage_endpoint_name`, `bucket_or_container`,
+`object_key`, and optional `workflow_instance_id` / `study_row_id` / `site_id`).
+DEKs are wrapped by the configured `KeyProvider` (OpenBao Transit, using `data_key_id`
+as wrapping associated data so `goliath-vault rotate-kek` re-wraps them alongside
+`meta_field` keys) and object payloads are encrypted with AES-256-GCM bound to AAD
+`storage_object:<storage_endpoint_name>:<object_key>`:
+
+- **Workers** call `POST /v1/workers/storage/data-keys/issue` and
+  `POST /v1/workers/storage/data-keys/release` (`wf.sp_worker_storage_data_key_*`).
+  The gateway enforces an active, non-expired task lease, G2 endpoint authorization,
+  endpoint prefix/object-key validation, workflow/study/site scope binding, and
+  non-shredded status before unwrapping via Transit (requiring `transit/{encrypt,decrypt,keys}/goliath-kek`
+  in `deploy/openbao/policies/goliath-gateway.hcl`). Denied or expired-lease calls
+  fail closed (HTTP `403` / `404` / `410` `DATA_KEY_DESTROYED`) and append
+  `data_key_issue` / `data_key_release` rows to `portal.storage_access_audit`.
+- **Portal sessions** issue and release `storage_object` keys through
+  `portal.sp_session_storage_data_key_{register,release}` (`storage_data_key.{issue,release}`
+  in `platform-host` and `storage_object_key_{issue,release}` / `PortalClient.storage_object_key_*`
+  in Python); release requires `meta.restricted.read` or `platform.security.admin`
+  and fails closed on scope mismatch or shredded keys (`ShredSubject` destroys
+  `storage_object` keys for the matching `subject_ref`).
 
 ## 8. Backups and restore
 

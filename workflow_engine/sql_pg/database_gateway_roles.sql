@@ -159,6 +159,17 @@ REVOKE EXECUTE ON FUNCTION wf.fn_jsonb_references_storage_endpoint(jsonb, text, 
 REVOKE EXECUTE ON FUNCTION wf.sp_worker_storage_credential_issue(bigint, text, text, text, text, bigint, text, text, text) FROM PUBLIC, goliath_portal;
 GRANT EXECUTE ON FUNCTION wf.sp_worker_storage_credential_issue(bigint, text, text, text, text, bigint, text, text, text) TO goliath_gateway;
 
+-- G3: storage_object data-key table is owner-only; worker key issuance/release is gateway-only.
+REVOKE ALL ON TABLE portal.storage_object_data_key FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_authorize(bigint, text, text, text, text, text, bigint) FROM PUBLIC, goliath_portal;
+GRANT EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_authorize(bigint, text, text, text, text, text, bigint) TO goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_issue(bigint, text, text, text, text, text, text, text, text, text, text, text, bigint, text) FROM PUBLIC, goliath_portal;
+GRANT EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_issue(bigint, text, text, text, text, text, text, text, text, text, text, text, bigint, text) TO goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_release(bigint, text, text, text, text, text, text, bigint, text) FROM PUBLIC, goliath_portal;
+GRANT EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_release(bigint, text, text, text, text, text, text, bigint, text) TO goliath_gateway;
+REVOKE EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_audit_event(bigint, text, text, text, text, text, text, text, text, text, bigint) FROM PUBLIC, goliath_portal;
+GRANT EXECUTE ON FUNCTION wf.sp_worker_storage_data_key_audit_event(bigint, text, text, text, text, text, text, text, text, text, bigint) TO goliath_gateway;
+
 REVOKE ALL ON ALL TABLES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA inv FROM PUBLIC, goliath_portal;
 

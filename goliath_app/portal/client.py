@@ -23,6 +23,10 @@ from goliath_app.security.meta_fields import (
     meta_obj_insert_encrypted,
     meta_obj_update_encrypted,
 )
+from goliath_app.security.storage_object_keys import (
+    storage_object_key_issue,
+    storage_object_key_release,
+)
 from goliath_app.semantic.filters import FilterTemplate
 from goliath_app.semantic.models import FilterOrganizationsParams, ListOrganizationsParams, OrganizationRow
 
@@ -287,6 +291,54 @@ class PortalClient:
                     session_token,
                     obj_id,
                     key_provider=key_provider,
+                )
+            except psycopg.Error as exc:
+                raise _semantic_error_from(exc) from exc
+
+    def storage_object_key_issue(
+        self,
+        session_token: str,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        subject_ref: Optional[str] = None,
+        key_provider: Optional[KeyProvider] = None,
+        correlation_id: Optional[str] = None,
+    ) -> dict[str, object]:
+        with self._connect() as conn:
+            try:
+                return storage_object_key_issue(
+                    conn,
+                    session_token,
+                    storage_endpoint_name=storage_endpoint_name,
+                    object_key=object_key,
+                    subject_ref=subject_ref,
+                    key_provider=key_provider,
+                    correlation_id=correlation_id,
+                )
+            except psycopg.Error as exc:
+                raise _semantic_error_from(exc) from exc
+
+    def storage_object_key_release(
+        self,
+        session_token: str,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        key_provider: Optional[KeyProvider] = None,
+        correlation_id: Optional[str] = None,
+    ) -> dict[str, object]:
+        with self._connect() as conn:
+            try:
+                return storage_object_key_release(
+                    conn,
+                    session_token,
+                    data_key_id=data_key_id,
+                    storage_endpoint_name=storage_endpoint_name,
+                    object_key=object_key,
+                    key_provider=key_provider,
+                    correlation_id=correlation_id,
                 )
             except psycopg.Error as exc:
                 raise _semantic_error_from(exc) from exc
