@@ -1,6 +1,7 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
+import { KeyProviderSecurityError } from "../crypto/key-provider";
 import {
   PortalBridgeMisconfiguredError,
   PortalForbiddenError,
@@ -45,6 +46,10 @@ export function mapPortalError(err: unknown) {
   }
   if (err instanceof PortalMetaConflictError) {
     return jsonError(409, err.message);
+  }
+  if (err instanceof KeyProviderSecurityError) {
+    logPortalBridgeError("portal crypto key provider", err);
+    return jsonError(503, "field encryption key provider unavailable");
   }
   if (err instanceof Error && err.message && !err.message.includes("internal error")) {
     const friendly = portalBridgeErrorMessage(err);

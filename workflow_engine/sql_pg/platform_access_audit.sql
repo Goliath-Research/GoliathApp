@@ -263,7 +263,15 @@ BEGIN
   JOIN "Meta"."Classes" c ON c."ID" = o."ClassID"
   WHERE o."ID" = p_obj_id;
 
-  IF v_class_id IS NOT NULL AND portal.fn_class_audits_reads(v_class_id) THEN
+  IF v_class_id IS NOT NULL AND (
+    portal.fn_class_audits_reads(v_class_id)
+    OR EXISTS (
+      SELECT 1
+      FROM "Meta"."VClassFieldsResolved" fr
+      WHERE fr."ClassID" = v_class_id
+        AND fr."Sensitivity" = 'restricted'
+    )
+  ) THEN
     PERFORM portal.fn_access_audit_append(
       v_ctx.user_id,
       v_ctx.session_id,
@@ -464,7 +472,15 @@ BEGIN
     LIMIT 1;
   END IF;
 
-  IF v_class_id IS NOT NULL AND portal.fn_class_audits_reads(v_class_id) THEN
+  IF v_class_id IS NOT NULL AND (
+    portal.fn_class_audits_reads(v_class_id)
+    OR EXISTS (
+      SELECT 1
+      FROM "Meta"."VClassFieldsResolved" fr
+      WHERE fr."ClassID" = v_class_id
+        AND fr."Sensitivity" = 'restricted'
+    )
+  ) THEN
     PERFORM portal.fn_access_audit_append(
       v_ctx.user_id,
       v_ctx.session_id,

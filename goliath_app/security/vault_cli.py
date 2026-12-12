@@ -70,8 +70,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     with _connect() as conn:
         if args.command == "rotate-kek":
             report = rotate_kek_and_rewrap(
-                conn, _token(args.session_token_file), key_provider_from_env(),
-                rotate=not args.no_rotate, retire_old_versions=args.retire_old_versions,
+                conn,
+                _token(args.session_token_file),
+                key_provider_from_env(),
+                rotate=not args.no_rotate,
+                retire_old_versions=args.retire_old_versions,
+                aad_for=str.encode,
             )
             print(json.dumps({"provider_kind": report.provider_kind, "previous_version": report.previous_version,
                               "active_version": report.active_version, "rewrapped": len(report.rewrapped),

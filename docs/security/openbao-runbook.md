@@ -194,7 +194,20 @@ that omits any `-c goliath.environment=...` option. The flag is re-applied by
   schemas. Move them to issued logins (or a non-owner login) **before** deploying this
   release; `GOLIATH_ALLOW_OWNER_DB_LOGIN=1` is a temporary, audited escape hatch.
 
-## 5. Field-key rotation
+## 5. Field-key rotation and live `restricted` Meta fields (`G1`)
+
+Meta fields classified with `Sensitivity = 'restricted'` are encrypted automatically on
+write (`portalSessionMetaObjInsert` / `portalSessionMetaObjUpdate` in `platform-host`, and
+`meta_obj_insert_encrypted` / `meta_obj_update_encrypted` / `PortalClient.meta_obj_*` in
+Python) with a fresh 32-byte AES-256-GCM data key wrapped by the configured `KeyProvider`
+(`openbao` Transit by default, bound with `data_key_id` as associated data) and registered
+in `portal.data_key`. On read (`portalSessionMetaObjGet` / `meta_obj_get_decrypted`),
+decryption runs only when `portal.sp_session_can_decrypt_restricted` confirms the session's
+active role holds `meta.restricted.read` alongside object read access; readers without
+`meta.restricted.read` receive `[REDACTED]` without touching key material, destroyed keys
+yield `[SHREDDED]`, every read of a class with `restricted` fields appends a W8 row to
+`portal.access_audit`, and key provider errors fail closed (HTTP `503` on the platform
+host).
 
 ```bash
 goliath-vault rotate-kek --session-token-file <file> [--retire-old-versions]

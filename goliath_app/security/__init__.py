@@ -22,6 +22,11 @@ from .key_providers import (
     WrappedKeyResult,
     is_production_env,
 )
+from .meta_fields import (
+    meta_obj_get_decrypted,
+    meta_obj_insert_encrypted,
+    meta_obj_update_encrypted,
+)
 from .providers import (
     DEFAULT_PROVIDER_KIND,
     DatabaseCredential,
@@ -72,4 +77,7 @@ __all__ = [
     "encrypt_restricted_fields",
     "encrypt_value",
     "is_encrypted_envelope",
+    "meta_obj_get_decrypted",
+    "meta_obj_insert_encrypted",
+    "meta_obj_update_encrypted",
 ]
