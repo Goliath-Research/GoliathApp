@@ -642,7 +642,7 @@ def test_g3_storage_object_data_keys_and_lease_bound_release(
             )
         )
         conn.execute(
-            "UPDATE wf.node_execution SET input_json = jsonb_build_object('storageEndpointName', %s) WHERE id IN (%s, %s)",
+            "UPDATE wf.node_execution SET input_json = jsonb_build_object('storageEndpointName', %s::text) WHERE id IN (%s, %s)",
             (ep_name, node1, node2),
         )
         conn.execute("DELETE FROM wf.task_lease WHERE node_execution_id IN (%s, %s)", (node1, node2))
