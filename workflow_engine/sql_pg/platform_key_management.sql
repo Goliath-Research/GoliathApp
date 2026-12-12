@@ -1182,7 +1182,7 @@ BEGIN
     storage_endpoint_name, provider, operation, bucket_or_container, object_key,
     outcome, correlation_id, break_glass_grant_id
   ) VALUES (
-    'portal', v_ctx.user_id, v_ctx.session_id, v_ctx.active_scope_id,
+    'portal_user', v_ctx.user_id, v_ctx.session_id, v_ctx.active_scope_id,
     v_ep.name, v_ep.provider, 'data_key_issue', v_bucket, v_obj_key,
     'allowed', NULLIF(btrim(COALESCE(p_correlation_id, '')), ''), v_bg_id
   )
@@ -1306,7 +1306,7 @@ BEGIN
     storage_endpoint_name, provider, operation, bucket_or_container, object_key,
     outcome, correlation_id, break_glass_grant_id
   ) VALUES (
-    'portal', v_ctx.user_id, v_ctx.session_id, v_ctx.active_scope_id,
+    'portal_user', v_ctx.user_id, v_ctx.session_id, v_ctx.active_scope_id,
     v_row.storage_endpoint_name, COALESCE(v_provider, 'unspecified'), 'data_key_release',
     v_row.bucket_or_container, v_row.object_key,
     'allowed', NULLIF(btrim(COALESCE(p_correlation_id, '')), ''), v_bg_id
