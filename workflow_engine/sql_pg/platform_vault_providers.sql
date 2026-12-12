@@ -651,7 +651,6 @@ RETURNS TABLE (
   lease_expires_at_utc timestamptz
 )
 LANGUAGE plpgsql
-STABLE
 SECURITY DEFINER
 SET search_path = wf, portal, cfg, pg_temp
 AS $$
