@@ -1,7 +1,7 @@
 import "server-only";
 
 import { NextResponse } from "next/server";
-import { KeyProviderSecurityError } from "../crypto/key-provider";
+import { DestroyedKeyError, KeyProviderSecurityError } from "../crypto/key-provider";
 import {
   PortalBridgeMisconfiguredError,
   PortalForbiddenError,
@@ -46,6 +46,9 @@ export function mapPortalError(err: unknown) {
   }
   if (err instanceof PortalMetaConflictError) {
     return jsonError(409, err.message);
+  }
+  if (err instanceof DestroyedKeyError) {
+    return jsonError(410, err.message);
   }
   if (err instanceof KeyProviderSecurityError) {
     logPortalBridgeError("portal crypto key provider", err);

@@ -15,10 +15,12 @@ and no config resolution at task claim. Enrolled adapters ingest typed events vi
 from __future__ import annotations
 
 import argparse
+import base64
 import os
 import re
 import secrets
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -26,7 +28,17 @@ if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     __package__ = "rest"
 
-from goliath_app.security.providers import SecretProvider, secret_provider_from_env
+from goliath_app.security.key_providers import DestroyedKeyError, KeyProvider
+from goliath_app.security.providers import (
+    SecretProvider,
+    key_provider_from_env,
+    secret_provider_from_env,
+)
+from goliath_app.security.storage_object_keys import (
+    STORAGE_OBJECT_ENVELOPE_ALG,
+    storage_object_aad,
+    validate_storage_object_key,
+)
 
 from .connection import resolve_connection_config
 from .db import open_gateway_db
@@ -36,7 +48,13 @@ from goliath_worker.wake import (
     wake_channel_for_program,
 )
 
-from .db.base import EventIngestForbidden, GatewayDb, WorkerAuthError, WorkerCallAuth
+from .db.base import (
+    EventIngestForbidden,
+    GatewayDb,
+    StorageKeyAccessError,
+    WorkerAuthError,
+    WorkerCallAuth,
+)
 from .db_client import (
     ingest_event_with_api_key,
     ingest_event_worker,
@@ -76,9 +94,11 @@ class RestGateway:
         wake_publisher: Optional[WorkerWakePublisher] = None,
         wake_hub: Optional[WorkerWakeHub] = None,
         secret_provider: Optional[SecretProvider] = None,
+        key_provider: Optional[KeyProvider] = None,
     ) -> None:
         self.db = db
         self._secret_provider = secret_provider
+        self._key_provider = key_provider
         self._wake_publisher: WorkerWakePublisher = wake_publisher or NullWorkerWakePublisher()
         self._wake_hub: WorkerWakeHub = wake_hub if wake_hub is not None else WorkerWakeHub()
         bind_worker_wake_publisher(self._wake_publisher)
@@ -92,6 +112,225 @@ class RestGateway:
         if self._secret_provider is None:
             self._secret_provider = secret_provider_from_env()
         return self._secret_provider
+
+    def key_provider(self, *, provider_kind: Optional[str] = None) -> KeyProvider:
+        """The configured KeyProvider (GOLIATH_KEY_PROVIDER, default openbao), built on first use."""
+        if self._key_provider is not None:
+            if provider_kind is None or self._key_provider.provider_kind == provider_kind:
+                return self._key_provider
+        if provider_kind is not None:
+            return key_provider_from_env(kind=provider_kind)
+        if self._key_provider is None:
+            self._key_provider = key_provider_from_env()
+        return self._key_provider
+
+    @staticmethod
+    def _resolve_key_provider_ref(provider: KeyProvider) -> str:
+        if provider.provider_kind == "openbao":
+            mount = (os.environ.get("GOLIATH_OPENBAO_TRANSIT_MOUNT") or "transit").strip().strip("/") or "transit"
+            key = (os.environ.get("GOLIATH_OPENBAO_TRANSIT_KEY") or "goliath-kek").strip() or "goliath-kek"
+            return f"{mount}/{key}"
+        return provider.provider_kind
+
+    def _record_storage_key_audit_best_effort(
+        self,
+        worker_auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        operation: str,
+        outcome: str,
+        error_code: str,
+        correlation_id: str,
+        node_execution_id: Optional[int],
+    ) -> None:
+        try:
+            self.db.worker_audit_storage_data_key_event(
+                worker_auth,
+                storage_endpoint_name=storage_endpoint_name,
+                object_key=object_key,
+                operation=operation,
+                outcome=outcome,
+                error_code=error_code[:64],
+                correlation_id=correlation_id,
+                node_execution_id=node_execution_id,
+            )
+        except Exception:
+            pass
+
+    def _issue_storage_data_key(self, worker_auth: WorkerCallAuth, body: dict[str, Any]) -> tuple[int, Any]:
+        """G3: Lease-bound storage_object DEK issuance — authorize first, wrap via KeyProvider, persist + audit."""
+        endpoint = str(body.get("storage_endpoint_name") or "").strip()
+        raw_object_key = str(body.get("object_key") or "").strip()
+        raw_node = body.get("node_execution_id")
+        if not endpoint:
+            raise KeyError("storage_endpoint_name")
+        if not raw_object_key:
+            raise KeyError("object_key")
+        if raw_node is None:
+            raise KeyError("node_execution_id")
+        object_key = validate_storage_object_key(raw_object_key)
+        node_execution_id = int(raw_node)
+        subject_ref = str(body["subject_ref"]).strip() if body.get("subject_ref") is not None else None
+        correlation_id = "sdk-" + secrets.token_hex(16)
+
+        try:
+            self.db.worker_authorize_storage_data_key(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                object_key=object_key,
+                node_execution_id=node_execution_id,
+            )
+        except StorageKeyAccessError as exc:
+            self._record_storage_key_audit_best_effort(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                object_key=object_key,
+                operation="data_key_issue",
+                outcome="denied",
+                error_code=exc.error_code,
+                correlation_id=correlation_id,
+                node_execution_id=node_execution_id,
+            )
+            raise
+
+        data_key_id = f"dk-{uuid.uuid4()}"
+        dek = os.urandom(32)
+        try:
+            provider = self.key_provider()
+            wrapped = provider.wrap_key(dek, aad=data_key_id.encode("utf-8"))
+        except Exception as exc:
+            self._record_storage_key_audit_best_effort(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                object_key=object_key,
+                operation="data_key_issue",
+                outcome="error",
+                error_code=type(exc).__name__,
+                correlation_id=correlation_id,
+                node_execution_id=node_execution_id,
+            )
+            return 503, {"error": "storage data key issuance failed", "correlation_id": correlation_id}
+
+        issued = self.db.worker_issue_storage_data_key(
+            worker_auth,
+            data_key_id=data_key_id,
+            storage_endpoint_name=endpoint,
+            object_key=object_key,
+            subject_ref=subject_ref or None,
+            provider_kind=provider.provider_kind,
+            provider_ref=self._resolve_key_provider_ref(provider),
+            kek_version=wrapped.kek_version,
+            wrapped_key_b64=wrapped.wrapped_key_b64,
+            node_execution_id=node_execution_id,
+            correlation_id=correlation_id,
+        )
+        return 200, {
+            "data_key_id": issued["data_key_id"],
+            "data_key_b64": base64.b64encode(dek).decode("ascii"),
+            "alg": STORAGE_OBJECT_ENVELOPE_ALG,
+            "aad": storage_object_aad(issued["storage_endpoint_name"], issued["object_key"]).decode("utf-8"),
+            "storage_endpoint_name": issued["storage_endpoint_name"],
+            "provider": issued["provider"],
+            "bucket_or_container": issued["bucket_or_container"],
+            "object_key": issued["object_key"],
+            "subject_ref": issued["subject_ref"],
+            "lease_expires_at_utc": issued["lease_expires_at_utc"],
+            "correlation_id": correlation_id,
+            "audit_id": issued["audit_id"],
+        }
+
+    def _release_storage_data_key(self, worker_auth: WorkerCallAuth, body: dict[str, Any]) -> tuple[int, Any]:
+        """G3: Lease-bound, scope-bound storage_object DEK release — authorize + audit first, then unwrap."""
+        data_key_id = str(body.get("data_key_id") or "").strip()
+        endpoint = str(body.get("storage_endpoint_name") or "").strip()
+        raw_object_key = str(body.get("object_key") or "").strip()
+        raw_node = body.get("node_execution_id")
+        if not data_key_id:
+            raise KeyError("data_key_id")
+        if not endpoint:
+            raise KeyError("storage_endpoint_name")
+        if not raw_object_key:
+            raise KeyError("object_key")
+        if raw_node is None:
+            raise KeyError("node_execution_id")
+        object_key = validate_storage_object_key(raw_object_key)
+        node_execution_id = int(raw_node)
+        correlation_id = "sdk-" + secrets.token_hex(16)
+
+        try:
+            released = self.db.worker_release_storage_data_key(
+                worker_auth,
+                data_key_id=data_key_id,
+                storage_endpoint_name=endpoint,
+                object_key=object_key,
+                node_execution_id=node_execution_id,
+                correlation_id=correlation_id,
+            )
+        except StorageKeyAccessError as exc:
+            self._record_storage_key_audit_best_effort(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                object_key=object_key,
+                operation="data_key_release",
+                outcome="denied",
+                error_code=exc.error_code,
+                correlation_id=correlation_id,
+                node_execution_id=node_execution_id,
+            )
+            raise
+
+        try:
+            provider = self.key_provider(provider_kind=str(released["provider_kind"]))
+            dek = provider.unwrap_key(
+                str(released["wrapped_key_b64"]),
+                kek_version=str(released["kek_version"]),
+                data_key_id=str(released["data_key_id"]),
+                aad=str(released["data_key_id"]).encode("utf-8"),
+            )
+        except DestroyedKeyError:
+            self._record_storage_key_audit_best_effort(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                object_key=object_key,
+                operation="data_key_release",
+                outcome="denied",
+                error_code="DATA_KEY_DESTROYED",
+                correlation_id=correlation_id,
+                node_execution_id=node_execution_id,
+            )
+            return 410, {
+                "error": "storage object data key has been shredded",
+                "error_code": "DATA_KEY_DESTROYED",
+                "correlation_id": correlation_id,
+            }
+        except Exception as exc:
+            self._record_storage_key_audit_best_effort(
+                worker_auth,
+                storage_endpoint_name=endpoint,
+                object_key=object_key,
+                operation="data_key_release",
+                outcome="error",
+                error_code=type(exc).__name__,
+                correlation_id=correlation_id,
+                node_execution_id=node_execution_id,
+            )
+            return 503, {"error": "storage data key release failed", "correlation_id": correlation_id}
+
+        return 200, {
+            "data_key_id": released["data_key_id"],
+            "data_key_b64": base64.b64encode(dek).decode("ascii"),
+            "alg": STORAGE_OBJECT_ENVELOPE_ALG,
+            "aad": storage_object_aad(released["storage_endpoint_name"], released["object_key"]).decode("utf-8"),
+            "storage_endpoint_name": released["storage_endpoint_name"],
+            "provider": released["provider"],
+            "bucket_or_container": released["bucket_or_container"],
+            "object_key": released["object_key"],
+            "subject_ref": released["subject_ref"],
+            "lease_expires_at_utc": released["lease_expires_at_utc"],
+            "correlation_id": correlation_id,
+            "audit_id": released["audit_id"],
+        }
 
     def _issue_storage_credential(self, worker_auth: WorkerCallAuth, body: dict[str, Any]) -> tuple[int, Any]:
         """credential_ref resolution (G2/G6): ledger first, then a short-lived secret from the vault."""
@@ -262,6 +501,16 @@ class RestGateway:
             if worker_auth is None:
                 return 401, {"error": "worker session auth required"}
             return self._issue_storage_credential(worker_auth, body)
+
+        if method == "POST" and path == "/v1/workers/storage/data-keys/issue":
+            if worker_auth is None:
+                return 401, {"error": "worker session auth required"}
+            return self._issue_storage_data_key(worker_auth, body)
+
+        if method == "POST" and path == "/v1/workers/storage/data-keys/release":
+            if worker_auth is None:
+                return 401, {"error": "worker session auth required"}
+            return self._release_storage_data_key(worker_auth, body)
 
         if method == "POST" and path == "/v1/workers/storage/audit":
             if worker_auth is None:

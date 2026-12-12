@@ -25,6 +25,7 @@ from ..azure_auth import get_database_access_token
 from .base import (
     EventIngestForbidden,
     GatewayDbBase,
+    StorageKeyAccessError,
     WorkerAuthError,
     WorkerCallAuth,
     WorkerEnrollError,
@@ -649,6 +650,245 @@ class PostgresGatewayDb(GatewayDbBase):
             "object_prefix": str(row["object_prefix"]),
             "credential_name": str(row["credential_name"]),
             "secret_ref": row["secret_ref"],
+            "recorded_at_utc": str(row["recorded_at_utc"]),
+        }
+
+    def _map_storage_key_error(self, exc: BaseException) -> BaseException:
+        if self._is_auth_error(exc):
+            return WorkerAuthError(str(exc))
+        msg = str(exc)
+        sqlstate = getattr(exc, "sqlstate", None) or getattr(exc, "pgcode", None)
+        if "DATA_KEY_DESTROYED" in msg:
+            return StorageKeyAccessError(
+                410,
+                "DATA_KEY_DESTROYED",
+                "storage object data key has been shredded",
+            )
+        if sqlstate == "42501":
+            return StorageKeyAccessError(
+                403,
+                "STORAGE_KEY_FORBIDDEN",
+                "storage object data key access denied",
+            )
+        if sqlstate == "P0002":
+            return StorageKeyAccessError(
+                404,
+                "STORAGE_KEY_NOT_FOUND",
+                "storage object data key or endpoint not found",
+            )
+        if sqlstate == "22023":
+            return StorageKeyAccessError(
+                400,
+                "INVALID_STORAGE_KEY_REQUEST",
+                "invalid storage object data key request",
+            )
+        return exc
+
+    def worker_authorize_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+    ) -> dict[str, Any]:
+        """Verify worker active lease and endpoint/object scope before wrapping a DEK (G3)."""
+        try:
+            row = self._fetch_one(
+                f"""
+                SELECT workflow_instance_id, study_row_id, site_id, provider,
+                       bucket_or_container, object_prefix, lease_expires_at_utc
+                FROM {self._qual('sp_worker_storage_data_key_authorize')}(%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    auth.worker_id,
+                    auth.session_token,
+                    auth.identity_token,
+                    auth.client_ip,
+                    storage_endpoint_name,
+                    object_key,
+                    node_execution_id,
+                ),
+            )
+        except Exception as exc:
+            mapped = self._map_storage_key_error(exc)
+            if mapped is not exc:
+                raise mapped from exc
+            raise
+        if not row:
+            raise RuntimeError("wf.sp_worker_storage_data_key_authorize returned no row")
+        return {
+            "workflow_instance_id": int(row["workflow_instance_id"]),
+            "study_row_id": int(row["study_row_id"]) if row.get("study_row_id") is not None else None,
+            "site_id": int(row["site_id"]) if row.get("site_id") is not None else None,
+            "provider": str(row["provider"]),
+            "bucket_or_container": str(row["bucket_or_container"]),
+            "object_prefix": str(row["object_prefix"]),
+            "lease_expires_at_utc": str(row["lease_expires_at_utc"]),
+        }
+
+    def worker_issue_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        subject_ref: Optional[str],
+        provider_kind: str,
+        provider_ref: str,
+        kek_version: str,
+        wrapped_key_b64: str,
+        node_execution_id: int,
+        correlation_id: str,
+    ) -> dict[str, Any]:
+        """Persist a wrapped storage_object data key and record data_key_issue in the storage ledger (G3)."""
+        try:
+            row = self._fetch_one(
+                f"""
+                SELECT audit_id, data_key_id, storage_endpoint_name, provider,
+                       bucket_or_container, object_key, subject_ref,
+                       lease_expires_at_utc, recorded_at_utc
+                FROM {self._qual('sp_worker_storage_data_key_issue')}(
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    auth.worker_id,
+                    auth.session_token,
+                    auth.identity_token,
+                    auth.client_ip,
+                    data_key_id,
+                    storage_endpoint_name,
+                    object_key,
+                    subject_ref,
+                    provider_kind,
+                    provider_ref,
+                    kek_version,
+                    wrapped_key_b64,
+                    node_execution_id,
+                    correlation_id,
+                ),
+            )
+        except Exception as exc:
+            mapped = self._map_storage_key_error(exc)
+            if mapped is not exc:
+                raise mapped from exc
+            raise
+        if not row:
+            raise RuntimeError("wf.sp_worker_storage_data_key_issue returned no row")
+        return {
+            "audit_id": int(row["audit_id"]),
+            "data_key_id": str(row["data_key_id"]),
+            "storage_endpoint_name": str(row["storage_endpoint_name"]),
+            "provider": str(row["provider"]),
+            "bucket_or_container": str(row["bucket_or_container"]),
+            "object_key": str(row["object_key"]),
+            "subject_ref": str(row["subject_ref"]) if row.get("subject_ref") is not None else None,
+            "lease_expires_at_utc": str(row["lease_expires_at_utc"]),
+            "recorded_at_utc": str(row["recorded_at_utc"]),
+        }
+
+    def worker_release_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+        correlation_id: str,
+    ) -> dict[str, Any]:
+        """Authorize lease-bound release of a wrapped storage_object data key and record data_key_release (G3)."""
+        try:
+            row = self._fetch_one(
+                f"""
+                SELECT audit_id, data_key_id, storage_endpoint_name, provider,
+                       bucket_or_container, object_key, subject_ref,
+                       provider_kind, provider_ref, kek_version, wrapped_key_b64,
+                       lease_expires_at_utc, recorded_at_utc
+                FROM {self._qual('sp_worker_storage_data_key_release')}(
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    auth.worker_id,
+                    auth.session_token,
+                    auth.identity_token,
+                    auth.client_ip,
+                    data_key_id,
+                    storage_endpoint_name,
+                    object_key,
+                    node_execution_id,
+                    correlation_id,
+                ),
+            )
+        except Exception as exc:
+            mapped = self._map_storage_key_error(exc)
+            if mapped is not exc:
+                raise mapped from exc
+            raise
+        if not row:
+            raise RuntimeError("wf.sp_worker_storage_data_key_release returned no row")
+        return {
+            "audit_id": int(row["audit_id"]),
+            "data_key_id": str(row["data_key_id"]),
+            "storage_endpoint_name": str(row["storage_endpoint_name"]),
+            "provider": str(row["provider"]),
+            "bucket_or_container": str(row["bucket_or_container"]),
+            "object_key": str(row["object_key"]),
+            "subject_ref": str(row["subject_ref"]) if row.get("subject_ref") is not None else None,
+            "provider_kind": str(row["provider_kind"]),
+            "provider_ref": str(row["provider_ref"]),
+            "kek_version": str(row["kek_version"]),
+            "wrapped_key_b64": str(row["wrapped_key_b64"]),
+            "lease_expires_at_utc": str(row["lease_expires_at_utc"]),
+            "recorded_at_utc": str(row["recorded_at_utc"]),
+        }
+
+    def worker_audit_storage_data_key_event(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        operation: str,
+        outcome: str,
+        error_code: Optional[str],
+        correlation_id: str,
+        node_execution_id: Optional[int] = None,
+    ) -> dict[str, Any]:
+        """Record a denied or failed worker data_key_issue/data_key_release attempt in the storage ledger (G3)."""
+        try:
+            row = self._fetch_one(
+                f"""
+                SELECT audit_id, recorded_at_utc
+                FROM {self._qual('sp_worker_storage_data_key_audit_event')}(
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                """,
+                (
+                    auth.worker_id,
+                    auth.session_token,
+                    auth.identity_token,
+                    auth.client_ip,
+                    storage_endpoint_name,
+                    object_key,
+                    operation,
+                    outcome,
+                    error_code,
+                    correlation_id,
+                    node_execution_id,
+                ),
+            )
+        except Exception as exc:
+            if self._is_auth_error(exc):
+                raise WorkerAuthError(str(exc)) from exc
+            raise
+        if not row:
+            raise RuntimeError("wf.sp_worker_storage_data_key_audit_event returned no row")
+        return {
+            "audit_id": int(row["audit_id"]),
             "recorded_at_utc": str(row["recorded_at_utc"]),
         }
 

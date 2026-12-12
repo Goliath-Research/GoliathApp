@@ -245,7 +245,7 @@ BEGIN
   FOR v_dk IN
     SELECT dk.data_key_id
     FROM portal.data_key dk
-    WHERE dk.scope_id = v_ctx.active_scope_id
+    WHERE (dk.scope_id IS NULL OR dk.scope_id = v_ctx.active_scope_id)
       AND dk.subject_ref = v_sub
       AND dk.status <> 'DESTROYED'
     ORDER BY dk.data_key_id

@@ -45,6 +45,16 @@ class EventIngestForbidden(Exception):
         self.message = message
 
 
+class StorageKeyAccessError(Exception):
+    """storage_object data key authorization, scope, or shredded-key failure."""
+
+    def __init__(self, status_code: int, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.error_code = error_code
+        self.message = message
+
+
 def parse_json_value(value: Any) -> Any:
     if value is None:
         return None
@@ -193,6 +203,55 @@ class GatewayDb(Protocol):
         correlation_id: str,
         outcome: str = "allowed",
         error_code: Optional[str] = None,
+    ) -> dict[str, Any]: ...
+
+    def worker_authorize_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+    ) -> dict[str, Any]: ...
+
+    def worker_issue_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        subject_ref: Optional[str],
+        provider_kind: str,
+        provider_ref: str,
+        kek_version: str,
+        wrapped_key_b64: str,
+        node_execution_id: int,
+        correlation_id: str,
+    ) -> dict[str, Any]: ...
+
+    def worker_release_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+        correlation_id: str,
+    ) -> dict[str, Any]: ...
+
+    def worker_audit_storage_data_key_event(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        operation: str,
+        outcome: str,
+        error_code: Optional[str],
+        correlation_id: str,
+        node_execution_id: Optional[int] = None,
     ) -> dict[str, Any]: ...
 
     def get_worker_capabilities(self, worker_id: int) -> list[str]: ...
@@ -503,6 +562,55 @@ class GatewayDbBase(ABC):
         correlation_id: str,
         outcome: str = "allowed",
         error_code: Optional[str] = None,
+    ) -> dict[str, Any]: ...
+
+    def worker_authorize_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+    ) -> dict[str, Any]: ...
+
+    def worker_issue_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        subject_ref: Optional[str],
+        provider_kind: str,
+        provider_ref: str,
+        kek_version: str,
+        wrapped_key_b64: str,
+        node_execution_id: int,
+        correlation_id: str,
+    ) -> dict[str, Any]: ...
+
+    def worker_release_storage_data_key(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        data_key_id: str,
+        storage_endpoint_name: str,
+        object_key: str,
+        node_execution_id: int,
+        correlation_id: str,
+    ) -> dict[str, Any]: ...
+
+    def worker_audit_storage_data_key_event(
+        self,
+        auth: WorkerCallAuth,
+        *,
+        storage_endpoint_name: str,
+        object_key: str,
+        operation: str,
+        outcome: str,
+        error_code: Optional[str],
+        correlation_id: str,
+        node_execution_id: Optional[int] = None,
     ) -> dict[str, Any]: ...
 
     @abstractmethod

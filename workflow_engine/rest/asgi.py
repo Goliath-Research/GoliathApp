@@ -25,7 +25,13 @@ from .auth import (
     worker_route_requires_session_headers,
 )
 from .db.base import WorkerCallAuth
-from .db.base import EventIngestForbidden, GatewayDb, WorkerAuthError, WorkerEnrollError
+from .db.base import (
+    EventIngestForbidden,
+    GatewayDb,
+    StorageKeyAccessError,
+    WorkerAuthError,
+    WorkerEnrollError,
+)
 from .gateway import RestGateway
 
 
@@ -135,6 +141,20 @@ def create_app(
             correlation_id = uuid.uuid4().hex[:12]
             _log.warning("event ingest forbidden [%s]: %s", correlation_id, exc.message)
             status, payload = 403, {"error": "event ingest forbidden", "correlation_id": correlation_id}
+        except StorageKeyAccessError as exc:
+            correlation_id = uuid.uuid4().hex[:12]
+            _log.warning(
+                "storage data key denied [%s] (%s): %s",
+                correlation_id,
+                exc.error_code,
+                exc.message,
+            )
+            status = exc.status_code
+            payload = {
+                "error": exc.message,
+                "error_code": exc.error_code,
+                "correlation_id": correlation_id,
+            }
         except KeyError as exc:
             correlation_id = uuid.uuid4().hex[:12]
             _log.warning("gateway missing field/resource [%s]: %s", correlation_id, exc)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import subprocess
 import uuid
@@ -19,12 +21,20 @@ from goliath_app.security import (
     REDACTED_PLACEHOLDER,
     SHREDDED_PLACEHOLDER,
     compute_blind_index,
+    decrypt_storage_object_bytes,
     encrypt_restricted_fields,
+    encrypt_storage_object_bytes,
     meta_obj_get_decrypted,
     meta_obj_insert_encrypted,
     meta_obj_update_encrypted,
+    storage_object_key_issue,
+    storage_object_key_release,
 )
 from goliath_app.security.vault_ops import rotate_kek_and_rewrap
+from rest.db.base import StorageKeyAccessError, WorkerCallAuth
+from rest.db.postgres import PostgresGatewayDb
+from rest.gateway import RestGateway
+from workflow_engine.tests.helpers.pg_integration import seed_minimal_workflow, start_instance
 from workflow_engine.tests.helpers.portal_session_test_helpers import (
     grant_organization_admin,
     open_session_token,
@@ -479,3 +489,342 @@ def test_g1_restricted_meta_fields_live_encrypt_decrypt_and_fail_closed(
         got_shredded = meta_obj_get_decrypted(conn, admin_tok, obj_id, key_provider=provider)
         assert got_shredded["document"]["NationalId"] == SHREDDED_PLACEHOLDER
         assert conn.execute("SELECT * FROM portal.fn_ledger_verify_all()").fetchall() == []
+
+
+def test_g3_storage_object_data_keys_and_lease_bound_release(
+    phase2_db: tuple[dict[str, str], str],
+    tmp_path: Path,
+) -> None:
+    """G3 live integration: storage_object data keys, lease-bound worker release,
+    expired/wrong-lease/wrong-scope denial, KEK rotation, crypto-shredding, and audit logging.
+    """
+    env, conninfo = phase2_db
+    psql = lambda sql: _psql(sql, env)  # noqa: E731
+    suffix = uuid.uuid4().hex[:8]
+    ep_name = f"g3-ep-{suffix}"
+    other_ep_name = f"g3-other-{suffix}"
+
+    kek_file = tmp_path / f"g3-kek-{suffix}.json"
+    kek_file.write_text(
+        json.dumps({"active_version": "v1", "keys": {"v1": base64.b64encode(os.urandom(32)).decode()}}),
+        encoding="utf-8",
+    )
+    provider = LocalKeyProvider(kek_file)
+    dsn = conninfo
+
+    with psycopg.connect(conninfo, autocommit=True) as conn:
+        org_row = conn.execute(
+            "SELECT * FROM portal.sp_organization_create(%s)",
+            (f"G3Org-{suffix}",),
+        ).fetchone()
+        assert org_row is not None
+        org_id, scope_id = int(org_row[0]), int(org_row[1])
+
+        def _make_user_with_perms(label: str, perms: tuple[str, ...]) -> tuple[int, str]:
+            uid = int(
+                _fetch_scalar(
+                    conn.execute(
+                        """INSERT INTO "RBAC"."Users" ("FullName", email, "Active")
+                           VALUES (%s, %s, 1) RETURNING "ID" """,
+                        (f"G3 {label} {suffix}", f"g3-{label}-{suffix}@test.example"),
+                    )
+                )
+            )
+            rid = int(
+                _fetch_scalar(
+                    conn.execute(
+                        """INSERT INTO "RBAC"."Roles" ("Name", "BypassScope")
+                           VALUES (%s, false) RETURNING "ID" """,
+                        (f"g3_{label}_{suffix}",),
+                    )
+                )
+            )
+            for perm in perms:
+                conn.execute(
+                    """INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
+                       SELECT %s, p."ID" FROM "RBAC"."Permissions" p WHERE p."Name" = %s
+                       ON CONFLICT DO NOTHING""",
+                    (rid, perm),
+                )
+            conn.execute(
+                """INSERT INTO "RBAC"."UserRoleGrants" ("UserID", "RoleID", "GrantType", "ScopeID", "Active", "GrantedAtUtc")
+                   VALUES (%s, %s, 'SCOPED', %s, true, now())""",
+                (uid, rid, scope_id),
+            )
+            return uid, open_session_token(psql, uid, scope_id=scope_id, role_id=rid)
+
+        admin_uid, admin_tok = _make_user_with_perms(
+            "admin",
+            (
+                "platform.security.admin",
+                "meta.schema.read",
+                "meta.object.read",
+                "meta.object.write",
+                "meta.restricted.read",
+            ),
+        )
+        grant_organization_admin(psql, org_id, admin_uid)
+        _, reader_tok = _make_user_with_perms("basic", ("meta.object.read",))
+
+        conn.execute(
+            """INSERT INTO cfg.storage_endpoint (name, status, content_hash, provider, location_json)
+               VALUES (%s, 'published', md5(%s), 's3', '{"bucket": "g3-bucket", "prefix": "runs/"}'::jsonb),
+                      (%s, 'published', md5(%s), 's3', '{"bucket": "g3-other", "prefix": "runs/"}'::jsonb)""",
+            (ep_name, ep_name, other_ep_name, other_ep_name),
+        )
+
+        # 1. Portal session issue & release + unauthorized reader / scope mismatch denial.
+        portal_subject = f"g3-portal-subj-{suffix}"
+        portal_issued = storage_object_key_issue(
+            conn,
+            admin_tok,
+            storage_endpoint_name=ep_name,
+            object_key="runs/portal/report.bin",
+            subject_ref=portal_subject,
+            key_provider=provider,
+            correlation_id=f"g3-p-issue-{suffix}",
+        )
+        portal_env = encrypt_storage_object_bytes(
+            b"portal-object-secret",
+            data_key=portal_issued["data_key"],
+            data_key_id=portal_issued["data_key_id"],
+            storage_endpoint_name=ep_name,
+            object_key="runs/portal/report.bin",
+        )
+        portal_released = storage_object_key_release(
+            conn,
+            admin_tok,
+            data_key_id=portal_issued["data_key_id"],
+            storage_endpoint_name=ep_name,
+            object_key="runs/portal/report.bin",
+            key_provider=provider,
+            correlation_id=f"g3-p-rel-{suffix}",
+        )
+        assert decrypt_storage_object_bytes(portal_env, data_key=portal_released["data_key"]) == b"portal-object-secret"
+
+        with _raises_semantic("GS403", "permission denied"):
+            storage_object_key_release(
+                conn,
+                reader_tok,
+                data_key_id=portal_issued["data_key_id"],
+                storage_endpoint_name=ep_name,
+                object_key="runs/portal/report.bin",
+                key_provider=provider,
+            )
+        with _raises_semantic("GS403", "not bound"):
+            storage_object_key_release(
+                conn,
+                admin_tok,
+                data_key_id=portal_issued["data_key_id"],
+                storage_endpoint_name=ep_name,
+                object_key="runs/portal/other.bin",
+                key_provider=provider,
+            )
+
+        # 2. Worker lease-bound issuance and release via RestGateway.
+        version_id, worker_id, identity = seed_minimal_workflow(dsn)
+        inst1 = start_instance(dsn, version_id)
+        inst2 = start_instance(dsn, version_id)
+        node1 = int(
+            _fetch_scalar(
+                conn.execute(
+                    "SELECT id FROM wf.node_execution WHERE workflow_instance_id = %s ORDER BY id LIMIT 1",
+                    (inst1,),
+                )
+            )
+        )
+        node2 = int(
+            _fetch_scalar(
+                conn.execute(
+                    "SELECT id FROM wf.node_execution WHERE workflow_instance_id = %s ORDER BY id LIMIT 1",
+                    (inst2,),
+                )
+            )
+        )
+        conn.execute(
+            "UPDATE wf.node_execution SET input_json = jsonb_build_object('storageEndpointName', %s) WHERE id IN (%s, %s)",
+            (ep_name, node1, node2),
+        )
+        conn.execute("DELETE FROM wf.task_lease WHERE node_execution_id IN (%s, %s)", (node1, node2))
+        conn.execute(
+            """INSERT INTO wf.task_lease (node_execution_id, worker_id, lease_expires_at_utc)
+               VALUES (%s, %s, now() + interval '10 minutes'),
+                      (%s, %s, now() + interval '10 minutes')""",
+            (node1, worker_id, node2, worker_id),
+        )
+
+        db = PostgresGatewayDb(dsn)
+        try:
+            opened = db.worker_open_session(identity, "127.0.0.1")
+            auth = WorkerCallAuth(
+                worker_id=worker_id,
+                session_token=str(opened["session_token"]),
+                identity_token=identity,
+                client_ip="127.0.0.1",
+            )
+            gw = RestGateway(db, key_provider=provider)
+
+            worker_subject = f"g3-worker-subj-{suffix}"
+            status, w_issued = gw.dispatch(
+                "POST",
+                "/v1/workers/storage/data-keys/issue",
+                {
+                    "storage_endpoint_name": ep_name,
+                    "object_key": "runs/worker/artifact.bin",
+                    "node_execution_id": node1,
+                    "subject_ref": worker_subject,
+                },
+                worker_auth=auth,
+            )
+            assert status == 200
+            w_dk_id = str(w_issued["data_key_id"])
+            w_env = encrypt_storage_object_bytes(
+                b"worker-leased-payload",
+                data_key=base64.b64decode(w_issued["data_key_b64"]),
+                data_key_id=w_dk_id,
+                storage_endpoint_name=ep_name,
+                object_key="runs/worker/artifact.bin",
+            )
+
+            # Same leased instance can release and decrypt.
+            status, w_rel = gw.dispatch(
+                "POST",
+                "/v1/workers/storage/data-keys/release",
+                {
+                    "data_key_id": w_dk_id,
+                    "storage_endpoint_name": ep_name,
+                    "object_key": "runs/worker/artifact.bin",
+                    "node_execution_id": node1,
+                },
+                worker_auth=auth,
+            )
+            assert status == 200
+            assert decrypt_storage_object_bytes(w_env, data_key=base64.b64decode(w_rel["data_key_b64"])) == b"worker-leased-payload"
+
+            # Different workflow instance (node2) cannot release inst1's key.
+            with pytest.raises(StorageKeyAccessError) as exc_inst:
+                gw.dispatch(
+                    "POST",
+                    "/v1/workers/storage/data-keys/release",
+                    {
+                        "data_key_id": w_dk_id,
+                        "storage_endpoint_name": ep_name,
+                        "object_key": "runs/worker/artifact.bin",
+                        "node_execution_id": node2,
+                    },
+                    worker_auth=auth,
+                )
+            assert exc_inst.value.status_code == 403
+
+            # Unauthorized endpoint denied.
+            with pytest.raises(StorageKeyAccessError) as exc_ep:
+                gw.dispatch(
+                    "POST",
+                    "/v1/workers/storage/data-keys/issue",
+                    {
+                        "storage_endpoint_name": other_ep_name,
+                        "object_key": "runs/worker/denied.bin",
+                        "node_execution_id": node1,
+                    },
+                    worker_auth=auth,
+                )
+            assert exc_ep.value.status_code == 403
+
+            # Object outside endpoint prefix denied.
+            with pytest.raises(StorageKeyAccessError) as exc_pfx:
+                gw.dispatch(
+                    "POST",
+                    "/v1/workers/storage/data-keys/issue",
+                    {
+                        "storage_endpoint_name": ep_name,
+                        "object_key": "other-prefix/escape.bin",
+                        "node_execution_id": node1,
+                    },
+                    worker_auth=auth,
+                )
+            assert exc_pfx.value.status_code == 403
+
+            # KEK rotation re-wraps both portal and worker storage_object keys; worker release still decrypts.
+            report = rotate_kek_and_rewrap(conn, admin_tok, provider, aad_for=str.encode)
+            assert report.active_version == "v2"
+            assert w_dk_id in report.rewrapped
+            assert portal_issued["data_key_id"] in report.rewrapped
+
+            status, w_rel_rot = gw.dispatch(
+                "POST",
+                "/v1/workers/storage/data-keys/release",
+                {
+                    "data_key_id": w_dk_id,
+                    "storage_endpoint_name": ep_name,
+                    "object_key": "runs/worker/artifact.bin",
+                    "node_execution_id": node1,
+                },
+                worker_auth=auth,
+            )
+            assert status == 200
+            assert decrypt_storage_object_bytes(w_env, data_key=base64.b64decode(w_rel_rot["data_key_b64"])) == b"worker-leased-payload"
+
+            # Expired lease fails closed with 403 and records outcome='denied' in storage ledger.
+            conn.execute(
+                "UPDATE wf.task_lease SET lease_expires_at_utc = now() - interval '1 minute' WHERE node_execution_id = %s",
+                (node1,),
+            )
+            with pytest.raises(StorageKeyAccessError) as exc_exp:
+                gw.dispatch(
+                    "POST",
+                    "/v1/workers/storage/data-keys/release",
+                    {
+                        "data_key_id": w_dk_id,
+                        "storage_endpoint_name": ep_name,
+                        "object_key": "runs/worker/artifact.bin",
+                        "node_execution_id": node1,
+                    },
+                    worker_auth=auth,
+                )
+            assert exc_exp.value.status_code == 403
+
+            # Restore lease, shred worker subject key, and verify fail-closed 410 DATA_KEY_DESTROYED.
+            conn.execute(
+                "UPDATE wf.task_lease SET lease_expires_at_utc = now() + interval '10 minutes' WHERE node_execution_id = %s",
+                (node1,),
+            )
+            shredded = conn.execute(
+                "SELECT data_key_id FROM portal.sp_session_shred_subject(%s, %s, NULL, 'g3 shred test')",
+                (admin_tok, worker_subject),
+            ).fetchall()
+            assert any(str(r[0]) == w_dk_id for r in shredded)
+
+            with pytest.raises(StorageKeyAccessError) as exc_shred:
+                gw.dispatch(
+                    "POST",
+                    "/v1/workers/storage/data-keys/release",
+                    {
+                        "data_key_id": w_dk_id,
+                        "storage_endpoint_name": ep_name,
+                        "object_key": "runs/worker/artifact.bin",
+                        "node_execution_id": node1,
+                    },
+                    worker_auth=auth,
+                )
+            assert exc_shred.value.status_code == 410
+            assert exc_shred.value.error_code == "DATA_KEY_DESTROYED"
+
+            # Audit ledger contains allowed + denied data_key_issue/data_key_release rows, verifies cleanly,
+            # and does not create false positives in storage credential reconciliation.
+            audit_ops = conn.execute(
+                """SELECT operation, outcome
+                   FROM portal.storage_access_audit
+                   WHERE storage_endpoint_name = %s""",
+                (ep_name,),
+            ).fetchall()
+            assert ("data_key_issue", "allowed") in audit_ops
+            assert ("data_key_release", "allowed") in audit_ops
+            assert ("data_key_release", "denied") in audit_ops
+            recon = conn.execute(
+                "SELECT finding FROM portal.fn_storage_credential_reconciliation() WHERE storage_endpoint_name = %s",
+                (ep_name,),
+            ).fetchall()
+            assert recon == []
+            assert conn.execute("SELECT * FROM portal.fn_ledger_verify_all()").fetchall() == []
+        finally:
+            db.close()

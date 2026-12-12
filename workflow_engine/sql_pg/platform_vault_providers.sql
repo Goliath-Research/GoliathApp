@@ -272,6 +272,10 @@ BEGIN
   UPDATE "Meta"."Fields" f SET "Description" = 'Registered key provider kind (portal.key_provider_kind)'
   FROM "Meta"."Classes" c
   WHERE f."ClassID" = c."ID" AND c."Name" = 'platform/DataKey' AND f."Name" = 'ProviderKind';
+
+  UPDATE "Meta"."Fields" f SET "Description" = 'meta_field, credential, blind_index, or storage_object'
+  FROM "Meta"."Classes" c
+  WHERE f."ClassID" = c."ID" AND c."Name" = 'platform/DataKey' AND f."Name" = 'Purpose';
 END
 $vault_meta$;
 
@@ -312,20 +316,27 @@ BEGIN
 END;
 $$;
 
--- G6: storage ledger gains the credential_issue operation.
+-- G6/G3: storage ledger supports credential_issue, data_key_issue, and data_key_release operations.
 DO $storage_op$
 BEGIN
   IF EXISTS (
     SELECT 1 FROM pg_constraint
     WHERE conname = 'CK_portal_storage_access_operation'
-      AND pg_get_constraintdef(oid) NOT LIKE '%credential_issue%'
+      AND (
+        pg_get_constraintdef(oid) NOT LIKE '%credential_issue%'
+        OR pg_get_constraintdef(oid) NOT LIKE '%data_key_issue%'
+        OR pg_get_constraintdef(oid) NOT LIKE '%data_key_release%'
+      )
   ) THEN
     ALTER TABLE portal.storage_access_audit DROP CONSTRAINT "CK_portal_storage_access_operation";
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_portal_storage_access_operation') THEN
     ALTER TABLE portal.storage_access_audit
       ADD CONSTRAINT "CK_portal_storage_access_operation"
-      CHECK (operation IN ('read', 'write', 'list', 'delete', 'presign', 'head', 'copy', 'credential_issue'));
+      CHECK (operation IN (
+        'read', 'write', 'list', 'delete', 'presign', 'head', 'copy',
+        'credential_issue', 'data_key_issue', 'data_key_release'
+      ));
   END IF;
 END
 $storage_op$;
@@ -584,7 +595,8 @@ AS $$
     SELECT a.correlation_id, a.worker_id, a.storage_endpoint_name,
            count(*) AS n, min(a.recorded_at_utc) AS first_at, max(a.recorded_at_utc) AS last_at
     FROM portal.storage_access_audit a
-    WHERE a.actor_kind = 'worker' AND a.operation <> 'credential_issue'
+    WHERE a.actor_kind = 'worker'
+      AND a.operation NOT IN ('credential_issue', 'data_key_issue', 'data_key_release')
       AND a.recorded_at_utc >= p_since_utc
     GROUP BY a.correlation_id, a.worker_id, a.storage_endpoint_name
   )
@@ -617,5 +629,480 @@ AS $$
 $$;
 
 REVOKE EXECUTE ON FUNCTION portal.fn_storage_credential_reconciliation(timestamptz) FROM PUBLIC;
+
+-- G3: Authorize a worker's active task lease and storage endpoint/object scope BEFORE
+-- calling the KeyProvider to wrap a new storage_object DEK.
+CREATE OR REPLACE FUNCTION wf.sp_worker_storage_data_key_authorize(
+  p_worker_id bigint,
+  p_session_token text,
+  p_identity_token text,
+  p_client_ip text,
+  p_storage_endpoint_name text,
+  p_object_key text,
+  p_node_execution_id bigint
+)
+RETURNS TABLE (
+  workflow_instance_id bigint,
+  study_row_id bigint,
+  site_id bigint,
+  provider text,
+  bucket_or_container text,
+  object_prefix text,
+  lease_expires_at_utc timestamptz
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = wf, portal, cfg, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_ep_name text := btrim(COALESCE(p_storage_endpoint_name, ''));
+  v_obj_key text := btrim(COALESCE(p_object_key, ''));
+  v_instance bigint;
+  v_lease_exp timestamptz;
+  v_input_json jsonb;
+  v_context_json jsonb;
+  v_ep record;
+  v_cred_name text;
+  v_authorized boolean := false;
+  v_bucket text;
+  v_prefix text;
+  v_study_row_id bigint;
+  v_site_id bigint;
+BEGIN
+  CALL wf.wf_worker_authenticate(p_worker_id, p_session_token, p_identity_token, p_client_ip);
+
+  IF v_ep_name = '' OR v_obj_key = '' THEN
+    RAISE EXCEPTION 'storage_endpoint_name and object_key are required' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT ne.workflow_instance_id, ne.input_json, wi.context_json, tl.lease_expires_at_utc
+  INTO v_instance, v_input_json, v_context_json, v_lease_exp
+  FROM wf.task_lease tl
+  JOIN wf.node_execution ne ON ne.id = tl.node_execution_id
+  JOIN wf.workflow_instance wi ON wi.id = ne.workflow_instance_id
+  WHERE tl.node_execution_id = p_node_execution_id
+    AND tl.worker_id = p_worker_id
+    AND tl.lease_expires_at_utc > now();
+  IF v_instance IS NULL THEN
+    RAISE EXCEPTION 'worker holds no active lease on node execution %', p_node_execution_id
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT e.* INTO v_ep
+  FROM cfg.storage_endpoint e
+  WHERE e.name = v_ep_name AND e.status = 'published'
+  ORDER BY e.id DESC
+  LIMIT 1;
+  IF v_ep.id IS NULL THEN
+    RAISE EXCEPTION 'published storage endpoint % not found', p_storage_endpoint_name USING ERRCODE = 'P0002';
+  END IF;
+
+  SELECT c.name INTO v_cred_name
+  FROM cfg.credential c
+  WHERE (v_ep.credential_id IS NOT NULL AND c.id = v_ep.credential_id)
+     OR (v_ep.credential_id IS NULL AND c.name = v_ep.credential_name AND c.status = 'published')
+  ORDER BY c.id DESC
+  LIMIT 1;
+
+  v_authorized :=
+    wf.fn_jsonb_references_storage_endpoint(v_input_json, v_ep.name, v_cred_name, 0)
+    OR wf.fn_jsonb_references_storage_endpoint(v_context_json, v_ep.name, v_cred_name, 0)
+    OR EXISTS (
+      SELECT 1
+      FROM cfg.study_instance_link l
+      JOIN cfg.study s ON s.id = l.study_row_id
+      WHERE l.workflow_instance_id = v_instance
+        AND (
+          (
+            jsonb_typeof(s.document_json -> 'storage') = 'object'
+            AND EXISTS (
+              SELECT 1
+              FROM jsonb_each_text(s.document_json -> 'storage') kv(k, v)
+              WHERE kv.k LIKE '%EndpointId' AND kv.v = v_ep.id::text
+            )
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM cfg.site_reference_asset sra
+            JOIN cfg.reference_asset ra ON ra.id = sra.reference_asset_id
+            WHERE l.site_id IS NOT NULL
+              AND sra.site_id = l.site_id
+              AND ra.storage_endpoint_id = v_ep.id
+          )
+        )
+    );
+  IF NOT COALESCE(v_authorized, false) THEN
+    RAISE EXCEPTION 'storage endpoint % is not authorized for node execution %', v_ep.name, p_node_execution_id
+      USING ERRCODE = '42501';
+  END IF;
+
+  v_bucket := COALESCE(
+    NULLIF(v_ep.location_json ->> 'bucket', ''),
+    NULLIF(v_ep.location_json ->> 'container', ''),
+    NULLIF(v_ep.location_json ->> 'uri', ''),
+    v_ep.name
+  );
+  v_prefix := COALESCE(NULLIF(v_ep.location_json ->> 'prefix', ''), '*');
+
+  IF NOT portal.fn_storage_object_key_within_prefix(v_obj_key, v_prefix) THEN
+    RAISE EXCEPTION 'object_key % is outside endpoint % prefix %', v_obj_key, v_ep.name, v_prefix
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT l.study_row_id, l.site_id
+  INTO v_study_row_id, v_site_id
+  FROM cfg.study_instance_link l
+  WHERE l.workflow_instance_id = v_instance
+  ORDER BY l.id DESC
+  LIMIT 1;
+
+  RETURN QUERY
+  SELECT v_instance, v_study_row_id, v_site_id, v_ep.provider, v_bucket, v_prefix, v_lease_exp;
+END;
+$$;
+
+-- G3: Persist a wrapped storage_object data key for an active leased worker task and
+-- append a data_key_issue row to portal.storage_access_audit.
+CREATE OR REPLACE FUNCTION wf.sp_worker_storage_data_key_issue(
+  p_worker_id bigint,
+  p_session_token text,
+  p_identity_token text,
+  p_client_ip text,
+  p_data_key_id text,
+  p_storage_endpoint_name text,
+  p_object_key text,
+  p_subject_ref text,
+  p_provider_kind text,
+  p_provider_ref text,
+  p_kek_version text,
+  p_wrapped_key_b64 text,
+  p_node_execution_id bigint,
+  p_correlation_id text
+)
+RETURNS TABLE (
+  audit_id bigint,
+  data_key_id text,
+  storage_endpoint_name text,
+  provider text,
+  bucket_or_container text,
+  object_key text,
+  subject_ref text,
+  lease_expires_at_utc timestamptz,
+  recorded_at_utc timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = wf, portal, cfg, pg_temp
+SET "TimeZone" = 'UTC'
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_corr text := btrim(COALESCE(p_correlation_id, ''));
+  v_id text := NULLIF(btrim(COALESCE(p_data_key_id, '')), '');
+  v_obj_key text := btrim(COALESCE(p_object_key, ''));
+  v_auth record;
+  v_sub text;
+  v_user_id integer;
+  v_audit_id bigint;
+  v_ts timestamptz;
+BEGIN
+  IF v_corr !~ '^[A-Za-z0-9._:-]{8,128}$' THEN
+    RAISE EXCEPTION 'correlation_id is required (8-128 characters [A-Za-z0-9._:-])' USING ERRCODE = '22023';
+  END IF;
+  IF v_id IS NULL OR NULLIF(btrim(COALESCE(p_wrapped_key_b64, '')), '') IS NULL THEN
+    RAISE EXCEPTION 'data_key_id and wrapped_key_b64 are required' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO v_auth
+  FROM wf.sp_worker_storage_data_key_authorize(
+    p_worker_id, p_session_token, p_identity_token, p_client_ip,
+    p_storage_endpoint_name, v_obj_key, p_node_execution_id
+  )
+  LIMIT 1;
+
+  v_sub := COALESCE(
+    NULLIF(btrim(COALESCE(p_subject_ref, '')), ''),
+    format('storage:%s:%s', btrim(p_storage_endpoint_name), v_obj_key)
+  );
+
+  SELECT w.rbac_user_id INTO v_user_id FROM wf.worker w WHERE w.id = p_worker_id;
+
+  INSERT INTO portal.data_key (
+    data_key_id, scope_id, subject_ref, purpose, provider_kind, provider_ref, kek_version, wrapped_key_b64, status
+  ) VALUES (
+    v_id,
+    NULL,
+    v_sub,
+    'storage_object',
+    p_provider_kind,
+    p_provider_ref,
+    p_kek_version,
+    p_wrapped_key_b64,
+    'ACTIVE'
+  );
+
+  INSERT INTO portal.storage_object_data_key (
+    data_key_id, storage_endpoint_name, bucket_or_container, object_key,
+    workflow_instance_id, study_row_id, site_id,
+    created_by_actor_kind, created_by_worker_id, created_by_user_id
+  ) VALUES (
+    v_id, btrim(p_storage_endpoint_name), v_auth.bucket_or_container, v_obj_key,
+    v_auth.workflow_instance_id, v_auth.study_row_id, v_auth.site_id,
+    'worker', p_worker_id, v_user_id
+  );
+
+  INSERT INTO portal.storage_access_audit (
+    actor_kind, actor_user_id, worker_id, workflow_instance_id, node_execution_id,
+    storage_endpoint_name, provider, operation, bucket_or_container, object_key,
+    outcome, client_ip, correlation_id
+  ) VALUES (
+    'worker', v_user_id, p_worker_id, v_auth.workflow_instance_id, p_node_execution_id,
+    btrim(p_storage_endpoint_name), v_auth.provider, 'data_key_issue', v_auth.bucket_or_container, v_obj_key,
+    'allowed', p_client_ip, v_corr
+  )
+  RETURNING portal.storage_access_audit.audit_id, portal.storage_access_audit.recorded_at_utc
+  INTO v_audit_id, v_ts;
+
+  RETURN QUERY
+  SELECT
+    v_audit_id,
+    v_id,
+    btrim(p_storage_endpoint_name),
+    v_auth.provider,
+    v_auth.bucket_or_container,
+    v_obj_key,
+    v_sub,
+    v_auth.lease_expires_at_utc,
+    v_ts;
+END;
+$$;
+
+-- G3: Lease-bound, scope-bound release of a storage_object wrapped data key for a worker.
+-- Fails closed on expired/missing lease, endpoint/object/study/site mismatch, or shredded key.
+CREATE OR REPLACE FUNCTION wf.sp_worker_storage_data_key_release(
+  p_worker_id bigint,
+  p_session_token text,
+  p_identity_token text,
+  p_client_ip text,
+  p_data_key_id text,
+  p_storage_endpoint_name text,
+  p_object_key text,
+  p_node_execution_id bigint,
+  p_correlation_id text
+)
+RETURNS TABLE (
+  audit_id bigint,
+  data_key_id text,
+  storage_endpoint_name text,
+  provider text,
+  bucket_or_container text,
+  object_key text,
+  subject_ref text,
+  provider_kind text,
+  provider_ref text,
+  kek_version text,
+  wrapped_key_b64 text,
+  lease_expires_at_utc timestamptz,
+  recorded_at_utc timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = wf, portal, cfg, pg_temp
+SET "TimeZone" = 'UTC'
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_corr text := btrim(COALESCE(p_correlation_id, ''));
+  v_id text := NULLIF(btrim(COALESCE(p_data_key_id, '')), '');
+  v_ep_name text := btrim(COALESCE(p_storage_endpoint_name, ''));
+  v_obj_key text := btrim(COALESCE(p_object_key, ''));
+  v_auth record;
+  v_row record;
+  v_user_id integer;
+  v_audit_id bigint;
+  v_ts timestamptz;
+BEGIN
+  IF v_corr !~ '^[A-Za-z0-9._:-]{8,128}$' THEN
+    RAISE EXCEPTION 'correlation_id is required (8-128 characters [A-Za-z0-9._:-])' USING ERRCODE = '22023';
+  END IF;
+  IF v_id IS NULL THEN
+    RAISE EXCEPTION 'data_key_id is required' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO v_auth
+  FROM wf.sp_worker_storage_data_key_authorize(
+    p_worker_id, p_session_token, p_identity_token, p_client_ip,
+    v_ep_name, v_obj_key, p_node_execution_id
+  )
+  LIMIT 1;
+
+  SELECT
+    dk.data_key_id,
+    dk.subject_ref,
+    dk.purpose,
+    dk.provider_kind,
+    dk.provider_ref,
+    dk.kek_version,
+    dk.wrapped_key_b64,
+    dk.status::text AS status,
+    sdk.storage_endpoint_name,
+    sdk.bucket_or_container,
+    sdk.object_key,
+    sdk.workflow_instance_id,
+    sdk.study_row_id,
+    sdk.site_id
+  INTO v_row
+  FROM portal.data_key dk
+  JOIN portal.storage_object_data_key sdk ON sdk.data_key_id = dk.data_key_id
+  WHERE dk.data_key_id = v_id
+    AND dk.purpose = 'storage_object';
+
+  IF v_row.data_key_id IS NULL THEN
+    RAISE EXCEPTION 'storage_object data key % not found', v_id USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_row.storage_endpoint_name <> v_ep_name OR v_row.object_key <> v_obj_key THEN
+    RAISE EXCEPTION 'storage_object data key % is not bound to endpoint % and object %',
+      v_id, v_ep_name, v_obj_key USING ERRCODE = '42501';
+  END IF;
+
+  -- Enforce study/site/instance scope binding when the key was created inside a workflow scope.
+  IF v_row.study_row_id IS NOT NULL THEN
+    IF v_auth.study_row_id IS DISTINCT FROM v_row.study_row_id
+       OR (v_row.site_id IS NOT NULL AND v_auth.site_id IS DISTINCT FROM v_row.site_id) THEN
+      RAISE EXCEPTION 'storage_object data key % is outside leased study/site scope', v_id
+        USING ERRCODE = '42501';
+    END IF;
+  ELSIF v_row.workflow_instance_id IS NOT NULL THEN
+    IF v_auth.workflow_instance_id IS DISTINCT FROM v_row.workflow_instance_id THEN
+      RAISE EXCEPTION 'storage_object data key % is bound to a different workflow instance', v_id
+        USING ERRCODE = '42501';
+    END IF;
+  END IF;
+
+  IF v_row.status = 'DESTROYED' OR v_row.wrapped_key_b64 IS NULL THEN
+    RAISE EXCEPTION 'DATA_KEY_DESTROYED: storage_object data key % has been shredded', v_id
+      USING ERRCODE = '42501';
+  END IF;
+
+  SELECT w.rbac_user_id INTO v_user_id FROM wf.worker w WHERE w.id = p_worker_id;
+
+  INSERT INTO portal.storage_access_audit (
+    actor_kind, actor_user_id, worker_id, workflow_instance_id, node_execution_id,
+    storage_endpoint_name, provider, operation, bucket_or_container, object_key,
+    outcome, client_ip, correlation_id
+  ) VALUES (
+    'worker', v_user_id, p_worker_id, v_auth.workflow_instance_id, p_node_execution_id,
+    v_row.storage_endpoint_name, v_auth.provider, 'data_key_release', v_row.bucket_or_container, v_row.object_key,
+    'allowed', p_client_ip, v_corr
+  )
+  RETURNING portal.storage_access_audit.audit_id, portal.storage_access_audit.recorded_at_utc
+  INTO v_audit_id, v_ts;
+
+  RETURN QUERY
+  SELECT
+    v_audit_id,
+    v_row.data_key_id,
+    v_row.storage_endpoint_name,
+    v_auth.provider,
+    v_row.bucket_or_container,
+    v_row.object_key,
+    v_row.subject_ref,
+    v_row.provider_kind,
+    v_row.provider_ref,
+    v_row.kek_version,
+    v_row.wrapped_key_b64,
+    v_auth.lease_expires_at_utc,
+    v_ts;
+END;
+$$;
+
+-- G3: Record a denied or failed worker data_key_issue / data_key_release attempt in the storage ledger.
+CREATE OR REPLACE FUNCTION wf.sp_worker_storage_data_key_audit_event(
+  p_worker_id bigint,
+  p_session_token text,
+  p_identity_token text,
+  p_client_ip text,
+  p_storage_endpoint_name text,
+  p_object_key text,
+  p_operation text,
+  p_outcome text,
+  p_error_code text,
+  p_correlation_id text,
+  p_node_execution_id bigint DEFAULT NULL
+)
+RETURNS TABLE (
+  audit_id bigint,
+  recorded_at_utc timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = wf, portal, cfg, pg_temp
+SET "TimeZone" = 'UTC'
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_op text := lower(btrim(COALESCE(p_operation, '')));
+  v_outcome text := lower(btrim(COALESCE(p_outcome, '')));
+  v_corr text := btrim(COALESCE(p_correlation_id, ''));
+  v_ep_name text := COALESCE(NULLIF(btrim(COALESCE(p_storage_endpoint_name, '')), ''), 'unspecified');
+  v_obj_key text := COALESCE(NULLIF(btrim(COALESCE(p_object_key, '')), ''), '*');
+  v_provider text := 'unspecified';
+  v_bucket text := v_ep_name;
+  v_instance bigint;
+  v_user_id integer;
+  v_audit_id bigint;
+  v_ts timestamptz;
+BEGIN
+  CALL wf.wf_worker_authenticate(p_worker_id, p_session_token, p_identity_token, p_client_ip);
+
+  IF v_op NOT IN ('data_key_issue', 'data_key_release') THEN
+    RAISE EXCEPTION 'invalid data key audit operation %', p_operation USING ERRCODE = '22023';
+  END IF;
+  IF v_outcome NOT IN ('denied', 'error') THEN
+    RAISE EXCEPTION 'invalid data key audit outcome %', p_outcome USING ERRCODE = '22023';
+  END IF;
+  IF v_corr !~ '^[A-Za-z0-9._:-]{8,128}$' THEN
+    RAISE EXCEPTION 'correlation_id is required (8-128 characters [A-Za-z0-9._:-])' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT e.provider,
+         COALESCE(
+           NULLIF(e.location_json ->> 'bucket', ''),
+           NULLIF(e.location_json ->> 'container', ''),
+           NULLIF(e.location_json ->> 'uri', ''),
+           e.name
+         )
+  INTO v_provider, v_bucket
+  FROM cfg.storage_endpoint e
+  WHERE e.name = v_ep_name
+  ORDER BY e.id DESC
+  LIMIT 1;
+
+  IF p_node_execution_id IS NOT NULL THEN
+    SELECT ne.workflow_instance_id INTO v_instance
+    FROM wf.node_execution ne
+    WHERE ne.id = p_node_execution_id;
+  END IF;
+
+  SELECT w.rbac_user_id INTO v_user_id FROM wf.worker w WHERE w.id = p_worker_id;
+
+  INSERT INTO portal.storage_access_audit (
+    actor_kind, actor_user_id, worker_id, workflow_instance_id, node_execution_id,
+    storage_endpoint_name, provider, operation, bucket_or_container, object_key,
+    outcome, error_code, client_ip, correlation_id
+  ) VALUES (
+    'worker', v_user_id, p_worker_id, v_instance, p_node_execution_id,
+    v_ep_name, COALESCE(v_provider, 'unspecified'), v_op, COALESCE(v_bucket, v_ep_name), v_obj_key,
+    v_outcome, NULLIF(btrim(COALESCE(p_error_code, '')), ''), p_client_ip, v_corr
+  )
+  RETURNING portal.storage_access_audit.audit_id, portal.storage_access_audit.recorded_at_utc
+  INTO v_audit_id, v_ts;
+
+  RETURN QUERY SELECT v_audit_id, v_ts;
+END;
+$$;
 
 COMMIT;

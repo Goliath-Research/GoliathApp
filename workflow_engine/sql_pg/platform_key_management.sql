@@ -3,6 +3,7 @@
   W12 — Restricted Meta field ciphertext enforcement & keyed blind index
   W13 — Encrypted cfg.credential ciphertext columns & key rotation
   G1  — Live restricted Meta field write encryption & authorized read decryption helpers
+  G3  — storage_object data keys, object-scope binding, and audited key release
 
   Idempotent: safe to re-run with apply_schema.sh. UTC timestamps only.
 */
@@ -79,17 +80,60 @@ CREATE TABLE IF NOT EXISTS portal.data_key (
   rotated_at_utc timestamptz NULL,
   destroyed_at_utc timestamptz NULL,
   CONSTRAINT "CK_portal_data_key_purpose"
-    CHECK (purpose IN ('meta_field', 'credential', 'blind_index')),
+    CHECK (purpose IN ('meta_field', 'credential', 'blind_index', 'storage_object')),
   CONSTRAINT "CK_portal_data_key_provider"
     CHECK (provider_kind IN ('local', 'azure_key_vault')),
   CONSTRAINT "CK_portal_data_key_status"
     CHECK (status IN ('ACTIVE', 'ROTATED', 'DESTROYED'))
 );
 
+DO $data_key_purpose_upgrade$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'CK_portal_data_key_purpose'
+      AND pg_get_constraintdef(oid) NOT LIKE '%storage_object%'
+  ) THEN
+    ALTER TABLE portal.data_key DROP CONSTRAINT "CK_portal_data_key_purpose";
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'CK_portal_data_key_purpose') THEN
+    ALTER TABLE portal.data_key
+      ADD CONSTRAINT "CK_portal_data_key_purpose"
+      CHECK (purpose IN ('meta_field', 'credential', 'blind_index', 'storage_object'));
+  END IF;
+END
+$data_key_purpose_upgrade$;
+
 CREATE INDEX IF NOT EXISTS "IX_portal_data_key_subject"
   ON portal.data_key (scope_id, subject_ref, purpose, status);
 
 REVOKE ALL ON portal.data_key FROM PUBLIC;
+
+-- G3: Object-scope binding for purpose='storage_object' data keys.
+CREATE TABLE IF NOT EXISTS portal.storage_object_data_key (
+  data_key_id text PRIMARY KEY REFERENCES portal.data_key (data_key_id) ON DELETE CASCADE,
+  storage_endpoint_name text NOT NULL,
+  bucket_or_container text NOT NULL,
+  object_key text NOT NULL,
+  workflow_instance_id bigint NULL REFERENCES wf.workflow_instance (id),
+  study_row_id bigint NULL,
+  site_id bigint NULL,
+  created_by_actor_kind text NOT NULL DEFAULT 'portal',
+  created_by_worker_id bigint NULL,
+  created_by_user_id integer NULL,
+  created_at_utc timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT "CK_portal_storage_object_data_key_actor"
+    CHECK (created_by_actor_kind IN ('portal', 'worker'))
+);
+
+CREATE INDEX IF NOT EXISTS "IX_portal_storage_object_data_key_scope"
+  ON portal.storage_object_data_key (storage_endpoint_name, object_key);
+
+CREATE INDEX IF NOT EXISTS "IX_portal_storage_object_data_key_instance"
+  ON portal.storage_object_data_key (workflow_instance_id)
+  WHERE workflow_instance_id IS NOT NULL;
+
+REVOKE ALL ON portal.storage_object_data_key FROM PUBLIC;
 
 CREATE TABLE IF NOT EXISTS portal.restricted_blind_index (
   obj_id integer NOT NULL REFERENCES "Meta"."Objs" ("ID") ON DELETE CASCADE,
@@ -231,7 +275,7 @@ BEGIN
       ('Label', v_text, true, 'Display label'),
       ('DataKeyId', v_text, true, 'Opaque data-key identifier'),
       ('SubjectRef', v_text, false, 'Per-subject scope identifier'),
-      ('Purpose', v_text, true, 'meta_field, credential, or blind_index'),
+      ('Purpose', v_text, true, 'meta_field, credential, blind_index, or storage_object'),
       ('ProviderKind', v_text, true, 'local or azure_key_vault'),
       ('ProviderRef', v_text, true, 'Typed reference to KeyProvider instance'),
       ('KekVersion', v_text, true, 'Wrapping KEK version'),
@@ -950,6 +994,340 @@ BEGIN
   );
 
   RETURN v_id;
+END;
+$$;
+
+-- G3: Validate an object key is safe (no leading slash, no '..' traversal, no control chars)
+-- and falls within the endpoint's configured prefix (when non-wildcard).
+CREATE OR REPLACE FUNCTION portal.fn_storage_object_key_within_prefix(
+  p_object_key text,
+  p_prefix text DEFAULT '*'
+)
+RETURNS boolean
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = portal, pg_temp
+AS $$
+DECLARE
+  v_key text := btrim(COALESCE(p_object_key, ''));
+  v_pfx text := btrim(COALESCE(p_prefix, ''));
+BEGIN
+  IF v_key = '' OR length(v_key) > 1024 THEN
+    RETURN false;
+  END IF;
+  IF left(v_key, 1) = '/' OR v_key ~ E'[\\x00-\\x1F\\x7F]' OR v_key ~ '(^|/)\\.\\.(/|$)' THEN
+    RETURN false;
+  END IF;
+  IF v_pfx = '' OR v_pfx = '*' THEN
+    RETURN true;
+  END IF;
+  v_pfx := ltrim(v_pfx, '/');
+  IF v_pfx = '' OR v_pfx = '*' THEN
+    RETURN true;
+  END IF;
+  RETURN left(v_key, length(v_pfx)) = v_pfx;
+END;
+$$;
+
+-- G3: Register a storage_object data key for an authorized portal session, bound to a published
+-- storage endpoint and object key, with an append-only storage ledger row.
+CREATE OR REPLACE FUNCTION portal.sp_session_storage_data_key_register(
+  p_session_token text,
+  p_data_key_id text,
+  p_storage_endpoint_name text,
+  p_object_key text,
+  p_subject_ref text,
+  p_provider_kind text,
+  p_provider_ref text,
+  p_kek_version text,
+  p_wrapped_key_b64 text,
+  p_correlation_id text DEFAULT NULL
+)
+RETURNS TABLE (
+  data_key_id text,
+  storage_endpoint_name text,
+  bucket_or_container text,
+  object_key text,
+  subject_ref text,
+  status text,
+  audit_id bigint,
+  created_at_utc timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, "Meta", "RBAC", cfg, pg_temp
+SET "TimeZone" = 'UTC'
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_ctx record;
+  v_id text := NULLIF(btrim(COALESCE(p_data_key_id, '')), '');
+  v_ep_name text := NULLIF(btrim(COALESCE(p_storage_endpoint_name, '')), '');
+  v_obj_key text := NULLIF(btrim(COALESCE(p_object_key, '')), '');
+  v_ep record;
+  v_bucket text;
+  v_prefix text;
+  v_sub text;
+  v_now timestamptz := now();
+  v_cls int;
+  v_obj int;
+  v_audit_id bigint;
+  v_bg_id int;
+BEGIN
+  SELECT * INTO v_ctx FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_ctx.session_id IS NULL OR COALESCE(v_ctx.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF v_ctx.active_scope_id IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'active scope required for storage data key registration');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_ctx.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+  IF NOT (
+    portal.fn_session_meta_permission_in_active_scope(
+      v_ctx.session_id, v_ctx.user_id, 'meta.object.write', v_ctx.active_scope_id
+    )
+    OR portal.fn_session_has_permission(
+      v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'platform.security.admin'
+    )
+  ) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'permission denied for storage data key registration');
+  END IF;
+
+  IF v_id IS NULL OR NULLIF(btrim(COALESCE(p_wrapped_key_b64, '')), '') IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'data_key_id and wrapped_key_b64 are required');
+  END IF;
+  IF v_ep_name IS NULL OR v_obj_key IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'storage_endpoint_name and object_key are required');
+  END IF;
+
+  SELECT e.* INTO v_ep
+  FROM cfg.storage_endpoint e
+  WHERE e.name = v_ep_name AND e.status = 'published'
+  ORDER BY e.id DESC
+  LIMIT 1;
+  IF v_ep.id IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS404', format('published storage endpoint %s not found', v_ep_name));
+  END IF;
+
+  v_bucket := COALESCE(
+    NULLIF(v_ep.location_json ->> 'bucket', ''),
+    NULLIF(v_ep.location_json ->> 'container', ''),
+    NULLIF(v_ep.location_json ->> 'uri', ''),
+    v_ep.name
+  );
+  v_prefix := COALESCE(NULLIF(v_ep.location_json ->> 'prefix', ''), '*');
+
+  IF NOT portal.fn_storage_object_key_within_prefix(v_obj_key, v_prefix) THEN
+    PERFORM portal.fn_semantic_raise(
+      'GS403',
+      format('object_key %s is outside endpoint %s prefix %s', v_obj_key, v_ep.name, v_prefix)
+    );
+  END IF;
+
+  v_sub := COALESCE(
+    NULLIF(btrim(COALESCE(p_subject_ref, '')), ''),
+    format('storage:%s:%s', v_ep.name, v_obj_key)
+  );
+
+  INSERT INTO portal.data_key (
+    data_key_id, scope_id, subject_ref, purpose, provider_kind, provider_ref, kek_version, wrapped_key_b64, status
+  ) VALUES (
+    v_id,
+    v_ctx.active_scope_id,
+    v_sub,
+    'storage_object',
+    p_provider_kind,
+    p_provider_ref,
+    p_kek_version,
+    p_wrapped_key_b64,
+    'ACTIVE'
+  );
+
+  INSERT INTO portal.storage_object_data_key (
+    data_key_id, storage_endpoint_name, bucket_or_container, object_key,
+    created_by_actor_kind, created_by_user_id, created_at_utc
+  ) VALUES (
+    v_id, v_ep.name, v_bucket, v_obj_key,
+    'portal', v_ctx.user_id, v_now
+  );
+
+  SELECT c."ID" INTO v_cls FROM "Meta"."Classes" c WHERE c."Name" = 'platform/DataKey' LIMIT 1;
+  IF v_cls IS NOT NULL THEN
+    PERFORM set_config('goliath.actor_user_id', v_ctx.user_id::text, true);
+    PERFORM set_config('goliath.actor_session_id', v_ctx.session_id::text, true);
+    v_obj := "Meta".sp_obj_insert(
+      v_cls,
+      jsonb_strip_nulls(jsonb_build_object(
+        'Label', format('DataKey %s', v_id),
+        'DataKeyId', v_id,
+        'SubjectRef', v_sub,
+        'Purpose', 'storage_object',
+        'ProviderKind', p_provider_kind,
+        'ProviderRef', p_provider_ref,
+        'KekVersion', p_kek_version,
+        'Status', 'ACTIVE',
+        'CreatedAtUtc', to_char(v_now, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+      ))
+    );
+    INSERT INTO portal."ScopedMetaObjects" ("ObjID", "ScopeID")
+    VALUES (v_obj, v_ctx.active_scope_id);
+  END IF;
+
+  v_bg_id := portal.fn_active_break_glass_grant_id(v_ctx.user_id, v_ctx.active_scope_id);
+
+  INSERT INTO portal.storage_access_audit (
+    actor_kind, actor_user_id, session_id, scope_id,
+    storage_endpoint_name, provider, operation, bucket_or_container, object_key,
+    outcome, correlation_id, break_glass_grant_id
+  ) VALUES (
+    'portal', v_ctx.user_id, v_ctx.session_id, v_ctx.active_scope_id,
+    v_ep.name, v_ep.provider, 'data_key_issue', v_bucket, v_obj_key,
+    'allowed', NULLIF(btrim(COALESCE(p_correlation_id, '')), ''), v_bg_id
+  )
+  RETURNING portal.storage_access_audit.audit_id INTO v_audit_id;
+
+  RETURN QUERY SELECT v_id, v_ep.name, v_bucket, v_obj_key, v_sub, 'ACTIVE'::text, v_audit_id, v_now;
+END;
+$$;
+
+-- G3: Audited, scope- and object-bound release of a storage_object wrapped data key
+-- for authorized portal sessions (requires meta.restricted.read or platform.security.admin).
+CREATE OR REPLACE FUNCTION portal.sp_session_storage_data_key_release(
+  p_session_token text,
+  p_data_key_id text,
+  p_storage_endpoint_name text,
+  p_object_key text,
+  p_correlation_id text DEFAULT NULL
+)
+RETURNS TABLE (
+  data_key_id text,
+  storage_endpoint_name text,
+  bucket_or_container text,
+  object_key text,
+  subject_ref text,
+  provider_kind text,
+  provider_ref text,
+  kek_version text,
+  wrapped_key_b64 text,
+  status text,
+  audit_id bigint,
+  recorded_at_utc timestamptz
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, "RBAC", cfg, pg_temp
+SET "TimeZone" = 'UTC'
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_ctx record;
+  v_id text := NULLIF(btrim(COALESCE(p_data_key_id, '')), '');
+  v_ep_name text := NULLIF(btrim(COALESCE(p_storage_endpoint_name, '')), '');
+  v_obj_key text := NULLIF(btrim(COALESCE(p_object_key, '')), '');
+  v_row record;
+  v_provider text;
+  v_bg_id int;
+  v_audit_id bigint;
+  v_ts timestamptz;
+BEGIN
+  SELECT * INTO v_ctx FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_ctx.session_id IS NULL OR COALESCE(v_ctx.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF v_ctx.active_scope_id IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'active scope required');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_ctx.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+  IF NOT (
+    portal.fn_session_has_permission(v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'meta.restricted.read')
+    OR portal.fn_session_has_permission(v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'platform.security.admin')
+  ) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'permission denied for storage data key release');
+  END IF;
+
+  IF v_id IS NULL OR v_ep_name IS NULL OR v_obj_key IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'data_key_id, storage_endpoint_name, and object_key are required');
+  END IF;
+  IF NOT portal.fn_storage_object_key_within_prefix(v_obj_key, '*') THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'invalid object_key');
+  END IF;
+
+  SELECT
+    dk.data_key_id,
+    dk.subject_ref,
+    dk.purpose,
+    dk.provider_kind,
+    dk.provider_ref,
+    dk.kek_version,
+    dk.wrapped_key_b64,
+    dk.status::text AS status,
+    sdk.storage_endpoint_name,
+    sdk.bucket_or_container,
+    sdk.object_key
+  INTO v_row
+  FROM portal.data_key dk
+  JOIN portal.storage_object_data_key sdk ON sdk.data_key_id = dk.data_key_id
+  WHERE dk.data_key_id = v_id
+    AND dk.purpose = 'storage_object'
+    AND (dk.scope_id IS NULL OR dk.scope_id = v_ctx.active_scope_id);
+
+  IF v_row.data_key_id IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS404', format('storage_object data key %s not found', v_id));
+  END IF;
+
+  IF v_row.storage_endpoint_name <> v_ep_name OR v_row.object_key <> v_obj_key THEN
+    PERFORM portal.fn_semantic_raise(
+      'GS403',
+      format('data key %s is not bound to endpoint %s and object %s', v_id, v_ep_name, v_obj_key)
+    );
+  END IF;
+
+  IF v_row.status = 'DESTROYED' OR v_row.wrapped_key_b64 IS NULL THEN
+    PERFORM portal.fn_semantic_raise(
+      'GS409',
+      format('DATA_KEY_DESTROYED: storage_object data key %s has been shredded', v_id)
+    );
+  END IF;
+
+  SELECT e.provider INTO v_provider
+  FROM cfg.storage_endpoint e
+  WHERE e.name = v_row.storage_endpoint_name
+  ORDER BY e.id DESC
+  LIMIT 1;
+
+  v_bg_id := portal.fn_active_break_glass_grant_id(v_ctx.user_id, v_ctx.active_scope_id);
+
+  INSERT INTO portal.storage_access_audit (
+    actor_kind, actor_user_id, session_id, scope_id,
+    storage_endpoint_name, provider, operation, bucket_or_container, object_key,
+    outcome, correlation_id, break_glass_grant_id
+  ) VALUES (
+    'portal', v_ctx.user_id, v_ctx.session_id, v_ctx.active_scope_id,
+    v_row.storage_endpoint_name, COALESCE(v_provider, 'unspecified'), 'data_key_release',
+    v_row.bucket_or_container, v_row.object_key,
+    'allowed', NULLIF(btrim(COALESCE(p_correlation_id, '')), ''), v_bg_id
+  )
+  RETURNING portal.storage_access_audit.audit_id, portal.storage_access_audit.recorded_at_utc
+  INTO v_audit_id, v_ts;
+
+  RETURN QUERY
+  SELECT
+    v_row.data_key_id,
+    v_row.storage_endpoint_name,
+    v_row.bucket_or_container,
+    v_row.object_key,
+    v_row.subject_ref,
+    v_row.provider_kind,
+    v_row.provider_ref,
+    v_row.kek_version,
+    v_row.wrapped_key_b64,
+    v_row.status,
+    v_audit_id,
+    v_ts;
 END;
 $$;
 
