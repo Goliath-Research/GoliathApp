@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { coercePresentationKind } from "@goliath/client";
+import { coercePresentationKind, type OperatorNavNode } from "@goliath/client";
+import { mergeSemanticNavNodes } from "@/lib/semantic-nav-merge";
 import {
   isPortalBridgeConfigured,
   portalOperatorNavTree,
   portalSessionTouch,
   PortalSessionDeniedError,
 } from "@/server/portal/bridge";
+import { semanticListNavBindings } from "@/server/portal/exograph";
 import { buildSessionSetCookie, SESSION_COOKIE_NAME } from "@/server/session/cookies";
 import { jsonError, mapPortalError } from "@/server/http/errors";
 
@@ -24,17 +26,20 @@ export async function GET() {
     if (!touched) {
       return jsonError(401, "session expired");
     }
-    const rows = await portalOperatorNavTree(token);
-    const response = NextResponse.json({
-      nodes: rows.map((row) => ({
-        nodeId: row.nodeId,
-        parentId: row.parentId,
-        caption: row.caption,
-        seq: row.seq,
-        presentationKind: coercePresentationKind(row.presentationKind),
-        nodePath: row.nodePath,
-      })),
-    });
+    const [rows, navBindingsRes] = await Promise.all([
+      portalOperatorNavTree(token),
+      semanticListNavBindings(token).catch(() => ({ bindings: [] })),
+    ]);
+    const baseNodes: OperatorNavNode[] = rows.map((row) => ({
+      nodeId: row.nodeId,
+      parentId: row.parentId,
+      caption: row.caption,
+      seq: row.seq,
+      presentationKind: coercePresentationKind(row.presentationKind),
+      nodePath: row.nodePath,
+    }));
+    const nodes = mergeSemanticNavNodes(baseNodes, navBindingsRes.bindings);
+    const response = NextResponse.json({ nodes });
     response.headers.append("Set-Cookie", buildSessionSetCookie(token));
     return response;
   } catch (err) {

@@ -1424,3 +1424,312 @@ BEGIN
   RETURN 'deleted';
 END;
 $$;
+
+-- ── Phase 2 Semantic UI: Attributes with sensitivity, Nav/Action Bindings & Method Invocation ──
+
+CREATE OR REPLACE FUNCTION portal.sp_session_list_semantic_attributes_with_sensitivity(
+  p_session_token text,
+  p_entity_id integer DEFAULT NULL
+)
+RETURNS TABLE (
+  id integer,
+  entity_id integer,
+  code text,
+  column_name text,
+  json_type text,
+  role text,
+  filterable_ops text[],
+  sensitivity text
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_sess record;
+BEGIN
+  SELECT * INTO v_sess FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_sess.session_id IS NULL OR COALESCE(v_sess.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_sess.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    a.id,
+    a.entity_id,
+    a.code,
+    a.column_name,
+    a.json_type,
+    a.role::text,
+    a.filterable_ops,
+    a.sensitivity
+  FROM portal.semantic_attribute a
+  WHERE p_entity_id IS NULL OR a.entity_id = p_entity_id
+  ORDER BY a.entity_id, a.id, a.code;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.sp_session_list_semantic_nav_bindings(
+  p_session_token text
+)
+RETURNS TABLE (
+  id integer,
+  entity_id integer,
+  request_id integer,
+  nav_tree_id integer,
+  permission_code text,
+  namespace text,
+  entity_code text,
+  entity_display_name text,
+  request_code text,
+  caption text,
+  node_path text
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_sess record;
+BEGIN
+  SELECT * INTO v_sess FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_sess.session_id IS NULL OR COALESCE(v_sess.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_sess.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    nb.id,
+    nb.entity_id,
+    nb.request_id,
+    nb.nav_tree_id,
+    nb.permission_code,
+    COALESCE(e.namespace, re.namespace) AS namespace,
+    COALESCE(e.code, re.code) AS entity_code,
+    COALESCE(e.display_name, re.display_name) AS entity_display_name,
+    r.request_code,
+    nt.caption,
+    nt.node_path
+  FROM portal.semantic_nav_binding nb
+  INNER JOIN portal.sp_session_operator_nav_tree(p_session_token) nt
+    ON nt.node_id = nb.nav_tree_id
+  LEFT JOIN portal.semantic_entity e ON e.id = nb.entity_id
+  LEFT JOIN portal.semantic_request r ON r.id = nb.request_id
+  LEFT JOIN portal.semantic_entity re ON re.id = r.entity_id
+  WHERE (
+    nb.permission_code IS NULL
+    OR btrim(nb.permission_code) = ''
+    OR portal.fn_session_has_permission(
+      v_sess.session_id, v_sess.user_id, v_sess.active_scope_id, nb.permission_code
+    )
+  )
+  ORDER BY nt.seq, nb.id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.sp_session_list_semantic_action_bindings(
+  p_session_token text,
+  p_entity_id integer DEFAULT NULL
+)
+RETURNS TABLE (
+  workflow_action_id bigint,
+  action_name text,
+  method_id integer,
+  method_name text,
+  class_name text,
+  entity_id integer,
+  entity_namespace text,
+  entity_code text,
+  description text,
+  impl_kind text,
+  impl_ref text,
+  step_up_required boolean,
+  params_schema jsonb
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, wf, "Meta", "RBAC", pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_sess record;
+BEGIN
+  SELECT * INTO v_sess FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_sess.session_id IS NULL OR COALESCE(v_sess.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_sess.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+
+  RETURN QUERY
+  WITH bindings AS (
+    SELECT b.workflow_action_id, b.entity_id
+    FROM portal.semantic_action_binding b
+    UNION
+    SELECT a.id AS workflow_action_id, a.semantic_entity_id AS entity_id
+    FROM wf.workflow_action a
+    WHERE a.semantic_entity_id IS NOT NULL
+  )
+  SELECT
+    a.id AS workflow_action_id,
+    a.action_name,
+    m."ID"::integer AS method_id,
+    COALESCE(m."Name"::text, a.action_name) AS method_name,
+    c."Name"::text AS class_name,
+    b.entity_id,
+    e.namespace AS entity_namespace,
+    e.code AS entity_code,
+    COALESCE(m."Description"::text, a.description, '') AS description,
+    COALESCE(m."ImplKind"::text, 'action') AS impl_kind,
+    COALESCE(m."ImplRef"::text, a.action_name) AS impl_ref,
+    false AS step_up_required,
+    portal.fn_workflow_action_parameter_schema(a.action_name) AS params_schema
+  FROM wf.workflow_action a
+  LEFT JOIN bindings b ON b.workflow_action_id = a.id
+  LEFT JOIN portal.semantic_entity e ON e.id = b.entity_id
+  LEFT JOIN "Meta"."Methods" m
+    ON m."ImplKind" = 'action'
+   AND m."ImplRef" = a.action_name
+   AND NOT COALESCE(m."IsOverride", false)
+  LEFT JOIN "Meta"."Classes" c ON c."ID" = m."ClassID"
+  WHERE p_entity_id IS NULL OR b.entity_id = p_entity_id
+  ORDER BY e.namespace NULLS LAST, e.code NULLS LAST, a.action_name;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.sp_session_invoke_semantic_method(
+  p_session_token text,
+  p_action_name text,
+  p_entity_id integer DEFAULT NULL,
+  p_record_id text DEFAULT NULL,
+  p_params jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, wf, "Meta", "RBAC", pg_temp
+AS $$
+DECLARE
+  v_sess record;
+  v_action wf.workflow_action%ROWTYPE;
+  v_entity portal.semantic_entity%ROWTYPE;
+  v_method record;
+  v_schema jsonb;
+  v_params jsonb := COALESCE(p_params, '{}'::jsonb);
+  v_restricted_key text;
+  v_now timestamptz := now();
+  v_invocation_id text;
+BEGIN
+  SELECT * INTO v_sess FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
+  IF v_sess.session_id IS NULL OR COALESCE(v_sess.revoked, false) THEN
+    PERFORM portal.fn_semantic_raise('GS401', 'session denied');
+  END IF;
+  IF NOT portal.fn_session_has_active_role_selected(v_sess.session_id) THEN
+    PERFORM portal.fn_semantic_raise('GS403', 'portal active role required');
+  END IF;
+
+  IF NULLIF(btrim(COALESCE(p_action_name, '')), '') IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'action_name is required');
+  END IF;
+
+  SELECT * INTO v_action
+  FROM wf.workflow_action a
+  WHERE a.action_name = btrim(p_action_name)
+  LIMIT 1;
+  IF NOT FOUND THEN
+    PERFORM portal.fn_semantic_raise('GS404', format('semantic method action %s not found', p_action_name));
+  END IF;
+
+  IF p_entity_id IS NOT NULL THEN
+    SELECT * INTO v_entity FROM portal.semantic_entity e WHERE e.id = p_entity_id;
+    IF NOT FOUND THEN
+      PERFORM portal.fn_semantic_raise('GS404', format('semantic entity %s not found', p_entity_id));
+    END IF;
+    IF portal.fn_semantic_namespace_is_platform(v_entity.namespace) THEN
+      PERFORM 1 FROM portal.fn_session_assert_god_architect(p_session_token);
+    END IF;
+
+    -- G1 guard: never accept plaintext writes to restricted attributes.
+    SELECT a.code
+    INTO v_restricted_key
+    FROM portal.semantic_attribute a
+    WHERE a.entity_id = v_entity.id
+      AND a.sensitivity = 'restricted'
+      AND (v_params ? a.code OR v_params ? a.column_name)
+    LIMIT 1;
+    IF v_restricted_key IS NOT NULL THEN
+      PERFORM portal.fn_semantic_raise(
+        'GS403',
+        format('restricted attribute %s cannot be written in plaintext', v_restricted_key)
+      );
+    END IF;
+  END IF;
+
+  SELECT m."ID" AS method_id, m."Name"::text AS method_name, c."Name"::text AS class_name
+  INTO v_method
+  FROM "Meta"."Methods" m
+  JOIN "Meta"."Classes" c ON c."ID" = m."ClassID"
+  WHERE m."ImplKind" = 'action'
+    AND m."ImplRef" = v_action.action_name
+    AND NOT COALESCE(m."IsOverride", false)
+  ORDER BY m."ID"
+  LIMIT 1;
+
+  IF v_method.class_name IS NOT NULL
+     AND to_regprocedure('portal.sp_session_assert_method_step_up(text,text,text)') IS NOT NULL THEN
+    PERFORM portal.sp_session_assert_method_step_up(
+      p_session_token, v_method.class_name, v_method.method_name
+    );
+  END IF;
+
+  v_schema := portal.fn_workflow_action_parameter_schema(v_action.action_name);
+  IF v_schema IS NOT NULL AND v_schema <> '{}'::jsonb THEN
+    PERFORM portal.fn_semantic_validate_params(v_action.action_name, v_schema, v_params);
+  END IF;
+
+  v_invocation_id := md5(
+    concat_ws('|', v_sess.session_id::text, v_action.action_name, COALESCE(p_record_id, ''), clock_timestamp()::text)
+  );
+
+  PERFORM portal.fn_record_editor_audit(
+    v_sess.session_id,
+    v_sess.user_id,
+    v_sess.active_scope_id,
+    'semantic_method_invoke',
+    v_action.action_name,
+    COALESCE(NULLIF(btrim(COALESCE(p_record_id, '')), ''), COALESCE(p_entity_id::text, 'global')),
+    jsonb_strip_nulls(jsonb_build_object(
+      'invocation_id', v_invocation_id,
+      'entity_id', p_entity_id,
+      'record_id', NULLIF(btrim(COALESCE(p_record_id, '')), ''),
+      'class_name', v_method.class_name,
+      'method_name', v_method.method_name,
+      'invoked_at_utc', to_char(v_now AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    ))
+  );
+
+  RETURN jsonb_build_object(
+    'invocation_id', v_invocation_id,
+    'action_name', v_action.action_name,
+    'class_name', v_method.class_name,
+    'method_name', v_method.method_name,
+    'entity_id', p_entity_id,
+    'record_id', NULLIF(btrim(COALESCE(p_record_id, '')), ''),
+    'status', 'accepted',
+    'invoked_at_utc', to_char(v_now AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'params_accepted', v_params
+  );
+END;
+$$;

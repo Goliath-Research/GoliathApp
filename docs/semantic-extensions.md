@@ -90,8 +90,26 @@ Routes wired through the client with automatic fallback to `portal.sp_*`:
 
 - `POST /api/portal/semantic/run` (`semanticRunRequest`)
 - `GET /api/portal/semantic/relations` (`semanticListRelations`, optional `?entityId=<id>`)
+- `POST /api/portal/semantic/relations/traverse` (`semanticTraverseRelation` / Exograph `traverseSemanticRelation`)
+- `GET /api/portal/semantic/catalog?scope=admin|entities|all` (dynamic discovery of namespaces, entities, requests, and `portal.semantic_nav_binding`)
+- `GET` / `POST /api/portal/semantic/entities/[namespace]/[entity]` and `GET` / `PATCH /api/portal/semantic/entities/[namespace]/[entity]/[id]` (list, detail with outgoing/incoming relation traversal, and typed Meta-backed create/edit with G1 `'restricted'` redaction and plaintext write blocking)
+- `GET /api/portal/semantic/methods` and `POST /api/portal/semantic/methods/invoke` (typed `Meta.Methods` / `portal.semantic_action_binding` discovery and invocation)
 
 GraphQL errors carrying PostgreSQL `GS401`/`GS403`/`GS404`/`GS400`/`GS409`/`GS428` codes are mapped back to the same typed `Portal*Error` HTTP statuses as the direct PostgreSQL bridge.
+
+## Driving `/app/admin` and `/app/entities` (Semantic UI Phase 2)
+
+`apps/platform-host` renders two 100% child-agnostic semantic UI surfaces directly from PostgreSQL metadata (via Exograph when `GOLIATH_EXOGRAPH_URL` is configured, or `portal.sp_*` fallback when unset):
+
+- **Global Administration (`/app/admin`, `/app/admin/[namespace]/[entity]`, `/app/admin/[namespace]/[entity]/[id]`):** Discovers entities in the platform namespaces (`platform`, `portal`, `core`). Access is gated server-side to the God Architect (user 1 / `god_architect` role) or active roles holding an authorized `Role2Node` grant under `/app/admin`.
+- **Child-App User Entities (`/app/entities`, `/app/entities/[namespace]/[entity]`, `/app/entities/[namespace]/[entity]/[id]`):** Dynamically discovers all non-platform namespaces and entities scoped to the signed-in user's active role and permissions. Zero child-app routes or names are hardcoded in `GoliathApp`.
+
+To light up entities, navigation, related-record detail views, and typed action buttons for a child app, populate:
+
+1. **`portal.semantic_namespace`, `portal.semantic_entity`, `portal.semantic_attribute`** (via `portal.sp_semantic_register_entity` / `sp_semantic_register_attribute`): drives list columns, typed create/edit forms (strings, numbers, booleans, UTC date/time pickers, enums, reference pickers — never raw JSON textareas), and G1 `'restricted'` redaction/blocking.
+2. **`portal.semantic_relation`** (via `portal.sp_semantic_register_relation` or `"Meta".sp_semantic_sync_meta_links`): drives outgoing and incoming related-record tabs on detail views, click-through navigation, and typed reference pickers for linking/creating related records.
+3. **`portal.semantic_nav_binding`**: links `portal."NavTree"` nodes to `entity_id` / `request_id` with optional `permission_code`; surfaced automatically in the operator sidebar and entity catalog via `portal.sp_session_list_semantic_nav_bindings`.
+4. **`Meta.Methods` + `portal.semantic_action_binding`** (derived automatically by `"Meta".sp_derive_action_methods()`): surfaces entity-bound and global actions as typed buttons and parameter modals via `portal.sp_session_list_semantic_action_bindings` and `portal.sp_session_invoke_semantic_method`, enforcing active-role permissions, G1 `'restricted'` guards, and step-up auth (`GS428`).
 
 ## Overrides
 
