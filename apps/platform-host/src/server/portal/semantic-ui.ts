@@ -5,6 +5,7 @@ import {
   findRestrictedWriteKeys,
   isPlatformSemanticNamespace,
   isRestrictedSensitivity,
+  resolveRecordMetaObjectId,
   resolveRecordPrimaryKey,
   stripRestrictedFieldsFromRecord,
   type SemanticAttributeMeta,
@@ -16,16 +17,21 @@ import {
   type SemanticRelationMeta,
 } from "@goliath/platform-ui";
 import {
+  PortalBridgeMisconfiguredError,
   PortalForbiddenError,
+  PortalMetaConflictError,
   PortalMetaNotFoundError,
   PortalMetaValidationError,
   PortalSessionDeniedError,
+  PortalStepUpRequiredError,
   portalOperatorNavTree,
   portalSessionMetaObjGet,
   portalSessionMetaObjList,
   portalSessionResolve,
 } from "./bridge";
 import {
+  ExographConfigError,
+  ExographRequestError,
   semanticInvokeMethod,
   semanticListActionBindings,
   semanticListAttributes,
@@ -63,11 +69,13 @@ export type SemanticEntityListResult = {
   page: number;
   pageSize: number;
   source: SemanticBackendSource;
+  listNotice?: string | null;
 };
 
 export type SemanticEntityDetailResult = {
   entity: SemanticEntityMeta;
   recordId: string;
+  metaObjectId: number | null;
   record: Record<string, unknown>;
   attributes: SemanticAttributeMeta[];
   restrictedCount: number;
@@ -84,6 +92,34 @@ export type SemanticEntityDetailResult = {
   methods: SemanticMethodMeta[];
   source: SemanticBackendSource;
 };
+
+/**
+ * Return true when an error is a typed portal/semantic error or carries a known
+ * `GS###` SQLSTATE so server-rendered entity pages render a `g-host-error` panel
+ * instead of crashing with HTTP 500.
+ */
+export function isKnownPortalError(err: unknown): err is Error {
+  if (!(err instanceof Error)) {
+    return false;
+  }
+  if (
+    err instanceof PortalForbiddenError ||
+    err instanceof PortalMetaNotFoundError ||
+    err instanceof PortalMetaValidationError ||
+    err instanceof PortalMetaConflictError ||
+    err instanceof PortalStepUpRequiredError ||
+    err instanceof PortalBridgeMisconfiguredError ||
+    err instanceof ExographConfigError ||
+    err instanceof ExographRequestError
+  ) {
+    return true;
+  }
+  const pgCode = (err as { code?: unknown }).code;
+  if (typeof pgCode === "string" && /^GS\d{3}$/i.test(pgCode)) {
+    return true;
+  }
+  return /\bGS\d{3}\b/i.test(err.message);
+}
 
 /**
  * Check whether the active session is authorized for Global Administration (`platform`/`portal`/`core`).
@@ -233,31 +269,111 @@ async function resolveEntityOrThrow(
   return { entity: found, allEntities, catalogEntries, source };
 }
 
+function getMissingRequiredParams(
+  paramsSchema: Record<string, unknown> | null | undefined,
+): string[] {
+  if (!paramsSchema || !Array.isArray(paramsSchema.required)) {
+    return [];
+  }
+  return paramsSchema.required
+    .filter((k): k is string => typeof k === "string" && k.trim() !== "" && k !== "limit");
+}
+
+function shouldSendLimitParam(
+  paramsSchema: Record<string, unknown> | null | undefined,
+): boolean {
+  if (!paramsSchema) {
+    return true;
+  }
+  const props = paramsSchema.properties;
+  if (props && typeof props === "object" && !Array.isArray(props) && Object.prototype.hasOwnProperty.call(props, "limit")) {
+    return true;
+  }
+  return paramsSchema.additionalProperties !== false;
+}
+
+async function fetchMetaClassRows(
+  sessionToken: string,
+  metaClassName: string,
+  limit: number,
+): Promise<{ rows: Record<string, unknown>[]; source: SemanticBackendSource; listNotice: string | null }> {
+  const objects = await portalSessionMetaObjList(
+    sessionToken,
+    metaClassName,
+    false,
+    limit,
+    0,
+  );
+  const rows = objects.map((obj) => ({
+    obj_id: obj.objId,
+    class_name: obj.className,
+    display_label: obj.displayLabel,
+    updated_at_utc: obj.updatedAtUtc,
+  }));
+  return { rows, source: "postgres", listNotice: null };
+}
+
 async function fetchEntityRows(
   sessionToken: string,
   entity: SemanticEntityMeta,
+  catalogEntries: readonly SemanticCatalogEntryRow[] = [],
   limit = 200,
-): Promise<{ rows: Record<string, unknown>[]; source: SemanticBackendSource }> {
+): Promise<{ rows: Record<string, unknown>[]; source: SemanticBackendSource; listNotice: string | null }> {
   if (entity.primaryRequestCode) {
-    return semanticRunRequest(sessionToken, entity.primaryRequestCode, { limit }, "1");
+    const primaryEntry = catalogEntries.find(
+      (entry) => entry.requestCode === entity.primaryRequestCode,
+    );
+    const paramsSchema = primaryEntry?.paramsSchema ?? null;
+    const missingRequired = getMissingRequiredParams(paramsSchema);
+    if (missingRequired.length > 0) {
+      if (entity.metaClassName) {
+        return fetchMetaClassRows(sessionToken, entity.metaClassName, limit);
+      }
+      return {
+        rows: [],
+        source: "postgres",
+        listNotice: `This view requires parameters that are not supplied by the generic list page (${missingRequired.join(", ")}).`,
+      };
+    }
+
+    const sendLimit = shouldSendLimitParam(paramsSchema);
+    try {
+      const res = await semanticRunRequest(
+        sessionToken,
+        entity.primaryRequestCode,
+        sendLimit ? { limit } : {},
+        "1",
+      );
+      return { ...res, listNotice: null };
+    } catch (err) {
+      if (err instanceof PortalMetaValidationError) {
+        if (sendLimit && /unknown param limit/i.test(err.message)) {
+          const retry = await semanticRunRequest(
+            sessionToken,
+            entity.primaryRequestCode,
+            {},
+            "1",
+          );
+          return { ...retry, listNotice: null };
+        }
+        if (/missing required param/i.test(err.message)) {
+          if (entity.metaClassName) {
+            return fetchMetaClassRows(sessionToken, entity.metaClassName, limit);
+          }
+          return {
+            rows: [],
+            source: "postgres",
+            listNotice: err.message,
+          };
+        }
+      }
+      throw err;
+    }
   }
   if (entity.metaClassName) {
-    const objects = await portalSessionMetaObjList(
-      sessionToken,
-      entity.metaClassName,
-      false,
-      limit,
-      0,
-    );
-    const rows = objects.map((obj) => ({
-      obj_id: obj.objId,
-      class_name: obj.className,
-      display_label: obj.displayLabel,
-      updated_at_utc: obj.updatedAtUtc,
-    }));
-    return { rows, source: "postgres" };
+    return fetchMetaClassRows(sessionToken, entity.metaClassName, limit);
   }
-  return { rows: [], source: "postgres" };
+  return { rows: [], source: "postgres", listNotice: null };
 }
 
 function applyListQuery(
@@ -320,7 +436,7 @@ export async function loadSemanticEntityList(
     pageSize?: number;
   } = {},
 ): Promise<SemanticEntityListResult> {
-  const { entity } = await resolveEntityOrThrow(sessionToken, namespace, entityCode);
+  const { entity, catalogEntries } = await resolveEntityOrThrow(sessionToken, namespace, entityCode);
 
   const [{ attributes: allAttributes }, { relations }, methodsRes, rowsRes] = await Promise.all([
     semanticListAttributes(sessionToken, entity.id).catch(() => ({
@@ -335,7 +451,7 @@ export async function loadSemanticEntityList(
       methods: [] as SemanticMethodMeta[],
       source: "postgres" as SemanticBackendSource,
     })),
-    fetchEntityRows(sessionToken, entity),
+    fetchEntityRows(sessionToken, entity, catalogEntries),
   ]);
 
   const restrictedCount = allAttributes.filter((a) => isRestrictedSensitivity(a.sensitivity)).length;
@@ -356,6 +472,7 @@ export async function loadSemanticEntityList(
     page: paged.page,
     pageSize: paged.pageSize,
     source: rowsRes.source,
+    listNotice: rowsRes.listNotice,
   };
 }
 
@@ -384,7 +501,7 @@ export async function loadSemanticEntityDetail(
       methods: [] as SemanticMethodMeta[],
       source: "postgres" as SemanticBackendSource,
     })),
-    fetchEntityRows(sessionToken, entity),
+    fetchEntityRows(sessionToken, entity, catalogEntries),
   ]);
 
   let matchedRow =
@@ -404,6 +521,7 @@ export async function loadSemanticEntityDetail(
   }
 
   const sanitizedRecord = stripRestrictedFieldsFromRecord(matchedRow, allAttributes);
+  const metaObjectId = resolveRecordMetaObjectId(sanitizedRecord, allAttributes, entity);
   const restrictedCount = allAttributes.filter((a) => isRestrictedSensitivity(a.sensitivity)).length;
   const visibleAttributes = filterVisibleAttributes(allAttributes);
 
@@ -475,6 +593,7 @@ export async function loadSemanticEntityDetail(
   return {
     entity,
     recordId,
+    metaObjectId,
     record: sanitizedRecord,
     attributes: visibleAttributes,
     restrictedCount,
@@ -483,6 +602,67 @@ export async function loadSemanticEntityDetail(
     methods: methodsRes.methods,
     source: rowsRes.source,
   };
+}
+
+export async function updateSemanticEntityRecordByKey(
+  sessionToken: string,
+  namespace: string,
+  entityCode: string,
+  recordId: string,
+  document: Record<string, unknown>,
+): Promise<{ objId: number; className: string; operation: string; source: SemanticBackendSource }> {
+  const { entity, catalogEntries } = await resolveEntityOrThrow(sessionToken, namespace, entityCode);
+
+  if (!entity.metaClassName) {
+    throw new PortalMetaValidationError(
+      `semantic entity ${namespace}.${entityCode} is not mapped to a writable Meta class`,
+    );
+  }
+
+  const [{ attributes: allAttributes }, rowsRes] = await Promise.all([
+    semanticListAttributes(sessionToken, entity.id).catch(() => ({
+      attributes: [] as SemanticAttributeMeta[],
+      source: "postgres" as SemanticBackendSource,
+    })),
+    fetchEntityRows(sessionToken, entity, catalogEntries),
+  ]);
+
+  let matchedRow =
+    rowsRes.rows.find((row) => resolveRecordPrimaryKey(row, allAttributes) === recordId) ?? null;
+
+  if (!matchedRow && /^\d+$/.test(recordId)) {
+    const obj = await portalSessionMetaObjGet(sessionToken, Number.parseInt(recordId, 10));
+    if (obj && typeof obj.document === "object" && obj.document !== null) {
+      matchedRow = { obj_id: obj.objId, ...(obj.document as Record<string, unknown>) };
+    }
+  }
+
+  if (!matchedRow) {
+    throw new PortalMetaNotFoundError(
+      `record ${recordId} not found in ${namespace}.${entityCode}`,
+    );
+  }
+
+  const metaObjectId = resolveRecordMetaObjectId(matchedRow, allAttributes, entity);
+  if (metaObjectId === null) {
+    throw new PortalMetaValidationError(
+      `record ${recordId} in ${namespace}.${entityCode} does not carry a Meta object ID and cannot be updated`,
+    );
+  }
+
+  const restrictedHits = findRestrictedWriteKeys(document, allAttributes);
+  if (restrictedHits.length > 0) {
+    throw new PortalForbiddenError(
+      `GS403: restricted attribute(s) (${restrictedHits.join(", ")}) cannot be written in plaintext`,
+    );
+  }
+
+  const { result, source } = await semanticSaveEntityObject(sessionToken, {
+    className: entity.metaClassName,
+    objId: metaObjectId,
+    document,
+  });
+  return { ...result, source };
 }
 
 export async function saveSemanticEntityRecord(

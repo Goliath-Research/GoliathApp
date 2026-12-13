@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS portal.semantic_attribute (
   code text NOT NULL,
   column_name text NOT NULL,
   json_type text NOT NULL CHECK (json_type IN ('string', 'integer', 'number', 'boolean')),
-  role text NOT NULL CHECK (role IN ('list', 'detail', 'filter', 'key')),
+  role text NOT NULL CONSTRAINT ck_semantic_attribute_role CHECK (role IN ('list', 'detail', 'filter', 'key', 'meta_key')),
   filterable_ops text[] NOT NULL DEFAULT '{}',
   created_at_utc timestamptz NOT NULL DEFAULT (now()),
   CONSTRAINT uq_semantic_attribute_entity_code UNIQUE (entity_id, code)
@@ -54,6 +54,35 @@ CREATE TABLE IF NOT EXISTS portal.semantic_attribute (
 
 CREATE INDEX IF NOT EXISTS ix_semantic_attribute_entity
   ON portal.semantic_attribute (entity_id);
+
+-- Allow role = 'meta_key' on existing databases where semantic_attribute was created earlier.
+DO $$
+DECLARE
+  v_con record;
+BEGIN
+  FOR v_con IN
+    SELECT c.conname
+    FROM pg_constraint c
+    WHERE c.conrelid = 'portal.semantic_attribute'::regclass
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) LIKE '%role%'
+      AND pg_get_constraintdef(c.oid) NOT LIKE '%meta_key%'
+  LOOP
+    EXECUTE format('ALTER TABLE portal.semantic_attribute DROP CONSTRAINT %I', v_con.conname);
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'portal.semantic_attribute'::regclass
+      AND c.conname = 'ck_semantic_attribute_role'
+  ) THEN
+    ALTER TABLE portal.semantic_attribute
+      ADD CONSTRAINT ck_semantic_attribute_role
+      CHECK (role IN ('list', 'detail', 'filter', 'key', 'meta_key'));
+  END IF;
+END;
+$$;
 
 -- G1 field sensitivity metadata for semantic attributes (mirrors Meta.Fields.Sensitivity).
 ALTER TABLE portal.semantic_attribute

@@ -6,7 +6,7 @@ import {
 import { isExographConfigured } from "@/server/portal/exograph";
 import {
   loadSemanticEntityDetail,
-  saveSemanticEntityRecord,
+  updateSemanticEntityRecordByKey,
 } from "@/server/portal/semantic-ui";
 import { jsonError, mapPortalError } from "@/server/http/errors";
 import { readSessionTokenOrThrow, withSessionCookie } from "@/server/session/meta-route";
@@ -57,19 +57,19 @@ export async function PATCH(
   try {
     const token = await readSessionTokenOrThrow();
     const { namespace, entity, id } = await context.params;
-    const parsedId = Number.parseInt(decodeURIComponent(id), 10);
-    if (!Number.isInteger(parsedId) || parsedId <= 0) {
-      return jsonError(400, "id must be a positive integer for Meta-backed updates");
+    const recordId = decodeURIComponent(id).trim();
+    if (!recordId) {
+      return jsonError(400, "record id is required");
     }
     const body = (await request.json()) as { document?: Record<string, unknown> };
     if (!body.document || typeof body.document !== "object" || Array.isArray(body.document)) {
       return jsonError(400, "document object is required");
     }
-    const updated = await saveSemanticEntityRecord(
+    const updated = await updateSemanticEntityRecordByKey(
       token,
       decodeURIComponent(namespace),
       decodeURIComponent(entity),
-      parsedId,
+      recordId,
       body.document,
     );
     return withSessionCookie(NextResponse.json(updated), token);

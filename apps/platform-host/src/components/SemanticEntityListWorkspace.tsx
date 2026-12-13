@@ -7,6 +7,7 @@ import {
   formatRecordCell,
   humanizeCode,
   RecordDialog,
+  resolveRecordMetaObjectId,
   resolveRecordPrimaryKey,
   SemanticAttributeForm,
   SemanticMethodActionBar,
@@ -30,6 +31,7 @@ export type SemanticEntityListWorkspaceProps = {
   initialPage: number;
   initialPageSize: number;
   initialSource: "exograph" | "postgres";
+  initialListNotice?: string | null;
 };
 
 export function SemanticEntityListWorkspace({
@@ -44,6 +46,7 @@ export function SemanticEntityListWorkspace({
   initialPage,
   initialPageSize,
   initialSource,
+  initialListNotice = null,
 }: SemanticEntityListWorkspaceProps) {
   const router = useRouter();
   const basePath = mode === "admin" ? "/app/admin" : "/app/entities";
@@ -54,6 +57,7 @@ export function SemanticEntityListWorkspace({
   const [page, setPage] = useState(initialPage);
   const [pageSize] = useState(initialPageSize);
   const [source, setSource] = useState(initialSource);
+  const [listNotice, setListNotice] = useState<string | null>(initialListNotice);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
@@ -140,6 +144,7 @@ export function SemanticEntityListWorkspace({
           totalCount?: number;
           page?: number;
           source?: "exograph" | "postgres";
+          listNotice?: string | null;
           error?: string;
         };
         if (!res.ok) {
@@ -149,6 +154,7 @@ export function SemanticEntityListWorkspace({
         setTotalCount(data.totalCount ?? 0);
         setPage(data.page ?? qPage);
         if (data.source) setSource(data.source);
+        setListNotice(data.listNotice ?? null);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -169,8 +175,13 @@ export function SemanticEntityListWorkspace({
     setSaving(true);
     setSaveError(null);
     try {
-      const editKey = editingRow ? resolveRecordPrimaryKey(editingRow, attributes) : "";
-      const parsedObjId = drawerMode === "edit" && /^\d+$/.test(editKey) ? Number.parseInt(editKey, 10) : null;
+      const parsedObjId =
+        drawerMode === "edit" && editingRow
+          ? resolveRecordMetaObjectId(editingRow, attributes, entity)
+          : null;
+      if (drawerMode === "edit" && parsedObjId === null) {
+        throw new Error("This record does not carry a Meta object ID and cannot be edited.");
+      }
       const res = await fetch(entityApiPath, {
         method: "POST",
         credentials: "same-origin",
@@ -329,7 +340,9 @@ export function SemanticEntityListWorkspace({
       ) : null}
 
       {rows.length === 0 ? (
-        <p className="g-host-home__lead">No records found.</p>
+        <p className="g-host-home__lead" data-testid="semantic-list-empty">
+          {listNotice ?? "No records found."}
+        </p>
       ) : (
         <div className="g-record-grid__scroll">
           <table className="g-record-grid__table" data-testid="semantic-entity-table">
@@ -353,6 +366,7 @@ export function SemanticEntityListWorkspace({
             <tbody>
               {rows.map((row, idx) => {
                 const pk = resolveRecordPrimaryKey(row, attributes);
+                const rowMetaObjId = resolveRecordMetaObjectId(row, attributes, entity);
                 const detailHref = pk
                   ? `${basePath}/${encodeURIComponent(entity.namespace)}/${encodeURIComponent(entity.code)}/${encodeURIComponent(pk)}`
                   : null;
@@ -371,7 +385,7 @@ export function SemanticEntityListWorkspace({
                           Detail
                         </Link>
                       ) : null}
-                      {entity.metaClassName ? (
+                      {rowMetaObjId !== null ? (
                         <button
                           type="button"
                           className="g-host-button g-host-button--ghost"

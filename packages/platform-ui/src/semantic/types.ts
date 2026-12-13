@@ -12,7 +12,7 @@ export type SemanticAttributeSensitivity = "none" | "internal" | "sensitive" | "
 
 export type SemanticJsonType = "string" | "integer" | "number" | "boolean";
 
-export type SemanticAttributeRole = "list" | "detail" | "filter" | "key";
+export type SemanticAttributeRole = "list" | "detail" | "filter" | "key" | "meta_key";
 
 export type SemanticAttributeMeta = {
   id: number;
@@ -353,4 +353,57 @@ export function resolveRecordPrimaryKey(
   const firstIdKey = Object.keys(record).find((k) => k.endsWith("_id") || k.endsWith("Id"));
   if (firstIdKey && record[firstIdKey] != null) return String(record[firstIdKey]);
   return "";
+}
+
+const META_OBJECT_KEY_NAMES = new Set(["meta_object_id", "meta_obj_id", "obj_id", "objId"]);
+
+function parsePositiveMetaObjectId(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value > 0 ? value : null;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const parsed = Number.parseInt(value.trim(), 10);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * Resolve the real `"Meta"."Objs"."ID"` for a semantic record, or `null` when the record
+ * only carries a non-Meta (legacy) key and cannot be updated via `sp_session_meta_obj_update`.
+ *
+ * Convention (`role = 'meta_key'` in `portal.semantic_attribute`):
+ * 1. Entity must have `metaClassName` set.
+ * 2. If an attribute has `role === "meta_key"`, read that attribute's value (no fallback to legacy keys).
+ * 3. Otherwise, if a `role === "key"` attribute uses a Meta ID name (`obj_id`, `objId`,
+ *    `meta_object_id`, `meta_obj_id`), read that value.
+ * 4. Otherwise, if the row carries `meta_object_id`, `meta_obj_id`, `obj_id`, or `objId`, read it.
+ * 5. Otherwise return `null` so Edit is hidden and PATCH is rejected.
+ */
+export function resolveRecordMetaObjectId(
+  record: Record<string, unknown>,
+  attributes: readonly SemanticAttributeMeta[],
+  entity: Pick<SemanticEntityMeta, "metaClassName">,
+): number | null {
+  if (!entity.metaClassName) {
+    return null;
+  }
+  const metaKeyAttr = attributes.find((a) => a.role === "meta_key");
+  if (metaKeyAttr) {
+    return parsePositiveMetaObjectId(record[metaKeyAttr.code] ?? record[metaKeyAttr.columnName]);
+  }
+  const keyAttr = attributes.find((a) => a.role === "key");
+  if (
+    keyAttr &&
+    (META_OBJECT_KEY_NAMES.has(keyAttr.code) || META_OBJECT_KEY_NAMES.has(keyAttr.columnName))
+  ) {
+    return parsePositiveMetaObjectId(record[keyAttr.code] ?? record[keyAttr.columnName]);
+  }
+  for (const candidate of ["meta_object_id", "meta_obj_id", "obj_id", "objId"]) {
+    const parsed = parsePositiveMetaObjectId(record[candidate]);
+    if (parsed !== null) {
+      return parsed;
+    }
+  }
+  return null;
 }

@@ -66,6 +66,7 @@ export {
   humanizeCode,
   parseActionParamsSchemaToMeta,
   resolveRecordPrimaryKey,
+  resolveRecordMetaObjectId,
   type PlatformSemanticNamespace,
   type SemanticAttributeSensitivity,
   type SemanticJsonType,

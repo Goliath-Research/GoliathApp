@@ -12,6 +12,7 @@ import {
   findRestrictedWriteKeys,
   isPlatformSemanticNamespace,
   parseActionParamsSchemaToMeta,
+  resolveRecordMetaObjectId,
   stripRestrictedFieldsFromRecord,
   utcIsoFromDateTimeInput,
   type SemanticAttributeMeta,
@@ -144,6 +145,70 @@ describe("Semantic UI Phase 2 helpers", () => {
     expect(params.find((p) => p.name === "scheduled_at_utc")?.format).toBe("date-time");
     expect(params.find((p) => p.name === "parent_id")?.nullable).toBe(true);
     expect(params.find((p) => p.name === "parent_id")?.referenceKind).toBe("semantic:acme.part");
+  });
+
+  it("resolves real Meta object IDs via role='meta_key' and hides edit for legacy keys", () => {
+    const legacyAttrs: SemanticAttributeMeta[] = [
+      {
+        id: 1,
+        entityId: 10,
+        code: "customer_id",
+        columnName: "customer_id",
+        jsonType: "integer",
+        role: "key",
+        filterableOps: ["eq"],
+        sensitivity: "none",
+      },
+    ];
+    // Legacy key only: returns null even when entity has metaClassName.
+    expect(
+      resolveRecordMetaObjectId({ customer_id: 42, name: "Acme" }, legacyAttrs, {
+        metaClassName: "acme/Customer",
+      }),
+    ).toBeNull();
+
+    // Entity with explicit role='meta_key' attribute returns the real Meta object ID.
+    const withMetaKey: SemanticAttributeMeta[] = [
+      ...legacyAttrs,
+      {
+        id: 2,
+        entityId: 10,
+        code: "meta_object_id",
+        columnName: "meta_object_id",
+        jsonType: "integer",
+        role: "meta_key",
+        filterableOps: [],
+        sensitivity: "none",
+      },
+    ];
+    expect(
+      resolveRecordMetaObjectId(
+        { customer_id: 42, meta_object_id: 9001, name: "Acme" },
+        withMetaKey,
+        { metaClassName: "acme/Customer" },
+      ),
+    ).toBe(9001);
+
+    // Null meta_object_id returns null (unmigrated legacy row).
+    expect(
+      resolveRecordMetaObjectId(
+        { customer_id: 42, meta_object_id: null, name: "Acme" },
+        withMetaKey,
+        { metaClassName: "acme/Customer" },
+      ),
+    ).toBeNull();
+
+    // Direct Meta view row carrying obj_id resolves directly.
+    expect(
+      resolveRecordMetaObjectId({ obj_id: 55, display_label: "Org" }, [], {
+        metaClassName: "platform/Organization",
+      }),
+    ).toBe(55);
+
+    // Non-Meta entity always returns null.
+    expect(
+      resolveRecordMetaObjectId({ obj_id: 55 }, [], { metaClassName: null }),
+    ).toBeNull();
   });
 });
 

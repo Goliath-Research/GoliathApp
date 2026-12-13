@@ -60,6 +60,7 @@ export type SemanticCatalogEntryRow = {
   description: string;
   maxRows: number;
   requiredPermission: string | null;
+  paramsSchema?: Record<string, unknown> | null;
 };
 
 export type MetaMutationResultRow = {
