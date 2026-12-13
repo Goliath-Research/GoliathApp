@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { coercePresentationKind, type OperatorNavNode } from "@goliath/client";
 import { OperatorPortalShell } from "@/components/OperatorPortalShell";
+import { mergeSemanticNavNodes } from "@/lib/semantic-nav-merge";
 import { shouldRedirectToNoRole, shouldRedirectToRoleSelection } from "@/lib/session-active-role";
 import {
   PortalBridgeMisconfiguredError,
@@ -10,6 +11,7 @@ import {
   portalOperatorNavTree,
   portalSessionResolve,
 } from "@/server/portal/bridge";
+import { semanticListNavBindings } from "@/server/portal/exograph";
 import { getRequestProductDefinition } from "@/server/product/request-product";
 import { requirePortalSession } from "@/server/session/require";
 import { cookies } from "next/headers";
@@ -38,8 +40,11 @@ export default async function OperatorWorkspaceLayout({ children }: { children: 
     }
 
     const product = await getRequestProductDefinition();
-    const rows = await portalOperatorNavTree(token);
-    const nodes: OperatorNavNode[] = rows.map((row) => ({
+    const [rows, navBindingsRes] = await Promise.all([
+      portalOperatorNavTree(token),
+      semanticListNavBindings(token).catch(() => ({ bindings: [] })),
+    ]);
+    const baseNodes: OperatorNavNode[] = rows.map((row) => ({
       nodeId: row.nodeId,
       parentId: row.parentId,
       caption: row.caption,
@@ -47,6 +52,7 @@ export default async function OperatorWorkspaceLayout({ children }: { children: 
       presentationKind: coercePresentationKind(row.presentationKind),
       nodePath: row.nodePath,
     }));
+    const nodes = mergeSemanticNavNodes(baseNodes, navBindingsRes.bindings);
 
     return (
       <OperatorPortalShell

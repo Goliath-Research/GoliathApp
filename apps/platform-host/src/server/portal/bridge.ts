@@ -2,6 +2,16 @@ import "server-only";
 
 import type { PoolClient, QueryResultRow } from "pg";
 import {
+  parseActionParamsSchemaToMeta,
+  type SemanticAttributeMeta,
+  type SemanticAttributeRole,
+  type SemanticAttributeSensitivity,
+  type SemanticJsonType,
+  type SemanticMethodInvokeResult,
+  type SemanticMethodMeta,
+  type SemanticNavBindingMeta,
+} from "@goliath/platform-ui";
+import {
   decryptMetaDocumentRestrictedFields,
   encryptMetaDocumentRestrictedFields,
   hasPlaintextRestrictedField,
@@ -1134,6 +1144,181 @@ export async function portalSessionSemanticRelations(
           : [],
         metaLinkId: row.meta_link_id == null ? null : Number(row.meta_link_id),
       }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticAttributes(
+  sessionToken: string,
+  entityId: number | null = null,
+): Promise<SemanticAttributeMeta[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT id, entity_id, code, column_name, json_type, role, filterable_ops, sensitivity
+         FROM portal.sp_session_list_semantic_attributes_with_sensitivity($1, $2::int)`,
+        [sessionToken, entityId],
+      );
+      return result.rows.map((row) => ({
+        id: Number(row.id),
+        entityId: Number(row.entity_id),
+        code: String(row.code),
+        columnName: String(row.column_name),
+        jsonType: String(row.json_type) as SemanticJsonType,
+        role: String(row.role) as SemanticAttributeRole,
+        filterableOps: Array.isArray(row.filterable_ops)
+          ? row.filterable_ops.map((v: unknown) => String(v))
+          : [],
+        sensitivity: String(row.sensitivity ?? "none") as SemanticAttributeSensitivity,
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticCatalog(
+  sessionToken: string,
+): Promise<
+  Array<{
+    requestCode: string;
+    version: string;
+    namespace: string;
+    entityCode: string;
+    displayName: string;
+    description: string;
+    maxRows: number;
+    requiredPermission: string | null;
+  }>
+> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT request_code, version, namespace, entity_code, display_name, required_permission
+         FROM portal.sp_list_semantic_catalog($1)`,
+        [sessionToken],
+      );
+      return result.rows.map((row) => ({
+        requestCode: String(row.request_code),
+        version: String(row.version ?? "1"),
+        namespace: String(row.namespace),
+        entityCode: String(row.entity_code),
+        displayName: String(row.display_name),
+        description: "",
+        maxRows: 500,
+        requiredPermission:
+          row.required_permission == null ? null : String(row.required_permission),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticNavBindings(
+  sessionToken: string,
+): Promise<SemanticNavBindingMeta[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT
+           id, entity_id, request_id, nav_tree_id, permission_code,
+           namespace, entity_code, entity_display_name, request_code, caption, node_path
+         FROM portal.sp_session_list_semantic_nav_bindings($1)`,
+        [sessionToken],
+      );
+      return result.rows.map((row) => ({
+        id: Number(row.id),
+        entityId: row.entity_id == null ? null : Number(row.entity_id),
+        requestId: row.request_id == null ? null : Number(row.request_id),
+        navTreeId: Number(row.nav_tree_id),
+        permissionCode: row.permission_code == null ? null : String(row.permission_code),
+        namespace: row.namespace == null ? null : String(row.namespace),
+        entityCode: row.entity_code == null ? null : String(row.entity_code),
+        entityDisplayName:
+          row.entity_display_name == null ? null : String(row.entity_display_name),
+        requestCode: row.request_code == null ? null : String(row.request_code),
+        caption: String(row.caption ?? ""),
+        nodePath: row.node_path == null ? null : String(row.node_path),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticActionBindings(
+  sessionToken: string,
+  entityId: number | null = null,
+): Promise<SemanticMethodMeta[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT
+           workflow_action_id, action_name, method_id, method_name, class_name,
+           entity_id, entity_namespace, entity_code, description, impl_kind, impl_ref,
+           step_up_required, params_schema
+         FROM portal.sp_session_list_semantic_action_bindings($1, $2::int)`,
+        [sessionToken, entityId],
+      );
+      return result.rows.map((row) => ({
+        workflowActionId: Number(row.workflow_action_id),
+        actionName: String(row.action_name),
+        methodId: row.method_id == null ? null : Number(row.method_id),
+        methodName: String(row.method_name ?? row.action_name),
+        className: row.class_name == null ? null : String(row.class_name),
+        entityId: row.entity_id == null ? null : Number(row.entity_id),
+        entityNamespace: row.entity_namespace == null ? null : String(row.entity_namespace),
+        entityCode: row.entity_code == null ? null : String(row.entity_code),
+        description: String(row.description ?? ""),
+        implKind: String(row.impl_kind ?? "action"),
+        implRef: String(row.impl_ref ?? row.action_name),
+        stepUpRequired: Boolean(row.step_up_required),
+        parameters: parseActionParamsSchemaToMeta(
+          (row.params_schema ?? null) as Record<string, unknown> | null,
+        ),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionInvokeSemanticMethod(
+  sessionToken: string,
+  input: {
+    actionName: string;
+    entityId?: number | null;
+    recordId?: string | null;
+    params?: Record<string, unknown>;
+  },
+): Promise<SemanticMethodInvokeResult> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_invoke_semantic_method($1, $2, $3::int, $4, $5::jsonb) AS res`,
+        [
+          sessionToken,
+          input.actionName,
+          input.entityId ?? null,
+          input.recordId ?? null,
+          JSON.stringify(input.params ?? {}),
+        ],
+      );
+      const raw = (result.rows[0]?.res ?? {}) as Record<string, unknown>;
+      return {
+        invocationId: String(raw.invocation_id ?? ""),
+        actionName: String(raw.action_name ?? input.actionName),
+        className: raw.class_name == null ? null : String(raw.class_name),
+        methodName: raw.method_name == null ? null : String(raw.method_name),
+        entityId: raw.entity_id == null ? null : Number(raw.entity_id),
+        recordId: raw.record_id == null ? null : String(raw.record_id),
+        status: String(raw.status ?? "accepted"),
+        invokedAtUtc: String(raw.invoked_at_utc ?? new Date().toISOString()),
+        paramsAccepted: (raw.params_accepted ?? input.params ?? {}) as Record<string, unknown>,
+      };
     } catch (err) {
       mapPgPortalError(err);
     }

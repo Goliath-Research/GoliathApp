@@ -1,6 +1,15 @@
 import "server-only";
 
 import { createHmac } from "node:crypto";
+import type {
+  SemanticAttributeMeta,
+  SemanticAttributeRole,
+  SemanticAttributeSensitivity,
+  SemanticJsonType,
+  SemanticMethodInvokeResult,
+  SemanticMethodMeta,
+  SemanticNavBindingMeta,
+} from "@goliath/platform-ui";
 import {
   PortalForbiddenError,
   PortalMetaConflictError,
@@ -8,9 +17,16 @@ import {
   PortalMetaValidationError,
   PortalSessionDeniedError,
   PortalStepUpRequiredError,
+  portalSessionInvokeSemanticMethod,
+  portalSessionMetaObjInsert,
+  portalSessionMetaObjUpdate,
   portalSessionRunSemanticRequest,
+  portalSessionSemanticActionBindings,
+  portalSessionSemanticAttributes,
+  portalSessionSemanticCatalog,
   portalSessionSemanticEntities,
   portalSessionSemanticNamespaces,
+  portalSessionSemanticNavBindings,
   portalSessionSemanticRelations,
   type SemanticEntityRow,
   type SemanticNamespaceRow,
@@ -322,6 +338,21 @@ const QUERY_SEMANTIC_ENTITIES = `
   }
 `;
 
+const QUERY_SEMANTIC_ATTRIBUTES = `
+  query ListSemanticAttributes {
+    semanticAttributes {
+      id
+      entityId
+      code
+      columnName
+      jsonType
+      role
+      filterableOps
+      sensitivity
+    }
+  }
+`;
+
 const QUERY_SEMANTIC_RELATIONS = `
   query ListSemanticRelations($entityId: Int) {
     semanticRelations(entityId: $entityId) {
@@ -616,4 +647,202 @@ export async function semanticListEntities(
   }
   const entities = await portalSessionSemanticEntities(sessionToken);
   return { entities, source: "postgres" };
+}
+
+export async function exographListSemanticAttributes(
+  sessionToken: string,
+  entityId: number | null = null,
+  options?: ExographRequestOptions,
+): Promise<SemanticAttributeMeta[]> {
+  const data = await executeExographGraphQL<{
+    semanticAttributes: Array<{
+      id: number;
+      entityId: number;
+      code: string;
+      columnName: string;
+      jsonType: string;
+      role: string;
+      filterableOps?: string[];
+      sensitivity?: string;
+    }>;
+  }>(sessionToken, QUERY_SEMANTIC_ATTRIBUTES, {}, options);
+  const all = (data.semanticAttributes ?? []).map((row) => ({
+    id: Number(row.id),
+    entityId: Number(row.entityId),
+    code: String(row.code),
+    columnName: String(row.columnName),
+    jsonType: String(row.jsonType) as SemanticJsonType,
+    role: String(row.role) as SemanticAttributeRole,
+    filterableOps: Array.isArray(row.filterableOps) ? row.filterableOps.map((v) => String(v)) : [],
+    sensitivity: String(row.sensitivity ?? "none") as SemanticAttributeSensitivity,
+  }));
+  return entityId == null ? all : all.filter((attr) => attr.entityId === entityId);
+}
+
+export async function semanticListAttributes(
+  sessionToken: string,
+  entityId: number | null = null,
+  options?: ExographRequestOptions,
+): Promise<{ attributes: SemanticAttributeMeta[]; source: SemanticBackendSource }> {
+  const cfg = options?.config ?? resolveExographConfig();
+  if (cfg) {
+    const attributes = await exographListSemanticAttributes(
+      sessionToken,
+      entityId,
+      { ...options, config: cfg },
+    );
+    return { attributes, source: "exograph" };
+  }
+  const attributes = await portalSessionSemanticAttributes(sessionToken, entityId);
+  return { attributes, source: "postgres" };
+}
+
+export async function semanticListCatalog(
+  sessionToken: string,
+  options?: ExographRequestOptions,
+): Promise<{ entries: SemanticCatalogEntryRow[]; source: SemanticBackendSource }> {
+  const cfg = options?.config ?? resolveExographConfig();
+  if (cfg) {
+    const entries = await exographListSemanticCatalog(sessionToken, { ...options, config: cfg });
+    return { entries, source: "exograph" };
+  }
+  const entries = await portalSessionSemanticCatalog(sessionToken);
+  return { entries, source: "postgres" };
+}
+
+export async function semanticTraverseRelation(
+  sessionToken: string,
+  input: {
+    sourceEntity: string;
+    relationCode: string;
+    sourceRecord: Record<string, unknown>;
+    targetRequestCode?: string | null;
+    sourceAttributeCode?: string | null;
+    targetAttributeCode?: string | null;
+    limit?: number | null;
+  },
+  options?: ExographRequestOptions,
+): Promise<{ rows: Record<string, unknown>[]; source: SemanticBackendSource }> {
+  const cfg = options?.config ?? resolveExographConfig();
+  if (cfg) {
+    const traversed = await exographTraverseSemanticRelation<Record<string, unknown>>(
+      sessionToken,
+      input.sourceEntity,
+      input.relationCode,
+      input.sourceRecord,
+      input.limit ?? null,
+      { ...options, config: cfg },
+    );
+    const rows = Array.isArray(traversed)
+      ? traversed
+      : traversed && typeof traversed === "object"
+        ? [traversed]
+        : [];
+    return { rows, source: "exograph" };
+  }
+
+  // PostgreSQL fallback: run target semantic request and filter by join attributes if present.
+  if (!input.targetRequestCode) {
+    return { rows: [], source: "postgres" };
+  }
+  const params: Record<string, unknown> = {};
+  if (input.limit != null && input.limit > 0) {
+    params.limit = input.limit;
+  }
+  const sourceVal = input.sourceAttributeCode
+    ? input.sourceRecord[input.sourceAttributeCode]
+    : undefined;
+  if (input.targetAttributeCode && sourceVal != null) {
+    params[input.targetAttributeCode] = sourceVal;
+  }
+  let rawRows: Record<string, unknown>[];
+  try {
+    rawRows = await portalSessionRunSemanticRequest(
+      sessionToken,
+      input.targetRequestCode,
+      params,
+      "1",
+    );
+  } catch (err) {
+    if (err instanceof PortalMetaValidationError) {
+      // Retry without optional filter param if target request does not declare that param.
+      rawRows = await portalSessionRunSemanticRequest(
+        sessionToken,
+        input.targetRequestCode,
+        input.limit != null && input.limit > 0 ? { limit: input.limit } : {},
+        "1",
+      );
+    } else {
+      throw err;
+    }
+  }
+  const filtered =
+    input.targetAttributeCode && sourceVal != null
+      ? rawRows.filter(
+          (row) => String(row[input.targetAttributeCode!] ?? "") === String(sourceVal),
+        )
+      : rawRows;
+  return {
+    rows: input.limit != null && input.limit > 0 ? filtered.slice(0, input.limit) : filtered,
+    source: "postgres",
+  };
+}
+
+export async function semanticSaveEntityObject(
+  sessionToken: string,
+  input: {
+    className: string;
+    objId?: number | null;
+    document: Record<string, unknown>;
+  },
+  options?: ExographRequestOptions,
+): Promise<{ result: MetaMutationResultRow; source: SemanticBackendSource }> {
+  const cfg = options?.config ?? resolveExographConfig();
+  if (cfg) {
+    const result = await exographSaveMetaEntityObject(sessionToken, input, {
+      ...options,
+      config: cfg,
+    });
+    return { result, source: "exograph" };
+  }
+  if (input.objId != null) {
+    await portalSessionMetaObjUpdate(sessionToken, input.objId, input.document);
+    return {
+      result: { objId: input.objId, className: input.className, operation: "update" },
+      source: "postgres",
+    };
+  }
+  const objId = await portalSessionMetaObjInsert(sessionToken, input.className, input.document);
+  return {
+    result: { objId, className: input.className, operation: "create" },
+    source: "postgres",
+  };
+}
+
+export async function semanticListNavBindings(
+  sessionToken: string,
+): Promise<{ bindings: SemanticNavBindingMeta[]; source: SemanticBackendSource }> {
+  const bindings = await portalSessionSemanticNavBindings(sessionToken);
+  return { bindings, source: "postgres" };
+}
+
+export async function semanticListActionBindings(
+  sessionToken: string,
+  entityId: number | null = null,
+): Promise<{ methods: SemanticMethodMeta[]; source: SemanticBackendSource }> {
+  const methods = await portalSessionSemanticActionBindings(sessionToken, entityId);
+  return { methods, source: "postgres" };
+}
+
+export async function semanticInvokeMethod(
+  sessionToken: string,
+  input: {
+    actionName: string;
+    entityId?: number | null;
+    recordId?: string | null;
+    params?: Record<string, unknown>;
+  },
+): Promise<{ result: SemanticMethodInvokeResult; source: SemanticBackendSource }> {
+  const result = await portalSessionInvokeSemanticMethod(sessionToken, input);
+  return { result, source: "postgres" };
 }
