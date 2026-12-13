@@ -31,6 +31,7 @@ goliath-export-action-schemas = "goliath_app.actions.schema_export:main"
 goliath-security-contract = "goliath_app.security.contract:main"
 goliath-vault = "goliath_app.security.vault_cli:main"
 goliath-semantic-export = "goliath_app.semantic.export:main"
+goliath-exograph-gen = "goliath_app.semantic.exograph_gen:main"
 goliath-mqtt-adapter = "goliath_app.device_adapter.mqtt_adapter:mqtt_main"
 goliath-ha-adapter = "goliath_app.device_adapter.ha_adapter:ha_main"
 
