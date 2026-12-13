@@ -64,8 +64,35 @@ export function SemanticEntityListWorkspace({
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [startingWorkflow, setStartingWorkflow] = useState(false);
 
   const [activeMethod, setActiveMethod] = useState<SemanticMethodMeta | null>(null);
+  const dashboardHref = `${basePath}/${encodeURIComponent(entity.namespace)}/${encodeURIComponent(entity.code)}/dashboard`;
+
+  async function handleStartGuidedWorkflow() {
+    setStartingWorkflow(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/portal/workflows/guided/start", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          namespace: entity.namespace,
+          entityCode: entity.code,
+        }),
+      });
+      const data = (await res.json()) as { workflowInstanceId?: number; error?: string };
+      if (!res.ok || !data.workflowInstanceId) {
+        throw new Error(data.error ?? `Failed to start guided workflow (HTTP ${res.status})`);
+      }
+      router.push(`/app/workflows/guided/${data.workflowInstanceId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingWorkflow(false);
+    }
+  }
 
   const columns = useMemo(() => {
     if (attributes.length > 0) {
@@ -218,6 +245,22 @@ export function SemanticEntityListWorkspace({
           <span className="g-semantic-badge" data-testid="semantic-backend-source">
             Backend: {source}
           </span>
+          <Link
+            href={dashboardHref}
+            className="g-host-button"
+            data-testid="semantic-entity-dashboard-link"
+          >
+            Dashboard
+          </Link>
+          <button
+            type="button"
+            className="g-host-button"
+            disabled={startingWorkflow}
+            data-testid="semantic-start-guided-workflow-btn"
+            onClick={() => void handleStartGuidedWorkflow()}
+          >
+            {startingWorkflow ? "Starting workflow…" : "Start guided workflow"}
+          </button>
           {entity.metaClassName ? (
             <button
               type="button"

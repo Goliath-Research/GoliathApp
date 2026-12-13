@@ -61,7 +61,36 @@ export function SemanticEntityDetailWorkspace({
   const [editOpen, setEditOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [startingWorkflow, setStartingWorkflow] = useState(false);
+  const [workflowError, setWorkflowError] = useState<string | null>(null);
   const [activeMethod, setActiveMethod] = useState<SemanticMethodMeta | null>(null);
+  const dashboardHref = `${basePath}/${encodeURIComponent(entity.namespace)}/${encodeURIComponent(entity.code)}/dashboard`;
+
+  async function handleStartGuidedWorkflow() {
+    setStartingWorkflow(true);
+    setWorkflowError(null);
+    try {
+      const res = await fetch("/api/portal/workflows/guided/start", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          namespace: entity.namespace,
+          entityCode: entity.code,
+          recordId,
+        }),
+      });
+      const data = (await res.json()) as { workflowInstanceId?: number; error?: string };
+      if (!res.ok || !data.workflowInstanceId) {
+        throw new Error(data.error ?? `Failed to start guided workflow (HTTP ${res.status})`);
+      }
+      router.push(`/app/workflows/guided/${data.workflowInstanceId}`);
+    } catch (err) {
+      setWorkflowError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingWorkflow(false);
+    }
+  }
 
   const [panelState, setPanelState] = useState<TraversedRelationPanelData[]>(() => [
     ...outgoingRelations.map((item) => ({
@@ -298,6 +327,22 @@ export function SemanticEntityDetailWorkspace({
           <span className="g-semantic-badge" data-testid="semantic-backend-source">
             Backend: {source}
           </span>
+          <Link
+            href={dashboardHref}
+            className="g-host-button"
+            data-testid="semantic-detail-dashboard-link"
+          >
+            Dashboard
+          </Link>
+          <button
+            type="button"
+            className="g-host-button"
+            disabled={startingWorkflow}
+            data-testid="semantic-detail-start-guided-workflow-btn"
+            onClick={() => void handleStartGuidedWorkflow()}
+          >
+            {startingWorkflow ? "Starting workflow…" : "Start guided workflow"}
+          </button>
           {entity.metaClassName ? (
             <button
               type="button"
@@ -313,6 +358,12 @@ export function SemanticEntityDetailWorkspace({
           ) : null}
         </div>
       </header>
+
+      {workflowError ? (
+        <p className="g-host-error" role="alert">
+          {workflowError}
+        </p>
+      ) : null}
 
       {restrictedCount > 0 ? (
         <p className="g-semantic-form__g1-notice" role="note" data-testid="semantic-detail-g1-notice">
