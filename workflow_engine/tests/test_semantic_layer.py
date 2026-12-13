@@ -285,19 +285,19 @@ def test_reserved_limit_allowed_with_additional_properties_false(
           WHERE request_code = 'core.list_organizations' AND version = '1';
 
           CALL portal.sp_semantic_register_request(
-            '{req_code}',
-            '1',
-            'core',
-            v_entity_id,
-            'function',
-            'portal.fn_semantic_core_list_organizations',
-            v_row_type,
-            '{strict_schema}'::jsonb,
-            '{{}}'::jsonb,
-            NULL,
-            'core.organization.read',
-            500,
-            'test-strict-no-limit'
+            p_request_code => '{req_code}',
+            p_version => '1',
+            p_namespace => 'core',
+            p_entity_id => v_entity_id,
+            p_target_kind => 'function',
+            p_target_name => 'portal.fn_semantic_core_list_organizations',
+            p_row_type => v_row_type::text,
+            p_params_schema => '{strict_schema}'::jsonb,
+            p_result_schema => '{{}}'::jsonb,
+            p_content_hash => 'test-strict-no-limit',
+            p_filter_template => NULL,
+            p_required_permission => 'core.organization.read',
+            p_max_rows => 500
           );
         END $do$;
         """,
