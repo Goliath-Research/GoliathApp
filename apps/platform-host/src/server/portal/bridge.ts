@@ -59,6 +59,12 @@ export type MetaClassCatalogRow = {
   isAbstract: boolean;
 };
 
+export type SemanticNamespaceRow = {
+  code: string;
+  displayName: string;
+  ownerApp: string;
+};
+
 export type SemanticEntityRow = {
   id: number;
   namespace: string;
@@ -66,6 +72,30 @@ export type SemanticEntityRow = {
   displayName: string;
   schemaVersion: string;
   metaClassName: string | null;
+};
+
+export type SemanticRelationRow = {
+  id: number;
+  namespace: string;
+  sourceEntityId: number;
+  sourceNamespace: string;
+  sourceEntityCode: string;
+  targetEntityId: number;
+  targetNamespace: string;
+  targetEntityCode: string;
+  code: string;
+  displayName: string;
+  description: string;
+  inverseCode: string | null;
+  cardinality: "one_to_one" | "one_to_many" | "many_to_one" | "many_to_many";
+  minCard: number;
+  maxCard: number | null;
+  isHierarchical: boolean;
+  sourceAttributeCode: string | null;
+  targetAttributeCode: string | null;
+  navigationRole: string;
+  allowedTransitions: string[];
+  metaLinkId: number | null;
 };
 
 export type OperatorViewRow = {
@@ -1033,6 +1063,76 @@ export async function portalSessionSemanticEntities(
         displayName: String(row.display_name),
         schemaVersion: String(row.schema_version),
         metaClassName: row.meta_class_name == null ? null : String(row.meta_class_name),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticNamespaces(
+  sessionToken: string,
+): Promise<SemanticNamespaceRow[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT code, display_name, owner_app
+         FROM portal.sp_session_list_semantic_namespaces($1)`,
+        [sessionToken],
+      );
+      return result.rows.map((row) => ({
+        code: String(row.code),
+        displayName: String(row.display_name),
+        ownerApp: String(row.owner_app),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticRelations(
+  sessionToken: string,
+  entityId: number | null = null,
+): Promise<SemanticRelationRow[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT
+           id, namespace, source_entity_id, source_namespace, source_entity_code,
+           target_entity_id, target_namespace, target_entity_code, code,
+           display_name, description, inverse_code, cardinality, min_card, max_card,
+           is_hierarchical, source_attribute_code, target_attribute_code,
+           navigation_role, allowed_transitions, meta_link_id
+         FROM portal.sp_session_list_semantic_relations($1, $2::int)`,
+        [sessionToken, entityId],
+      );
+      return result.rows.map((row) => ({
+        id: Number(row.id),
+        namespace: String(row.namespace),
+        sourceEntityId: Number(row.source_entity_id),
+        sourceNamespace: String(row.source_namespace),
+        sourceEntityCode: String(row.source_entity_code),
+        targetEntityId: Number(row.target_entity_id),
+        targetNamespace: String(row.target_namespace),
+        targetEntityCode: String(row.target_entity_code),
+        code: String(row.code),
+        displayName: String(row.display_name),
+        description: String(row.description ?? ""),
+        inverseCode: row.inverse_code == null ? null : String(row.inverse_code),
+        cardinality: String(row.cardinality) as SemanticRelationRow["cardinality"],
+        minCard: Number(row.min_card ?? 0),
+        maxCard: row.max_card == null ? null : Number(row.max_card),
+        isHierarchical: Boolean(row.is_hierarchical),
+        sourceAttributeCode:
+          row.source_attribute_code == null ? null : String(row.source_attribute_code),
+        targetAttributeCode:
+          row.target_attribute_code == null ? null : String(row.target_attribute_code),
+        navigationRole: String(row.navigation_role ?? "related"),
+        allowedTransitions: Array.isArray(row.allowed_transitions)
+          ? row.allowed_transitions.map((v: unknown) => String(v))
+          : [],
+        metaLinkId: row.meta_link_id == null ? null : Number(row.meta_link_id),
       }));
     } catch (err) {
       mapPgPortalError(err);
