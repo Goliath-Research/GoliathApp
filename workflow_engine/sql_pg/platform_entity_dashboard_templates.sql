@@ -107,10 +107,9 @@ BEGIN
     -- Seed a 100% generic platform default template (*.*) if none exists yet.
     SELECT o."ID" INTO v_default_obj
     FROM "Meta"."Objs" o
-    JOIN "Meta"."ObjValues" ov ON ov."ObjID" = o."ID"
-    JOIN "Meta"."Fields" fl ON fl."ID" = ov."FieldID" AND fl."Name" = 'TemplateKey'
+    JOIN "Meta"."ObjValues" ov ON ov."ObjID" = o."ID" AND ov."ClassID" = v_tpl_cls
     WHERE o."ClassID" = v_tpl_cls
-      AND ov."Value" = 'default_entity_operations'
+      AND ov."Data"->>'TemplateKey' = 'default_entity_operations'
     LIMIT 1;
 
     IF v_default_obj IS NULL THEN
@@ -189,8 +188,8 @@ BEGIN
   WITH docs AS (
     SELECT
       o."ID" AS obj_id,
-      "Meta".fn_obj_get_json(o."ID") AS doc,
-      o."UpdatedAtUtc" AS updated_at_utc
+      "Meta".fn_merged_obj_document(o."ID") AS doc,
+      NULL::timestamptz AS updated_at_utc
     FROM "Meta"."Objs" o
     WHERE o."ClassID" = v_cls_id
   )
@@ -416,6 +415,7 @@ DECLARE
   v_runs jsonb;
   v_live jsonb;
   v_templates jsonb;
+  v_restricted_count integer := 0;
   v_now timestamptz := now();
 BEGIN
   SELECT * INTO v_sess FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
@@ -446,6 +446,10 @@ BEGIN
   IF NOT FOUND THEN
     PERFORM portal.fn_semantic_raise('GS404', format('semantic entity %s.%s not found', v_ns, v_code));
   END IF;
+
+  SELECT count(*)::integer INTO v_restricted_count
+  FROM portal.semantic_attribute a
+  WHERE a.entity_id = v_entity.id AND a.sensitivity = 'restricted';
 
   SELECT COALESCE(jsonb_agg(jsonb_build_object(
     'workflowInstanceId', r.workflow_instance_id,
@@ -494,11 +498,27 @@ BEGIN
     'namespace', v_ns,
     'entityCode', v_code,
     'displayName', v_entity.display_name,
+    'restrictedCount', v_restricted_count,
     'stateAttributeCode', NULLIF(btrim(COALESCE(p_state_attribute, '')), ''),
     'resultsRelationCode', NULLIF(btrim(COALESCE(p_results_relation, '')), ''),
     'recentRuns', v_runs,
     'liveRuns', v_live,
     'templates', v_templates,
+    'activeTemplate', COALESCE(v_templates->0, jsonb_build_object(
+      'objId', NULL,
+      'templateKey', 'default_entity_operations',
+      'label', 'Default Entity Operations Dashboard',
+      'description', 'Generic auto-generated operations dashboard bound to any semantic entity.',
+      'entityNamespace', '*',
+      'entityCode', '*',
+      'refreshMode', 'sse',
+      'showCountsByState', true,
+      'showRecentRuns', true,
+      'showLiveMonitor', true,
+      'showResultsPanel', true,
+      'maxRows', v_max,
+      'visibility', 'organization'
+    )),
     'generatedAtUtc', to_char(v_now AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
   );
 END;

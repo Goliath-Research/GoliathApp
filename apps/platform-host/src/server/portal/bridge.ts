@@ -2789,31 +2789,28 @@ export async function portalSessionGenerateGuidedWorkflow(
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT guided_workflow_id, workflow_def_id, workflow_version_id,
-                workflow_name, version, spec_hash, plan_json, reused
-         FROM portal.sp_session_generate_guided_workflow($1, $2, $3, $4, $5::int, $6::boolean)`,
+        `SELECT portal.sp_session_generate_guided_workflow($1, $2, $3, $4, $5::int) AS payload`,
         [
           sessionToken,
           input.namespace,
           input.entityCode,
           input.recordId ?? null,
           input.maxDepth ?? 3,
-          input.includeActions ?? true,
         ],
       );
-      const row = result.rows[0];
-      if (!row) {
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_def_id == null) {
         throw new PortalMetaNotFoundError("guided workflow generation returned no result");
       }
       return {
-        guidedWorkflowId: Number(row.guided_workflow_id),
-        workflowDefId: Number(row.workflow_def_id),
-        workflowVersionId: Number(row.workflow_version_id),
-        workflowName: String(row.workflow_name),
-        version: String(row.version),
-        specHash: String(row.spec_hash),
-        plan: mapGuidedWorkflowPlan(row.plan_json),
-        reused: Boolean(row.reused),
+        guidedWorkflowId: Number(payload.workflow_version_id ?? 0),
+        workflowDefId: Number(payload.workflow_def_id),
+        workflowVersionId: Number(payload.workflow_version_id),
+        workflowName: String(payload.workflow_name ?? ""),
+        version: String(payload.version ?? "1.0"),
+        specHash: String(payload.spec_hash ?? ""),
+        plan: mapGuidedWorkflowPlan(payload.plan),
+        reused: Boolean(payload.reused),
       };
     } catch (err) {
       mapPgPortalError(err);
@@ -2834,31 +2831,30 @@ export async function portalSessionStartGuidedWorkflow(
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT workflow_instance_id, workflow_version_id, workflow_def_id,
-                workflow_name, version, status, started_at_utc, plan_json
-         FROM portal.sp_session_start_guided_workflow($1, $2, $3, $4, $5::int, $6::jsonb)`,
+        `SELECT portal.sp_session_start_guided_workflow($1, $2, $3, $4, $5::jsonb, $6::int) AS payload`,
         [
           sessionToken,
           input.namespace,
           input.entityCode,
           input.recordId ?? null,
-          input.maxDepth ?? 3,
           JSON.stringify(input.initialContext ?? {}),
+          input.maxDepth ?? 3,
         ],
       );
-      const row = result.rows[0];
-      if (!row) {
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_instance_id == null) {
         throw new PortalMetaNotFoundError("failed to start guided workflow");
       }
+      const snapshot = mapWorkflowRealtimeSnapshot(payload.snapshot);
       return {
-        workflowInstanceId: Number(row.workflow_instance_id),
-        workflowVersionId: Number(row.workflow_version_id),
-        workflowDefId: Number(row.workflow_def_id),
-        workflowName: String(row.workflow_name),
-        version: String(row.version),
-        status: String(row.status),
-        startedAtUtc: new Date(String(row.started_at_utc)).toISOString(),
-        plan: mapGuidedWorkflowPlan(row.plan_json),
+        workflowInstanceId: Number(payload.workflow_instance_id),
+        workflowVersionId: Number(payload.workflow_version_id),
+        workflowDefId: Number(payload.workflow_def_id),
+        workflowName: String(payload.workflow_name ?? snapshot.workflowDefName),
+        version: snapshot.version,
+        status: snapshot.status,
+        startedAtUtc: snapshot.startedAtUtc ?? new Date().toISOString(),
+        plan: mapGuidedWorkflowPlan(payload.plan),
       };
     } catch (err) {
       mapPgPortalError(err);
@@ -2873,30 +2869,29 @@ export async function portalSessionGetGuidedWorkflowInstance(
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT workflow_instance_id, workflow_version_id, workflow_def_id,
-                workflow_name, version, status, entity_namespace, entity_code,
-                record_id, started_at_utc, completed_at_utc, plan_json, snapshot_json
-         FROM portal.sp_session_get_guided_workflow_instance($1, $2::bigint)`,
+        `SELECT portal.sp_session_get_guided_workflow_instance($1, $2::bigint) AS payload`,
         [sessionToken, workflowInstanceId],
       );
-      const row = result.rows[0];
-      if (!row) {
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_instance_id == null) {
         throw new PortalMetaNotFoundError("workflow instance not found");
       }
+      const plan = mapGuidedWorkflowPlan(payload.plan);
+      const snapshot = mapWorkflowRealtimeSnapshot(payload.snapshot);
       return {
-        workflowInstanceId: Number(row.workflow_instance_id),
-        workflowVersionId: Number(row.workflow_version_id),
-        workflowDefId: Number(row.workflow_def_id),
-        workflowName: String(row.workflow_name),
-        version: String(row.version),
-        status: String(row.status),
-        entityNamespace: String(row.entity_namespace),
-        entityCode: String(row.entity_code),
-        recordId: row.record_id != null ? String(row.record_id) : null,
-        startedAtUtc: new Date(String(row.started_at_utc)).toISOString(),
-        completedAtUtc: row.completed_at_utc != null ? new Date(String(row.completed_at_utc)).toISOString() : null,
-        plan: mapGuidedWorkflowPlan(row.plan_json),
-        snapshot: mapWorkflowRealtimeSnapshot(row.snapshot_json),
+        workflowInstanceId: Number(payload.workflow_instance_id),
+        workflowVersionId: snapshot.workflowVersionId,
+        workflowDefId: snapshot.workflowDefId,
+        workflowName: snapshot.workflowDefName || plan.workflowName,
+        version: snapshot.version,
+        status: snapshot.status,
+        entityNamespace: snapshot.entityNamespace ?? plan.entityNamespace,
+        entityCode: snapshot.entityCode ?? plan.entityCode,
+        recordId: snapshot.recordId ?? plan.recordId,
+        startedAtUtc: snapshot.startedAtUtc ?? new Date().toISOString(),
+        completedAtUtc: snapshot.completedAtUtc,
+        plan,
+        snapshot,
       };
     } catch (err) {
       mapPgPortalError(err);
@@ -2909,6 +2904,7 @@ export async function portalSessionAdvanceGuidedWorkflowStep(
   input: {
     workflowInstanceId: number;
     stepKey: string;
+    nodeKey?: string | null;
     payload: Record<string, unknown>;
     branchVar?: string | null;
     branchValue?: string | number | boolean | null;
@@ -2919,34 +2915,35 @@ export async function portalSessionAdvanceGuidedWorkflowStep(
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT workflow_instance_id, status, node_execution_id, step_key, step_status, snapshot_json
-         FROM portal.sp_session_advance_guided_workflow_step(
-           $1, $2::bigint, $3, $4::jsonb, $5, $6::jsonb, $7, $8::boolean
-         )`,
+        `SELECT portal.sp_session_advance_guided_workflow_step(
+           $1, $2::bigint, $3, $4, $5::jsonb, $6, $7::jsonb, $8
+         ) AS payload`,
         [
           sessionToken,
           input.workflowInstanceId,
           input.stepKey,
+          input.nodeKey ?? null,
           JSON.stringify(input.payload),
           input.branchVar ?? null,
           input.branchValue !== undefined && input.branchValue !== null
             ? JSON.stringify(input.branchValue)
             : null,
           input.signalEventType ?? null,
-          Boolean(input.completeWorkflow),
         ],
       );
-      const row = result.rows[0];
-      if (!row) {
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_instance_id == null) {
         throw new PortalMetaNotFoundError("workflow instance not found");
       }
+      const snapshot = mapWorkflowRealtimeSnapshot(payload.snapshot);
+      const matchingNode = snapshot.nodes.find((n) => n.nodeKey === input.stepKey);
       return {
-        workflowInstanceId: Number(row.workflow_instance_id),
-        status: String(row.status),
-        nodeExecutionId: row.node_execution_id != null ? Number(row.node_execution_id) : null,
-        stepKey: String(row.step_key),
-        stepStatus: String(row.step_status),
-        snapshot: mapWorkflowRealtimeSnapshot(row.snapshot_json),
+        workflowInstanceId: Number(payload.workflow_instance_id),
+        status: snapshot.status,
+        nodeExecutionId: matchingNode?.nodeExecutionId ?? null,
+        stepKey: input.stepKey,
+        stepStatus: matchingNode?.status ?? "SUCCEEDED",
+        snapshot,
       };
     } catch (err) {
       mapPgPortalError(err);
@@ -3022,13 +3019,13 @@ export async function portalSessionSaveEntityDashboardTemplate(
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT obj_id, template_key
-         FROM portal.sp_session_save_entity_dashboard_template(
-           $1, $2, $3, $4, $5, $6, $7, $8, $9,
-           $10::boolean, $11::boolean, $12::boolean, $13::boolean, $14::int, $15
-         )`,
+        `SELECT portal.sp_session_save_entity_dashboard_template(
+           $1, $2::int, $3, $4, $5, $6, $7, $8, $9, $10,
+           $11::boolean, $12::boolean, $13::boolean, $14::boolean, $15::int, $16
+         ) AS obj_id`,
         [
           sessionToken,
+          input.objId ?? null,
           input.templateKey,
           input.label,
           input.description ?? "",
@@ -3048,7 +3045,7 @@ export async function portalSessionSaveEntityDashboardTemplate(
       const row = result.rows[0];
       return {
         objId: Number(row?.obj_id),
-        templateKey: String(row?.template_key ?? input.templateKey),
+        templateKey: input.templateKey,
       };
     } catch (err) {
       mapPgPortalError(err);
@@ -3063,10 +3060,10 @@ export async function portalSessionDeleteEntityDashboardTemplate(
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT portal.sp_session_delete_entity_dashboard_template($1, $2::int) AS deleted`,
+        `SELECT portal.sp_session_delete_entity_dashboard_template($1, $2::int) AS status`,
         [sessionToken, templateObjId],
       );
-      return { deleted: Boolean(result.rows[0]?.deleted) };
+      return { deleted: String(result.rows[0]?.status ?? "") === "deleted" };
     } catch (err) {
       mapPgPortalError(err);
     }
@@ -3082,11 +3079,18 @@ export async function portalSessionGetEntityDashboardData(
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT portal.sp_session_get_entity_dashboard_data($1, $2, $3, $4) AS payload`,
-        [sessionToken, namespace, entityCode, templateKey ?? null],
+        `SELECT portal.sp_session_get_entity_dashboard_data($1, $2, $3, NULL, NULL, 25) AS payload`,
+        [sessionToken, namespace, entityCode],
       );
       const payload = parseRecordObject(result.rows[0]?.payload);
       const rawTemplates = Array.isArray(payload.templates) ? payload.templates : [];
+      const mappedTemplates = rawTemplates.map((t) => mapEntityDashboardTemplate(t));
+      const pickedTemplate =
+        (templateKey
+          ? mappedTemplates.find((t) => t.templateKey === templateKey)
+          : undefined) ??
+        mappedTemplates[0] ??
+        mapEntityDashboardTemplate(payload.activeTemplate);
       const rawRecent = Array.isArray(payload.recentRuns) ? payload.recentRuns : [];
       const rawLive = Array.isArray(payload.liveRuns) ? payload.liveRuns : [];
       return {
@@ -3095,8 +3099,8 @@ export async function portalSessionGetEntityDashboardData(
         entityCode: String(payload.entityCode ?? entityCode),
         displayName: String(payload.displayName ?? entityCode),
         restrictedCount: Number(payload.restrictedCount ?? 0),
-        activeTemplate: mapEntityDashboardTemplate(payload.activeTemplate),
-        templates: rawTemplates.map((t) => mapEntityDashboardTemplate(t)),
+        activeTemplate: pickedTemplate,
+        templates: mappedTemplates,
         recentRuns: rawRecent.map((r) => mapEntityWorkflowRunSummary(r)),
         liveRuns: rawLive.map((r) => mapEntityWorkflowRunSummary(r)),
         generatedAtUtc: String(payload.generatedAtUtc ?? new Date().toISOString()),
