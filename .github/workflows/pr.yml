@@ -102,6 +102,10 @@ jobs:
           goliath-semantic-export --check schemas/semantic/catalog.json \
             --row-types workflow_engine/sql_pg/portal_semantic_row_types.sql
 
+      - name: Exograph generator drift check
+        run: |
+          goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo --check
+
       - name: Fetch Exograph (pinned linux-x86_64)
         run: python3 scripts/fetch_third_party.py
 
@@ -135,6 +139,8 @@ jobs:
             workflow_engine/tests/test_goliathapp_pg_schema_apply.py \
             workflow_engine/tests/test_worker_session_auth.py \
             workflow_engine/tests/test_semantic_layer.py \
+            workflow_engine/tests/test_semantic_relations.py \
+            workflow_engine/tests/test_exograph_gen.py \
             workflow_engine/tests/test_inv_module.py \
             workflow_engine/tests/test_portal_client.py \
             workflow_engine/tests/test_portal_session_nav.py \
