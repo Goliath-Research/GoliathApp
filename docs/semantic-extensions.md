@@ -111,6 +111,39 @@ To light up entities, navigation, related-record detail views, and typed action 
 3. **`portal.semantic_nav_binding`**: links `portal."NavTree"` nodes to `entity_id` / `request_id` with optional `permission_code`; surfaced automatically in the operator sidebar and entity catalog via `portal.sp_session_list_semantic_nav_bindings`.
 4. **`Meta.Methods` + `portal.semantic_action_binding`** (derived automatically by `"Meta".sp_derive_action_methods()`): surfaces entity-bound and global actions as typed buttons and parameter modals via `portal.sp_session_list_semantic_action_bindings` and `portal.sp_session_invoke_semantic_method`, enforcing active-role permissions, G1 `'restricted'` guards, and step-up auth (`GS428`).
 
+### Reserved `limit` framework parameter
+
+`limit` is a reserved framework key in `portal.fn_semantic_validate_params` and `portal.sp_run_semantic_request`:
+
+- When `limit` is present in `p_params`, validation requires an integer from `1` to `500` and raises `GS400` otherwise.
+- Request `params_schema` is validated against `p_params - 'limit'`, so request schemas that set `"additionalProperties": false` do **not** need to declare `limit` in `properties`.
+- The runner continues to receive the full `p_params` and caps rows by `LEAST(limit, max_rows, portal.fn_semantic_max_rows())`.
+- When a primary list request declares required parameters that the generic `/app/entities/[namespace]/[entity]` page cannot supply (for example `organization_id`), the UI skips the request gracefully (falling back to the entity's Meta-class object list when `meta_class_name` is set, or rendering an empty state with an explanatory notice).
+
+### Meta object key convention (`role = 'meta_key'`)
+
+Generic Edit buttons and `PATCH /api/portal/semantic/entities/[namespace]/[entity]/[id]` update records via `portal.sp_session_meta_obj_update`, which requires a real `"Meta"."Objs"."ID"`. To prevent legacy/non-Meta primary keys from being sent to `sp_session_meta_obj_update`:
+
+- **Direct Meta-backed entities** whose rows carry `obj_id` (for example from `"Meta"."V<Class>"` or `portalSessionMetaObjList`) resolve `obj_id` automatically when `meta_class_name` is set.
+- **Legacy-keyed entities** whose primary list request returns a domain key (such as `customer_id` or `item_id`) have **Edit hidden** and `PATCH` rejected (`400`) unless the entity declares a Meta object key attribute with `role = 'meta_key'` in `portal.semantic_attribute` (canonically `code = 'meta_object_id'`, `column_name = 'meta_object_id'`) and includes that integer `"Meta"."Objs"."ID"` in each row.
+- When `role = 'meta_key'` is registered on an entity, `apps/platform-host` resolves that attribute's value for Edit gating and `PATCH` updates (and hides Edit on any individual row where the value is `NULL`). The `meta_key` attribute is rendered read-only and omitted from edit payloads.
+
+Child apps populate the convention in PostgreSQL during registration:
+
+```sql
+-- 1. Include meta_object_id (the real "Meta"."Objs"."ID") in the list request row type/query.
+-- 2. Register the attribute with role = 'meta_key':
+CALL portal.sp_semantic_register_attribute(
+  v_entity_id,
+  'meta_object_id',
+  'meta_object_id',
+  'integer',
+  'meta_key',
+  ARRAY[]::text[],
+  'none'
+);
+```
+
 ## Auto-generated guided workflows, SSE real-time updates, and entity-bound dashboards (Semantic UI Phase 3)
 
 Once entities, attributes, relations, and action bindings are registered in PostgreSQL, `GoliathApp` automatically derives three additional capabilities with **zero** child-app code or hand-authored workflow definitions:
