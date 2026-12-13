@@ -135,7 +135,9 @@ BEGIN
           'fn_trg_meta_objvalues_restricted_ciphertext',
           'sp_replay_shred_ledger',
           'fn_compute_ledger_checkpoint_bundle',
-          'fn_ledger_anchor_guard'
+          'fn_ledger_anchor_guard',
+          'fn_strip_entity_restricted_json',
+          'fn_guided_instance_assert_scope'
         ]
       )
   LOOP

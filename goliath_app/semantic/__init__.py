@@ -1,6 +1,21 @@
 """Semantic layer registry models and export."""
 
 from goliath_app.semantic.filters import FilterOp, FilterTemplate, Predicate
+from goliath_app.semantic.guided_workflow import (
+    GUIDED_SKIP_ACTION,
+    GUIDED_STEP_ACTION,
+    GuidedWorkflowActionBinding,
+    GuidedWorkflowAttribute,
+    GuidedWorkflowBranchOption,
+    GuidedWorkflowCatalog,
+    GuidedWorkflowEntity,
+    GuidedWorkflowGenerationResult,
+    GuidedWorkflowPlan,
+    GuidedWorkflowRelation,
+    GuidedWorkflowStep,
+    deploy_guided_workflow_pg,
+    generate_guided_workflow,
+)
 from goliath_app.semantic.models import ListOrganizationsParams, OrganizationRow
 from goliath_app.semantic.spec import (
     ATTRIBUTE_SENSITIVITIES,
@@ -19,6 +34,17 @@ __all__ = [
     "ATTRIBUTE_SENSITIVITIES",
     "FilterOp",
     "FilterTemplate",
+    "GUIDED_SKIP_ACTION",
+    "GUIDED_STEP_ACTION",
+    "GuidedWorkflowActionBinding",
+    "GuidedWorkflowAttribute",
+    "GuidedWorkflowBranchOption",
+    "GuidedWorkflowCatalog",
+    "GuidedWorkflowEntity",
+    "GuidedWorkflowGenerationResult",
+    "GuidedWorkflowPlan",
+    "GuidedWorkflowRelation",
+    "GuidedWorkflowStep",
     "ListOrganizationsParams",
     "OrganizationRow",
     "Predicate",
@@ -29,6 +55,8 @@ __all__ = [
     "SemanticEntitySpec",
     "SemanticRelationSpec",
     "SemanticRequestSpec",
+    "deploy_guided_workflow_pg",
+    "generate_guided_workflow",
     "normalize_relation_hint",
     "normalize_relation_hints",
 ]

@@ -19,6 +19,24 @@ EXPECTED = {
     "workflow.json_path_int": ("platform/Workflow", "json_path_int", ["document", "jsonPath"]),
     "workflow.json_path_string": ("platform/Workflow", "json_path_string", ["document", "jsonPath"]),
     "workflow.fs_stat": ("platform/Workflow", "fs_stat", ["path", "check"]),
+    "workflow.guided.generate": (
+        "platform/Workflow",
+        "generate_guided_workflow",
+        ["namespace", "entity_code", "record_id", "max_depth"],
+    ),
+    "workflow.guided.step": (
+        "platform/Workflow",
+        "guided_step",
+        [
+            "step_key",
+            "step_kind",
+            "entity_namespace",
+            "entity_code",
+            "relation_code",
+            "record_id",
+            "branch_choice",
+        ],
+    ),
     "workflow.device_adapter.command": (
         "platform/Workflow",
         "device_adapter_command",
