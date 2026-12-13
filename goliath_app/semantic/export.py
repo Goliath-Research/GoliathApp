@@ -1,4 +1,4 @@
-"""Export semantic catalog JSON Schema and PostgreSQL composite row types."""
+"""Export semantic catalog JSON Schema, relations, and PostgreSQL composite row types."""
 
 from __future__ import annotations
 
@@ -7,16 +7,24 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from pydantic import BaseModel
-
-from goliath_app.semantic.catalog import SEMANTIC_CATALOG, SEMANTIC_REQUESTS
-from goliath_app.semantic.spec import SemanticEntitySpec, SemanticRequestSpec
+from goliath_app.semantic.catalog import SEMANTIC_CATALOG, SEMANTIC_RELATIONS, SEMANTIC_REQUESTS
 from goliath_app.semantic.meta_bridge import (
     meta_class_catalog_type_name,
     meta_class_schema_id,
     meta_class_storage_relation,
+)
+from goliath_app.semantic.spec import (
+    ATTRIBUTE_SENSITIVITIES,
+    RELATION_CARDINALITIES,
+    RELATION_NAVIGATION_ROLES,
+    SENSITIVITY_HINT_KEY,
+    SemanticAttributeSpec,
+    SemanticEntitySpec,
+    SemanticRelationSpec,
+    SemanticRequestSpec,
+    normalize_relation_hints,
 )
 
 
@@ -130,18 +138,163 @@ def export_row_types_sql(catalog: Sequence[SemanticEntitySpec]) -> str:
     return "\n".join(lines)
 
 
-def _entity_by_code(code: str) -> SemanticEntitySpec:
-    for entity in SEMANTIC_CATALOG:
+def _entity_by_code(
+    code: str,
+    catalog: Sequence[SemanticEntitySpec] = SEMANTIC_CATALOG,
+    *,
+    namespace: Optional[str] = None,
+) -> SemanticEntitySpec:
+    if namespace is not None:
+        for entity in catalog:
+            if entity.namespace == namespace and entity.code == code:
+                return entity
+    for entity in catalog:
         if entity.code == code:
             return entity
     raise KeyError(f"unknown entity code {code}")
 
 
-def export_catalog_document() -> Dict[str, Any]:
+def _resolve_attribute_sensitivity(
+    attr: SemanticAttributeSpec,
+    row_schema: Mapping[str, Any],
+) -> str:
+    sensitivity = (attr.sensitivity or "none").strip().lower()
+    if sensitivity == "none":
+        props = row_schema.get("properties")
+        if isinstance(props, Mapping):
+            prop_schema = props.get(attr.code)
+            if isinstance(prop_schema, Mapping):
+                hinted = prop_schema.get(SENSITIVITY_HINT_KEY)
+                if isinstance(hinted, str) and hinted.strip():
+                    sensitivity = hinted.strip().lower()
+    if sensitivity not in ATTRIBUTE_SENSITIVITIES:
+        raise ValueError(f"invalid attribute sensitivity {sensitivity!r} on attribute {attr.code}")
+    return sensitivity
+
+
+def _entity_known_fields(entity_doc: Mapping[str, Any]) -> Optional[set[str]]:
+    fields: set[str] = set()
+    for attr in entity_doc.get("attributes", ()):
+        if isinstance(attr, Mapping) and isinstance(attr.get("code"), str):
+            fields.add(attr["code"])
+    row_schema = entity_doc.get("row_schema")
+    if isinstance(row_schema, Mapping):
+        if "$ref" in row_schema and "properties" not in row_schema:
+            return fields or None
+        props = row_schema.get("properties")
+        if isinstance(props, Mapping):
+            for key in props:
+                fields.add(str(key))
+    return fields or None
+
+
+def validate_relation_spec(
+    rel: SemanticRelationSpec,
+    entities_by_key: Mapping[str, Mapping[str, Any]],
+) -> None:
+    if rel.source_entity not in entities_by_key:
+        raise ValueError(f"relation {rel.code!r} references unknown source_entity {rel.source_entity!r}")
+    if rel.target_entity not in entities_by_key:
+        raise ValueError(f"relation {rel.code!r} references unknown target_entity {rel.target_entity!r}")
+    if rel.cardinality not in RELATION_CARDINALITIES:
+        raise ValueError(f"relation {rel.source_entity}.{rel.code} has invalid cardinality {rel.cardinality!r}")
+    if rel.min_card < 0 or (rel.max_card is not None and rel.max_card < rel.min_card):
+        raise ValueError(
+            f"relation {rel.source_entity}.{rel.code} has invalid cardinality bounds "
+            f"min_card={rel.min_card}, max_card={rel.max_card}"
+        )
+    if rel.navigation_role not in RELATION_NAVIGATION_ROLES:
+        raise ValueError(
+            f"relation {rel.source_entity}.{rel.code} has invalid navigation_role {rel.navigation_role!r}"
+        )
+    if rel.source_attribute_code:
+        src_fields = _entity_known_fields(entities_by_key[rel.source_entity])
+        if src_fields is not None and rel.source_attribute_code not in src_fields:
+            raise ValueError(
+                f"relation {rel.source_entity}.{rel.code} source_attribute_code "
+                f"{rel.source_attribute_code!r} not found on {rel.source_entity}"
+            )
+    if rel.target_attribute_code:
+        tgt_fields = _entity_known_fields(entities_by_key[rel.target_entity])
+        if tgt_fields is not None and rel.target_attribute_code not in tgt_fields:
+            raise ValueError(
+                f"relation {rel.source_entity}.{rel.code} target_attribute_code "
+                f"{rel.target_attribute_code!r} not found on {rel.target_entity}"
+            )
+
+
+def resolve_catalog_relations(
+    entities_by_key: Mapping[str, Mapping[str, Any]],
+    explicit_relations: Sequence[SemanticRelationSpec],
+) -> List[SemanticRelationSpec]:
+    """Merge explicit relation specs with normalized ``x-goliath-relation`` JSON Schema hints."""
+    merged: dict[tuple[str, str], SemanticRelationSpec] = {}
+    for entity_key in sorted(entities_by_key.keys()):
+        entity_doc = entities_by_key[entity_key]
+        row_schema = entity_doc.get("row_schema")
+        if not isinstance(row_schema, Mapping):
+            continue
+        namespace = str(entity_doc.get("namespace") or "")
+        for hinted in normalize_relation_hints(entity_key, row_schema, namespace=namespace or None):
+            merged[(hinted.source_entity, hinted.code)] = hinted
+
+    for rel in explicit_relations:
+        merged[(rel.source_entity, rel.code)] = rel
+
+    ordered = [merged[key] for key in sorted(merged.keys())]
+    for rel in ordered:
+        validate_relation_spec(rel, entities_by_key)
+    return ordered
+
+
+def relation_payload(rel: SemanticRelationSpec) -> Dict[str, Any]:
+    transitions = list(rel.allowed_transitions)
+    hash_input = {
+        "namespace": rel.namespace,
+        "source_entity": rel.source_entity,
+        "target_entity": rel.target_entity,
+        "code": rel.code,
+        "inverse_code": rel.inverse_code,
+        "cardinality": rel.cardinality,
+        "min_card": rel.min_card,
+        "max_card": rel.max_card,
+        "is_hierarchical": rel.is_hierarchical,
+        "source_attribute_code": rel.source_attribute_code,
+        "target_attribute_code": rel.target_attribute_code,
+        "navigation_role": rel.navigation_role,
+        "allowed_transitions": transitions,
+        "meta_link_name": rel.meta_link_name,
+    }
+    return {
+        "namespace": rel.namespace,
+        "source_entity": rel.source_entity,
+        "target_entity": rel.target_entity,
+        "code": rel.code,
+        "display_name": rel.display_name,
+        "description": rel.description,
+        "inverse_code": rel.inverse_code,
+        "cardinality": rel.cardinality,
+        "min_card": rel.min_card,
+        "max_card": rel.max_card,
+        "is_hierarchical": rel.is_hierarchical,
+        "source_attribute_code": rel.source_attribute_code,
+        "target_attribute_code": rel.target_attribute_code,
+        "navigation_role": rel.navigation_role,
+        "allowed_transitions": transitions,
+        "meta_link_name": rel.meta_link_name,
+        "content_hash": content_hash_for(hash_input),
+    }
+
+
+def export_catalog_for(
+    catalog: Sequence[SemanticEntitySpec],
+    requests_specs: Sequence[SemanticRequestSpec],
+    relations_specs: Sequence[SemanticRelationSpec] = (),
+) -> Dict[str, Any]:
     entities: Dict[str, Any] = {}
-    for entity in SEMANTIC_CATALOG:
+    for entity in catalog:
         if entity.meta_class_name:
-            row_schema = {
+            row_schema: Dict[str, Any] = {
                 "$ref": meta_class_schema_id(entity.meta_class_name),
                 "catalog_type": meta_class_catalog_type_name(entity.meta_class_name),
             }
@@ -154,6 +307,17 @@ def export_catalog_document() -> Dict[str, Any]:
             storage = entity.storage_relation
             schema_version = entity.schema_version
 
+        attrs_payload = [
+            {
+                "code": a.code,
+                "column_name": a.column_name,
+                "json_type": a.json_type,
+                "role": a.role,
+                "filterable_ops": list(a.filterable_ops),
+                "sensitivity": _resolve_attribute_sensitivity(a, row_schema),
+            }
+            for a in entity.attributes
+        ]
         entity_hash = content_hash_for(
             {
                 "namespace": entity.namespace,
@@ -163,7 +327,7 @@ def export_catalog_document() -> Dict[str, Any]:
                 "meta_class_name": entity.meta_class_name,
                 **({"owner_class_name": entity.owner_class_name} if entity.owner_class_name else {}),
                 "row_schema": row_schema,
-                "attributes": [a.__dict__ for a in entity.attributes],
+                "attributes": attrs_payload,
             }
         )
         entities[f"{entity.namespace}.{entity.code}"] = {
@@ -185,21 +349,18 @@ def export_catalog_document() -> Dict[str, Any]:
             ),
             "row_type": f"portal.{_row_type_name(entity)}",
             "row_schema": row_schema,
-            "attributes": [
-                {
-                    "code": a.code,
-                    "column_name": a.column_name,
-                    "json_type": a.json_type,
-                    "role": a.role,
-                    "filterable_ops": list(a.filterable_ops),
-                }
-                for a in entity.attributes
-            ],
+            "attributes": attrs_payload,
         }
 
+    resolved_relations = resolve_catalog_relations(entities, relations_specs)
+    relations: Dict[str, Any] = {
+        f"{rel.source_entity}.{rel.code}": relation_payload(rel)
+        for rel in resolved_relations
+    }
+
     requests: Dict[str, Any] = {}
-    for req in SEMANTIC_REQUESTS:
-        entity = _entity_by_code(req.entity_code)
+    for req in requests_specs:
+        entity = _entity_by_code(req.entity_code, catalog, namespace=req.namespace)
         params_schema = req.params_model.model_json_schema(mode="serialization")
         result_schema = req.result_row_model.model_json_schema(mode="serialization")
         filter_payload = (
@@ -234,9 +395,14 @@ def export_catalog_document() -> Dict[str, Any]:
 
     return {
         "entities": entities,
+        "relations": relations,
         "requests": requests,
-        "row_types_sql": export_row_types_sql(SEMANTIC_CATALOG),
+        "row_types_sql": export_row_types_sql(catalog),
     }
+
+
+def export_catalog_document() -> Dict[str, Any]:
+    return export_catalog_for(SEMANTIC_CATALOG, SEMANTIC_REQUESTS, SEMANTIC_RELATIONS)
 
 
 def _check_mode(catalog_path: Path, row_types_path: Optional[Path]) -> int:
@@ -273,7 +439,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--catalog",
         metavar="PATH",
-        help="Write catalog.json (entities + requests, without row_types_sql)",
+        help="Write catalog.json (entities + relations + requests, without row_types_sql)",
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
 

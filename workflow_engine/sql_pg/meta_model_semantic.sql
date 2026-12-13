@@ -13,6 +13,99 @@ EXCEPTION
 END
 $fk$;
 
+DO $fk_rel$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_semantic_relation_meta_link') THEN
+    ALTER TABLE portal.semantic_relation
+      ADD CONSTRAINT fk_semantic_relation_meta_link
+      FOREIGN KEY (meta_link_id) REFERENCES "Meta"."MetaLinks" ("ID") ON DELETE SET NULL;
+  END IF;
+EXCEPTION
+  WHEN others THEN
+    RAISE NOTICE 'skip fk_semantic_relation_meta_link: %', SQLERRM;
+END
+$fk_rel$;
+
+-- Synchronize Meta.MetaLinks between Meta-backed semantic entities into portal.semantic_relation.
+CREATE OR REPLACE FUNCTION "Meta".sp_semantic_sync_meta_links(
+  p_namespace text DEFAULT NULL
+)
+RETURNS integer
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_rec record;
+  v_cardinality text;
+  v_nav_role text;
+  v_synced integer := 0;
+BEGIN
+  FOR v_rec IN
+    SELECT
+      ml."ID" AS meta_link_id,
+      ml."Name" AS link_name,
+      ml."MinCard" AS min_card,
+      ml."MaxCard" AS max_card,
+      ml."IsHierarchical" AS is_hierarchical,
+      inv."Name" AS inverse_name,
+      inv."MaxCard" AS inv_max_card,
+      src.id AS source_entity_id,
+      src.namespace AS source_namespace,
+      tgt.id AS target_entity_id
+    FROM "Meta"."MetaLinks" ml
+    INNER JOIN portal.semantic_entity src ON src.meta_class_id = ml."ClassID"
+    INNER JOIN portal.semantic_entity tgt ON tgt.meta_class_id = ml."TargetClassID"
+    LEFT JOIN "Meta"."MetaLinks" inv ON inv."ID" = ml."InverseID"
+    WHERE p_namespace IS NULL OR src.namespace = p_namespace
+    ORDER BY src.namespace, src.code, ml."Name"
+  LOOP
+    IF v_rec.max_card = 1 AND v_rec.inv_max_card = 1 THEN
+      v_cardinality := 'one_to_one';
+    ELSIF v_rec.max_card = 1 THEN
+      v_cardinality := 'many_to_one';
+    ELSIF v_rec.inv_max_card IS NOT NULL AND v_rec.inv_max_card > 1 THEN
+      v_cardinality := 'many_to_many';
+    ELSE
+      v_cardinality := 'one_to_many';
+    END IF;
+
+    IF v_rec.is_hierarchical THEN
+      v_nav_role := 'child';
+    ELSIF v_rec.max_card = 1 THEN
+      v_nav_role := 'parent';
+    ELSE
+      v_nav_role := 'related';
+    END IF;
+
+    CALL portal.sp_semantic_register_relation(
+      v_rec.source_namespace,
+      v_rec.source_entity_id,
+      v_rec.target_entity_id,
+      lower(regexp_replace(v_rec.link_name, '[^A-Za-z0-9_]+', '_', 'g')),
+      v_rec.link_name,
+      format('Synced from MetaLink %s', v_rec.link_name),
+      CASE
+        WHEN v_rec.inverse_name IS NOT NULL
+        THEN lower(regexp_replace(v_rec.inverse_name, '[^A-Za-z0-9_]+', '_', 'g'))
+        ELSE NULL
+      END,
+      v_cardinality,
+      v_rec.min_card,
+      v_rec.max_card,
+      v_rec.is_hierarchical,
+      NULL,
+      NULL,
+      v_nav_role,
+      '{}'::text[],
+      v_rec.meta_link_id,
+      md5(concat_ws('|', v_rec.meta_link_id::text, v_rec.link_name, v_cardinality, v_rec.is_hierarchical::text))
+    );
+    v_synced := v_synced + 1;
+  END LOOP;
+
+  RETURN v_synced;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION "Meta".sp_semantic_sync_class_entity(
   p_class_id int,
   p_namespace text,
@@ -67,6 +160,8 @@ BEGIN
   SELECT e.id INTO v_entity_id
   FROM portal.semantic_entity e
   WHERE e.namespace = p_namespace AND e.code = p_entity_code;
+
+  PERFORM "Meta".sp_semantic_sync_meta_links(p_namespace);
 
   RETURN v_entity_id;
 END;

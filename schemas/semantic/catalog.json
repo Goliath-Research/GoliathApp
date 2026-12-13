@@ -7,7 +7,8 @@
           "column_name": "ID",
           "filterable_ops": [],
           "json_type": "integer",
-          "role": "key"
+          "role": "key",
+          "sensitivity": "none"
         },
         {
           "code": "name",
@@ -17,19 +18,21 @@
             "starts_with"
           ],
           "json_type": "string",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         },
         {
           "code": "active",
           "column_name": "Active",
           "filterable_ops": [],
           "json_type": "boolean",
-          "role": "list"
+          "role": "list",
+          "sensitivity": "none"
         }
       ],
       "catalog_type_name": null,
       "code": "organization",
-      "content_hash": "f343982058cd370c841af1762ea50a7992a4567161a0bc3087883be05d69dbc1",
+      "content_hash": "a1b3b9dee0b5fc7bc3cc017b8db99e631d5c110d91fa653dbee2880c48ea35c8",
       "description": "Generic GoliathApp organization tenancy record.",
       "display_name": "Organization",
       "meta_class_id": null,
@@ -71,7 +74,8 @@
           "column_name": "item_id",
           "filterable_ops": [],
           "json_type": "integer",
-          "role": "key"
+          "role": "key",
+          "sensitivity": "none"
         },
         {
           "code": "organization_id",
@@ -80,7 +84,8 @@
             "eq"
           ],
           "json_type": "integer",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         },
         {
           "code": "item_number",
@@ -90,19 +95,21 @@
             "starts_with"
           ],
           "json_type": "string",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         },
         {
           "code": "active",
           "column_name": "active",
           "filterable_ops": [],
           "json_type": "boolean",
-          "role": "list"
+          "role": "list",
+          "sensitivity": "none"
         }
       ],
       "catalog_type_name": null,
       "code": "item",
-      "content_hash": "aad5e39a9392bead0689af31a21d81d2e654c7ec1057e7897fbda6614e445d3f",
+      "content_hash": "a58152370079e271659aaa7e61e714b8e2a26601f9a24765dca758701eaa0c1e",
       "description": "Domain-neutral item master with on-hand quantity and costing.",
       "display_name": "Item",
       "meta_class_id": null,
@@ -174,7 +181,8 @@
           "column_name": "purchase_order_id",
           "filterable_ops": [],
           "json_type": "integer",
-          "role": "key"
+          "role": "key",
+          "sensitivity": "none"
         },
         {
           "code": "organization_id",
@@ -183,7 +191,8 @@
             "eq"
           ],
           "json_type": "integer",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         },
         {
           "code": "status",
@@ -192,12 +201,13 @@
             "eq"
           ],
           "json_type": "string",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         }
       ],
       "catalog_type_name": null,
       "code": "purchase_order",
-      "content_hash": "df8856164450ac363627c4bec46153b3ae1d1139f6c64e3f8658ece0ce612ca2",
+      "content_hash": "1cdf0cc1725d20e2849749a57731b2c08e9a3dd67da6e14f0acd923638ca6bff",
       "description": "Supplier purchase order header.",
       "display_name": "Purchase order",
       "meta_class_id": null,
@@ -267,7 +277,8 @@
           "column_name": "stock_lot_id",
           "filterable_ops": [],
           "json_type": "integer",
-          "role": "key"
+          "role": "key",
+          "sensitivity": "none"
         },
         {
           "code": "organization_id",
@@ -276,7 +287,8 @@
             "eq"
           ],
           "json_type": "integer",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         },
         {
           "code": "item_id",
@@ -285,12 +297,13 @@
             "eq"
           ],
           "json_type": "integer",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         }
       ],
       "catalog_type_name": null,
       "code": "stock_lot",
-      "content_hash": "ed19adefede279b3fcca362f713db744146a8629b545439f77ac9ee420b5a5ee",
+      "content_hash": "211851e3ad0d77bec0e6c17ee46e4ab5a31f396f09c7624a82f5964a045e3187",
       "description": "On-hand inventory lot in a bin.",
       "display_name": "Stock lot",
       "meta_class_id": null,
@@ -369,7 +382,8 @@
           "column_name": "supplier_item_id",
           "filterable_ops": [],
           "json_type": "integer",
-          "role": "key"
+          "role": "key",
+          "sensitivity": "none"
         },
         {
           "code": "organization_id",
@@ -378,7 +392,8 @@
             "eq"
           ],
           "json_type": "integer",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         },
         {
           "code": "item_id",
@@ -387,12 +402,13 @@
             "eq"
           ],
           "json_type": "integer",
-          "role": "filter"
+          "role": "filter",
+          "sensitivity": "none"
         }
       ],
       "catalog_type_name": null,
       "code": "supplier_item",
-      "content_hash": "0955088b4caa996b617b18933abb6bace03e77a0860f1dc493bc665f8a9bdac1",
+      "content_hash": "ad00ca67879a47b188051226f77bbc078a6a715882c3897140e399e251b41558",
       "description": "Supplier catalog line linked to an internal item.",
       "display_name": "Supplier item",
       "meta_class_id": null,
@@ -463,6 +479,160 @@
       "schema_id": "goliath.semantic/inv/supplier_item/1",
       "schema_version": "1",
       "storage_relation": "inv.v_supplier_item"
+    }
+  },
+  "relations": {
+    "inv.item.organization": {
+      "allowed_transitions": [],
+      "cardinality": "many_to_one",
+      "code": "organization",
+      "content_hash": "08980eeda7df7be389f08712f57db93fc4db37fbc48fd4817d5bc6beb61617d4",
+      "description": "Owning organization for the inventory item.",
+      "display_name": "Organization",
+      "inverse_code": "items",
+      "is_hierarchical": false,
+      "max_card": 1,
+      "meta_link_name": null,
+      "min_card": 1,
+      "namespace": "inv",
+      "navigation_role": "parent",
+      "source_attribute_code": "organization_id",
+      "source_entity": "inv.item",
+      "target_attribute_code": "organization_id",
+      "target_entity": "core.organization"
+    },
+    "inv.item.stock_lots": {
+      "allowed_transitions": [],
+      "cardinality": "one_to_many",
+      "code": "stock_lots",
+      "content_hash": "9b8978845bff1d1dd7fa95e1d4d4713df6a0d81c08ac3a4161e20434ff2ce50b",
+      "description": "On-hand stock lots belonging to this item.",
+      "display_name": "Stock lots",
+      "inverse_code": "item",
+      "is_hierarchical": true,
+      "max_card": null,
+      "meta_link_name": null,
+      "min_card": 0,
+      "namespace": "inv",
+      "navigation_role": "child",
+      "source_attribute_code": "item_id",
+      "source_entity": "inv.item",
+      "target_attribute_code": "item_id",
+      "target_entity": "inv.stock_lot"
+    },
+    "inv.item.supplier_items": {
+      "allowed_transitions": [],
+      "cardinality": "one_to_many",
+      "code": "supplier_items",
+      "content_hash": "c1dfed628d6dd478228357c9216b6224a9adbc25929c07e23bba90c47685eda5",
+      "description": "Supplier catalog mappings linked to this item.",
+      "display_name": "Supplier items",
+      "inverse_code": "item",
+      "is_hierarchical": false,
+      "max_card": null,
+      "meta_link_name": null,
+      "min_card": 0,
+      "namespace": "inv",
+      "navigation_role": "child",
+      "source_attribute_code": "item_id",
+      "source_entity": "inv.item",
+      "target_attribute_code": "item_id",
+      "target_entity": "inv.supplier_item"
+    },
+    "inv.purchase_order.organization": {
+      "allowed_transitions": [],
+      "cardinality": "many_to_one",
+      "code": "organization",
+      "content_hash": "8c624bc6e70a9b83fd1a6d5e4d8d7a855132c010e78bbc7dedbcb3c96d2dd354",
+      "description": "Owning organization for the purchase order.",
+      "display_name": "Organization",
+      "inverse_code": "purchase_orders",
+      "is_hierarchical": false,
+      "max_card": 1,
+      "meta_link_name": null,
+      "min_card": 1,
+      "namespace": "inv",
+      "navigation_role": "parent",
+      "source_attribute_code": "organization_id",
+      "source_entity": "inv.purchase_order",
+      "target_attribute_code": "organization_id",
+      "target_entity": "core.organization"
+    },
+    "inv.stock_lot.item": {
+      "allowed_transitions": [],
+      "cardinality": "many_to_one",
+      "code": "item",
+      "content_hash": "f256897747901bfd1d1cb97b9fd7be9131aa5b96126b1c79010dd5027fc655a3",
+      "description": "Parent item master record for this stock lot.",
+      "display_name": "Item",
+      "inverse_code": "stock_lots",
+      "is_hierarchical": false,
+      "max_card": 1,
+      "meta_link_name": null,
+      "min_card": 1,
+      "namespace": "inv",
+      "navigation_role": "parent",
+      "source_attribute_code": "item_id",
+      "source_entity": "inv.stock_lot",
+      "target_attribute_code": "item_id",
+      "target_entity": "inv.item"
+    },
+    "inv.stock_lot.organization": {
+      "allowed_transitions": [],
+      "cardinality": "many_to_one",
+      "code": "organization",
+      "content_hash": "092d550c54454ba671cf0d6341541a56506d8ce2820e9d1f9063da1df6d93285",
+      "description": "Owning organization for this stock lot.",
+      "display_name": "Organization",
+      "inverse_code": "stock_lots",
+      "is_hierarchical": false,
+      "max_card": 1,
+      "meta_link_name": null,
+      "min_card": 1,
+      "namespace": "inv",
+      "navigation_role": "parent",
+      "source_attribute_code": "organization_id",
+      "source_entity": "inv.stock_lot",
+      "target_attribute_code": "organization_id",
+      "target_entity": "core.organization"
+    },
+    "inv.supplier_item.item": {
+      "allowed_transitions": [],
+      "cardinality": "many_to_one",
+      "code": "item",
+      "content_hash": "1a0d93999c94c79e02340e75ad0d932213edfee60f2e53c33001fbc57d91c861",
+      "description": "Internal item linked to this supplier catalog line.",
+      "display_name": "Item",
+      "inverse_code": "supplier_items",
+      "is_hierarchical": false,
+      "max_card": 1,
+      "meta_link_name": null,
+      "min_card": 1,
+      "namespace": "inv",
+      "navigation_role": "parent",
+      "source_attribute_code": "item_id",
+      "source_entity": "inv.supplier_item",
+      "target_attribute_code": "item_id",
+      "target_entity": "inv.item"
+    },
+    "inv.supplier_item.organization": {
+      "allowed_transitions": [],
+      "cardinality": "many_to_one",
+      "code": "organization",
+      "content_hash": "dc03280bea0339290424e697ec9a2fa7b02e26bc0b7c8362d65d72015e5164ec",
+      "description": "Owning organization for this supplier item.",
+      "display_name": "Organization",
+      "inverse_code": "supplier_items",
+      "is_hierarchical": false,
+      "max_card": 1,
+      "meta_link_name": null,
+      "min_card": 1,
+      "namespace": "inv",
+      "navigation_role": "parent",
+      "source_attribute_code": "organization_id",
+      "source_entity": "inv.supplier_item",
+      "target_attribute_code": "organization_id",
+      "target_entity": "core.organization"
     }
   },
   "requests": {

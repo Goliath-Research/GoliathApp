@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from goliath_app.semantic.filters import FilterOp, FilterTemplate, Predicate
-from goliath_app.inv.semantic import INV_ENTITIES, INV_REQUESTS
+from goliath_app.inv.semantic import INV_ENTITIES, INV_RELATIONS, INV_REQUESTS
 from goliath_app.semantic.models import (
     FilterOrganizationsParams,
     ListOrganizationsParams,
     OrganizationRow,
 )
-from goliath_app.semantic.spec import SemanticAttributeSpec, SemanticEntitySpec, SemanticRequestSpec
+from goliath_app.semantic.spec import (
+    SemanticAttributeSpec,
+    SemanticEntitySpec,
+    SemanticRelationSpec,
+    SemanticRequestSpec,
+)
 
 ORGANIZATION_ENTITY = SemanticEntitySpec(
     namespace="core",
@@ -35,6 +40,8 @@ ORGANIZATION_ENTITY = SemanticEntitySpec(
 CORE_ORGANIZATION_READ_PERMISSION = "core.organization.read"
 
 SEMANTIC_CATALOG: list[SemanticEntitySpec] = [ORGANIZATION_ENTITY, *INV_ENTITIES]
+
+SEMANTIC_RELATIONS: list[SemanticRelationSpec] = [*INV_RELATIONS]
 
 SEMANTIC_REQUESTS: list[SemanticRequestSpec] = [
     SemanticRequestSpec(

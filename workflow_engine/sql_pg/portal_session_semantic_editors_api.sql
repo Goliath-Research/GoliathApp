@@ -494,6 +494,9 @@ BEGIN
      OR EXISTS (SELECT 1 FROM portal.semantic_request r WHERE r.namespace = p_code) THEN
     PERFORM portal.fn_semantic_raise('GS409', 'namespace still has entities or requests; delete those first');
   END IF;
+  IF EXISTS (SELECT 1 FROM portal.semantic_relation rel WHERE rel.namespace = p_code) THEN
+    PERFORM portal.fn_semantic_raise('GS409', 'namespace still has relations; delete those first');
+  END IF;
   DELETE FROM portal.semantic_namespace n WHERE n.code = p_code;
   PERFORM portal.fn_record_editor_audit(
     v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'semantic_namespace', 'delete', p_code, '{}'::jsonb
@@ -646,6 +649,12 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM portal.semantic_request r WHERE r.entity_id = p_id) THEN
     PERFORM portal.fn_semantic_raise('GS409', 'entity still has requests; delete them first');
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM portal.semantic_relation rel
+    WHERE rel.source_entity_id = p_id OR rel.target_entity_id = p_id
+  ) THEN
+    PERFORM portal.fn_semantic_raise('GS409', 'entity still has relations; delete them first');
   END IF;
   IF EXISTS (SELECT 1 FROM wf.workflow_action a WHERE a.semantic_entity_id = p_id)
      OR EXISTS (SELECT 1 FROM portal.semantic_action_binding b WHERE b.entity_id = p_id)
@@ -1099,6 +1108,318 @@ BEGIN
   PERFORM portal.fn_record_editor_audit(
     v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'semantic_request', 'delete',
     p_request_code || '@' || p_version, '{}'::jsonb
+  );
+  RETURN 'deleted';
+END;
+$$;
+
+-- ── Relations ─────────────────────────────────────────────────────────────
+
+CREATE OR REPLACE FUNCTION portal.sp_session_list_semantic_relations(
+  p_session_token text,
+  p_entity_id integer DEFAULT NULL
+)
+RETURNS TABLE (
+  id integer,
+  namespace text,
+  code text,
+  display_name text,
+  description text,
+  source_entity_id integer,
+  source_namespace text,
+  source_entity_code text,
+  target_entity_id integer,
+  target_namespace text,
+  target_entity_code text,
+  inverse_code text,
+  cardinality text,
+  min_card integer,
+  max_card integer,
+  is_hierarchical boolean,
+  source_attribute_code text,
+  target_attribute_code text,
+  navigation_role text,
+  allowed_transitions text[],
+  meta_link_id integer
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, pg_temp
+AS $$
+#variable_conflict use_column
+BEGIN
+  PERFORM portal.fn_session_require_any_nav(p_session_token, ARRAY['/app/semantic/entities']);
+  RETURN QUERY
+  SELECT
+    rel.id,
+    rel.namespace,
+    rel.code,
+    rel.display_name,
+    rel.description,
+    rel.source_entity_id,
+    src.namespace AS source_namespace,
+    src.code AS source_entity_code,
+    rel.target_entity_id,
+    tgt.namespace AS target_namespace,
+    tgt.code AS target_entity_code,
+    rel.inverse_code,
+    rel.cardinality,
+    rel.min_card,
+    rel.max_card,
+    rel.is_hierarchical,
+    rel.source_attribute_code,
+    rel.target_attribute_code,
+    rel.navigation_role,
+    rel.allowed_transitions,
+    rel.meta_link_id
+  FROM portal.semantic_relation rel
+  JOIN portal.semantic_entity src ON src.id = rel.source_entity_id
+  JOIN portal.semantic_entity tgt ON tgt.id = rel.target_entity_id
+  WHERE p_entity_id IS NULL
+     OR rel.source_entity_id = p_entity_id
+     OR rel.target_entity_id = p_entity_id
+  ORDER BY src.namespace, src.code, rel.code;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.sp_session_semantic_list_relations_editor(p_session_token text)
+RETURNS TABLE (
+  id integer,
+  namespace text,
+  source_entity text,
+  code text,
+  display_name text,
+  target_entity text,
+  inverse_code text,
+  cardinality text,
+  min_card integer,
+  max_card integer,
+  is_hierarchical boolean,
+  source_attribute_code text,
+  target_attribute_code text,
+  navigation_role text,
+  allowed_transitions text[],
+  meta_link_id integer
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, pg_temp
+AS $$
+#variable_conflict use_column
+BEGIN
+  PERFORM portal.fn_session_require_any_nav(p_session_token, ARRAY['/app/semantic/entities']);
+  RETURN QUERY
+  SELECT
+    rel.id,
+    rel.namespace,
+    src.namespace || '.' || src.code,
+    rel.code,
+    rel.display_name,
+    tgt.namespace || '.' || tgt.code,
+    rel.inverse_code,
+    rel.cardinality,
+    rel.min_card,
+    rel.max_card,
+    rel.is_hierarchical,
+    rel.source_attribute_code,
+    rel.target_attribute_code,
+    rel.navigation_role,
+    rel.allowed_transitions,
+    rel.meta_link_id
+  FROM portal.semantic_relation rel
+  JOIN portal.semantic_entity src ON src.id = rel.source_entity_id
+  JOIN portal.semantic_entity tgt ON tgt.id = rel.target_entity_id
+  ORDER BY src.namespace, src.code, rel.code;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.sp_session_semantic_get_relation(p_session_token text, p_id integer)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, pg_temp
+AS $$
+DECLARE
+  v jsonb;
+BEGIN
+  PERFORM portal.fn_session_require_any_nav(p_session_token, ARRAY['/app/semantic/entities']);
+  SELECT jsonb_strip_nulls(jsonb_build_object(
+    'id', rel.id,
+    'namespace', rel.namespace,
+    'source_entity_id', rel.source_entity_id,
+    'target_entity_id', rel.target_entity_id,
+    'code', rel.code,
+    'display_name', rel.display_name,
+    'description', rel.description,
+    'inverse_code', rel.inverse_code,
+    'cardinality', rel.cardinality,
+    'min_card', rel.min_card,
+    'max_card', rel.max_card,
+    'is_hierarchical', rel.is_hierarchical,
+    'source_attribute_code', rel.source_attribute_code,
+    'target_attribute_code', rel.target_attribute_code,
+    'navigation_role', rel.navigation_role,
+    'allowed_transitions', to_jsonb(rel.allowed_transitions),
+    'meta_link_id', rel.meta_link_id
+  ))
+  INTO v
+  FROM portal.semantic_relation rel
+  WHERE rel.id = p_id;
+  IF v IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS404', 'semantic relation not found');
+  END IF;
+  RETURN v;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.sp_session_semantic_save_relation(
+  p_session_token text,
+  p_id integer,
+  p_doc jsonb
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, "Meta", pg_temp
+AS $$
+DECLARE
+  v_ctx record;
+  v_row portal.semantic_relation%ROWTYPE;
+  v_ns text;
+  v_src_id integer;
+  v_tgt_id integer;
+  v_code text;
+  v_display text := portal.fn_doc_text(p_doc, 'display_name');
+  v_desc text := COALESCE(p_doc->>'description', '');
+  v_inverse text := portal.fn_doc_text(p_doc, 'inverse_code');
+  v_card text := lower(COALESCE(portal.fn_doc_text(p_doc, 'cardinality'), 'one_to_many'));
+  v_min integer := COALESCE(NULLIF(p_doc->>'min_card', '')::integer, 0);
+  v_max integer := NULLIF(p_doc->>'max_card', '')::integer;
+  v_hier boolean := COALESCE((p_doc->>'is_hierarchical')::boolean, false);
+  v_src_attr text := portal.fn_doc_text(p_doc, 'source_attribute_code');
+  v_tgt_attr text := portal.fn_doc_text(p_doc, 'target_attribute_code');
+  v_nav_role text := lower(COALESCE(portal.fn_doc_text(p_doc, 'navigation_role'), 'related'));
+  v_transitions text[];
+  v_meta_link_id integer := NULLIF(p_doc->>'meta_link_id', '')::integer;
+  v_hash text;
+  v_id integer;
+BEGIN
+  IF p_id IS NOT NULL THEN
+    SELECT * INTO v_row FROM portal.semantic_relation rel WHERE rel.id = p_id FOR UPDATE;
+    IF NOT FOUND THEN
+      PERFORM portal.fn_semantic_raise('GS404', 'semantic relation not found');
+    END IF;
+    v_ns := v_row.namespace;
+    v_src_id := v_row.source_entity_id;
+    v_tgt_id := COALESCE(NULLIF(p_doc->>'target_entity_id', '')::integer, v_row.target_entity_id);
+    v_code := v_row.code;
+  ELSE
+    v_src_id := NULLIF(p_doc->>'source_entity_id', '')::integer;
+    v_tgt_id := NULLIF(p_doc->>'target_entity_id', '')::integer;
+    v_code := portal.fn_semantic_ident(p_doc->>'code', 'relation code');
+    SELECT e.namespace INTO v_ns FROM portal.semantic_entity e WHERE e.id = v_src_id;
+    IF v_ns IS NULL THEN
+      PERFORM portal.fn_semantic_raise('GS400', 'pick an existing source entity');
+    END IF;
+    v_ns := COALESCE(portal.fn_doc_text(p_doc, 'namespace'), v_ns);
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM portal.semantic_namespace n WHERE n.code = v_ns) THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'pick an existing namespace');
+  END IF;
+  SELECT * INTO v_ctx FROM portal.fn_semantic_editor_require(p_session_token, '/app/semantic/entities', v_ns) LIMIT 1;
+
+  IF v_tgt_id IS NULL OR NOT EXISTS (SELECT 1 FROM portal.semantic_entity e WHERE e.id = v_tgt_id) THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'pick an existing target entity');
+  END IF;
+  IF v_card NOT IN ('one_to_one', 'one_to_many', 'many_to_one', 'many_to_many') THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'cardinality must be one_to_one, one_to_many, many_to_one or many_to_many');
+  END IF;
+  IF v_min < 0 OR (v_max IS NOT NULL AND v_max < v_min) THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'min_card must be >= 0 and max_card >= min_card');
+  END IF;
+  IF v_nav_role NOT IN ('parent', 'child', 'related', 'lookup', 'workflow_transition') THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'navigation_role must be parent, child, related, lookup or workflow_transition');
+  END IF;
+  IF v_inverse IS NOT NULL THEN
+    v_inverse := portal.fn_semantic_ident(v_inverse, 'inverse relation code');
+  END IF;
+
+  SELECT COALESCE(array_agg(DISTINCT btrim(t) ORDER BY btrim(t)), ARRAY[]::text[])
+  INTO v_transitions
+  FROM jsonb_array_elements_text(
+    CASE WHEN jsonb_typeof(p_doc->'allowed_transitions') = 'array' THEN p_doc->'allowed_transitions' ELSE '[]'::jsonb END
+  ) t
+  WHERE btrim(t) <> '';
+
+  IF p_id IS NULL AND EXISTS (
+    SELECT 1 FROM portal.semantic_relation rel WHERE rel.source_entity_id = v_src_id AND rel.code = v_code
+  ) THEN
+    PERFORM portal.fn_semantic_raise('GS409', format('relation %s already exists on this entity', v_code));
+  END IF;
+
+  v_hash := md5(concat_ws('|', v_ns, v_src_id::text, v_tgt_id::text, v_code, v_card, v_min::text,
+                          COALESCE(v_max::text, ''), v_hier::text, COALESCE(v_src_attr, ''),
+                          COALESCE(v_tgt_attr, ''), v_nav_role));
+
+  CALL portal.sp_semantic_register_relation(
+    v_ns,
+    v_src_id,
+    v_tgt_id,
+    v_code,
+    COALESCE(v_display, v_code),
+    v_desc,
+    v_inverse,
+    v_card,
+    v_min,
+    v_max,
+    v_hier,
+    v_src_attr,
+    v_tgt_attr,
+    v_nav_role,
+    v_transitions,
+    v_meta_link_id,
+    v_hash
+  );
+
+  SELECT rel.id INTO v_id
+  FROM portal.semantic_relation rel
+  WHERE rel.source_entity_id = v_src_id AND rel.code = v_code;
+
+  PERFORM portal.fn_record_editor_audit(
+    v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'semantic_relation',
+    CASE WHEN p_id IS NULL THEN 'create' ELSE 'update' END, v_id::text,
+    jsonb_strip_nulls(jsonb_build_object(
+      'namespace', v_ns, 'source_entity_id', v_src_id, 'target_entity_id', v_tgt_id,
+      'code', v_code, 'cardinality', v_card, 'navigation_role', v_nav_role
+    ))
+  );
+  RETURN v_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.sp_session_semantic_delete_relation(p_session_token text, p_id integer)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, pg_temp
+AS $$
+DECLARE
+  v_ctx record;
+  v_row portal.semantic_relation%ROWTYPE;
+BEGIN
+  SELECT * INTO v_row FROM portal.semantic_relation rel WHERE rel.id = p_id FOR UPDATE;
+  IF NOT FOUND THEN
+    PERFORM portal.fn_semantic_raise('GS404', 'semantic relation not found');
+  END IF;
+  SELECT * INTO v_ctx FROM portal.fn_semantic_editor_require(p_session_token, '/app/semantic/entities', v_row.namespace) LIMIT 1;
+  DELETE FROM portal.semantic_relation rel WHERE rel.id = p_id;
+  PERFORM portal.fn_record_editor_audit(
+    v_ctx.session_id, v_ctx.user_id, v_ctx.active_scope_id, 'semantic_relation', 'delete', p_id::text,
+    jsonb_build_object('namespace', v_row.namespace, 'source_entity_id', v_row.source_entity_id, 'code', v_row.code)
   );
   RETURN 'deleted';
 END;
