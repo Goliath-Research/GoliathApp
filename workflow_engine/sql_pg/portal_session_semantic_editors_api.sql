@@ -1591,7 +1591,7 @@ BEGIN
     b.entity_id,
     e.namespace AS entity_namespace,
     e.code AS entity_code,
-    COALESCE(m."Description"::text, a.description, '') AS description,
+    COALESCE(m."Description"::text, NULLIF(a.display_name, ''), '') AS description,
     COALESCE(m."ImplKind"::text, 'action') AS impl_kind,
     COALESCE(m."ImplRef"::text, a.action_name) AS impl_ref,
     false AS step_up_required,

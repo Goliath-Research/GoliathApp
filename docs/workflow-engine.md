@@ -27,6 +27,20 @@ A graph is rows in `wf.workflow_def`, `wf.workflow_version`, `wf.workflow_node`,
 
 The local scheduler does not run `WAIT_EVENT`. That node type is database-only.
 
+## Real-time updates (`LISTEN/NOTIFY` & SSE)
+
+`workflow_engine/sql_pg/wf_realtime_notify.sql` installs `AFTER INSERT OR UPDATE` triggers on `wf.workflow_instance` and `wf.node_execution` that emit compact, non-sensitive JSON metadata (`event`, `workflowInstanceId`, `workflowVersionId`, `nodeExecutionId`, `nodeKey`, `nodeType`, `status`, `scopeId`, `emittedAtUtc`) on PostgreSQL channel `wf_realtime_events`. Payloads intentionally exclude `context_json`, `input_json`, `output_json`, and any G1 `'restricted'` attributes.
+
+`apps/platform-host` serves authenticated SSE streams (`GET /api/portal/workflows/[instanceId]/events` and `GET /api/portal/semantic/entities/[namespace]/[entity]/events`) that subscribe via `LISTEN wf_realtime_events`, re-read redacted snapshots through `portal.sp_session_get_workflow_realtime_snapshot` / `portal.sp_session_list_entity_workflow_runs`, send UTC heartbeats, clean up on disconnect, and fall back automatically to lightweight polling when `LISTEN` or `EventSource` is unavailable.
+
+## Auto-generated guided workflows (Option 2)
+
+`goliath_app/semantic/guided_workflow.py` and `workflow_engine/sql_pg/portal_semantic_guided_workflows.sql` generate deterministic, cycle-safe, permission-filtered branching workflow definitions directly from any semantic entity in `portal.semantic_entity`:
+
+- Emits `SEQUENCE`, `IF` (create vs. link), `SWITCH` (valid action or `allowed_transitions` choices), `FOREACH` (`one_to_many` child collections), `ACTION` (`workflow.guided.step` / bound `Meta.Methods`), and `WAIT_EVENT` (async method completions with `event_triggers`).
+- Persists definitions idempotently through the official repository API (`wf.wf_repo_deploy_workflow_graph`), reusing the active version when `spec_hash` is unchanged.
+- Exposed as engine actions `workflow.guided.generate` and `workflow.guided.step` (`platform/Workflow.generate_guided_workflow` and `platform/Workflow.guided_step`) and session-gated portal procedures `portal.sp_session_generate_guided_workflow`, `portal.sp_session_start_guided_workflow`, `portal.sp_session_get_guided_workflow_instance`, and `portal.sp_session_advance_guided_workflow_step`.
+
 ## Two ways to run a graph
 
 **Database.** Workers call the gateway. The engine leases one READY ACTION, the worker submits `result_code` and `output_json`, and SQL continues the instance. See [workers.md](workers.md).

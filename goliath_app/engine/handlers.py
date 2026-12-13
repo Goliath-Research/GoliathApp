@@ -18,6 +18,10 @@ from goliath_app.engine.models import (
     ConstStringOutput,
     FsStatInput,
     FsStatOutput,
+    GuidedWorkflowGenerateInput,
+    GuidedWorkflowGenerateOutput,
+    GuidedWorkflowStepInput,
+    GuidedWorkflowStepOutput,
     JsonPathBoolOutput,
     JsonPathInput,
     JsonPathIntOutput,
@@ -110,6 +114,27 @@ def handle_fs_stat(inp: FsStatInput) -> FsStatOutput:
     return FsStatOutput(value=ok, detail=check)
 
 
+def handle_guided_workflow_generate(
+    inp: GuidedWorkflowGenerateInput,
+) -> GuidedWorkflowGenerateOutput:
+    name = f"guided.{inp.namespace.strip().lower()}.{inp.entity_code.strip().lower()}"
+    return GuidedWorkflowGenerateOutput(
+        workflow_name=name,
+        spec_hash="deferred",
+        step_count=1,
+        branch_count=0,
+    )
+
+
+def handle_guided_workflow_step(inp: GuidedWorkflowStepInput) -> GuidedWorkflowStepOutput:
+    return GuidedWorkflowStepOutput(
+        step_key=inp.step_key,
+        status="completed",
+        record_id=inp.record_id or None,
+        branch_choice=inp.branch_choice or None,
+    )
+
+
 HANDLERS: Dict[str, Callable[..., BaseModel]] = {
     "workflow.const_bool": handle_const_bool,
     "workflow.const_int": handle_const_int,
@@ -119,6 +144,8 @@ HANDLERS: Dict[str, Callable[..., BaseModel]] = {
     "workflow.json_path_int": handle_json_path_int,
     "workflow.json_path_string": handle_json_path_string,
     "workflow.fs_stat": handle_fs_stat,
+    "workflow.guided.generate": handle_guided_workflow_generate,
+    "workflow.guided.step": handle_guided_workflow_step,
 }
 
 

@@ -77,6 +77,8 @@ BEGIN
       ('workflow.device_adapter.command', 'device.adapter.command'),
       ('workflow.device_adapter.observe', 'device.adapter.observe'),
       ('workflow.fs_stat', 'workflow.compute'),
+      ('workflow.guided.generate', 'workflow.compute'),
+      ('workflow.guided.step', 'workflow.compute'),
       ('workflow.json_path_bool', 'workflow.compute'),
       ('workflow.json_path_int', 'workflow.compute'),
       ('workflow.json_path_string', 'workflow.compute')

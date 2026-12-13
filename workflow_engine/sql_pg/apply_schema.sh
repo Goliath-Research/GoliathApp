@@ -168,6 +168,9 @@ SCRIPTS=(
   platform_worker_hardening.sql
   platform_restore_drill.sql
   platform_vault_providers.sql
+  wf_realtime_notify.sql
+  portal_semantic_guided_workflows.sql
+  platform_entity_dashboard_templates.sql
   platform_security_contract.sql
   database_gateway_roles.sql
 )

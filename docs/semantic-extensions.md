@@ -111,6 +111,37 @@ To light up entities, navigation, related-record detail views, and typed action 
 3. **`portal.semantic_nav_binding`**: links `portal."NavTree"` nodes to `entity_id` / `request_id` with optional `permission_code`; surfaced automatically in the operator sidebar and entity catalog via `portal.sp_session_list_semantic_nav_bindings`.
 4. **`Meta.Methods` + `portal.semantic_action_binding`** (derived automatically by `"Meta".sp_derive_action_methods()`): surfaces entity-bound and global actions as typed buttons and parameter modals via `portal.sp_session_list_semantic_action_bindings` and `portal.sp_session_invoke_semantic_method`, enforcing active-role permissions, G1 `'restricted'` guards, and step-up auth (`GS428`).
 
+## Auto-generated guided workflows, SSE real-time updates, and entity-bound dashboards (Semantic UI Phase 3)
+
+Once entities, attributes, relations, and action bindings are registered in PostgreSQL, `GoliathApp` automatically derives three additional capabilities with **zero** child-app code or hand-authored workflow definitions:
+
+### 1. Generic branching guided workflow generator (Option 2)
+
+- **Python generator (`goliath_app/semantic/guided_workflow.py`):** `generate_guided_workflow(catalog, namespace, entity_code, ...)` deterministically traverses `portal.semantic_entity`, `portal.semantic_attribute`, `portal.semantic_relation`, and permission-filtered `portal.semantic_action_binding` / `Meta.Methods` rows to emit a `WorkflowDefinitionSpec` + typed `GuidedWorkflowPlan`:
+  - `IF` branch for create-vs-select root or optional `one_to_one`/`many_to_one` links
+  - `SWITCH` branch for valid alternative actions or relation `allowed_transitions` / `navigation_role` choices
+  - `FOREACH` step with typed child-item collection bindings for `one_to_many` children
+  - `WAIT_EVENT` node (with `event_triggers`) for async method completions
+  - Cycle-safe (active DFS ancestry + `max_depth` bounded `1..6` + bounded `is_hierarchical` self-links), deterministic (`spec_hash` SHA-256), idempotent (`deploy_guided_workflow_pg` reuses active versions when `spec_hash` matches), permission-filtered by active role, and strips all G1 `'restricted'` attributes.
+- **Meta class actions & PL/pgSQL procedures (`workflow_engine/sql_pg/portal_semantic_guided_workflows.sql`):**
+  - Registered as engine actions `workflow.guided.generate` and `workflow.guided.step` and Meta methods `platform/Workflow.generate_guided_workflow` and `platform/Workflow.guided_step`.
+  - Session-authenticated procedures: `portal.sp_session_generate_guided_workflow`, `portal.sp_session_start_guided_workflow`, `portal.sp_session_get_guided_workflow_instance`, and `portal.sp_session_advance_guided_workflow_step`.
+- **`apps/platform-host` UX:** Every `/app/entities/[namespace]/[entity]` and `/app/admin/[namespace]/[entity]` list and record detail page exposes **"Start guided workflow"**, routing to `/app/workflows/guided/[instanceId]` with typed forms (`SemanticAttributeForm`, `ReferencePicker`), branch option cards, and zero raw JSON textareas.
+
+### 2. Authenticated SSE real-time updates
+
+- **PostgreSQL triggers (`workflow_engine/sql_pg/wf_realtime_notify.sql`):** `AFTER INSERT OR UPDATE` triggers on `wf.workflow_instance` and `wf.node_execution` publish minimal, non-sensitive metadata (IDs, node keys, status, `scope_id`, UTC timestamp — never `context_json`, `input_json`, `output_json`, or G1 restricted fields) via `pg_notify('wf_realtime_events', ...)`.
+- **Authenticated SSE routes:**
+  - `GET /api/portal/workflows/[instanceId]/events` (single workflow instance live updates)
+  - `GET /api/portal/semantic/entities/[namespace]/[entity]/events` (entity-scoped workflow runs stream)
+- Both streams enforce session auth, active role, tenant `scope_id`, and platform-namespace admin checks; strip G1 `'restricted'` and credential-like fields; emit periodic UTC heartbeats; clean up `UNLISTEN` on disconnect; and automatically fall back to lightweight JSON polling when PostgreSQL `LISTEN` or browser `EventSource` is unavailable.
+
+### 3. Entity-bound `platform/Dashboard` templates
+
+- **Meta class (`workflow_engine/sql_pg/platform_entity_dashboard_templates.sql`):** Registers `platform/EntityDashboardTemplate` (parent `platform/Dashboard`) with typed `Meta.Fields` and Meta method `platform/Dashboard.generate_entity_dashboard`, plus a seeded generic default template `default_entity_operations` (`*.*`).
+- **God Architect governance:** Creating, editing, or deleting `platform/EntityDashboardTemplate` objects (`POST /api/portal/dashboards/entity`, `DELETE /api/portal/dashboards/entity/[templateId]`) requires God Architect (`user 1` / `god_architect` role) and accepts typed configuration parameters only (zero raw JSON).
+- **4-panel live UI (`/app/entities/[namespace]/[entity]/dashboard` and `/app/admin/[namespace]/[entity]/dashboard`):** Renders **Counts by State**, **Live Run Monitor**, **Recent Workflow Runs**, and **Final Results / Analysis** (traversed related child records with G1 redaction), wired to the entity SSE stream.
+
 ## Overrides
 
 Descendant apps can **override** a request while keeping the same `request_code` by registering a new row with a higher `version` or by replacing `target_name` / `filter_template` in apply scripts. The runner selects the row matching `p_version` (default `1`). Portal clients pass `version` to `PortalClient.run_semantic_request` when multiple versions coexist.
