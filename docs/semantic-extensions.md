@@ -1,32 +1,97 @@
 # Semantic extensions
 
-GoliathApp ships a **core** semantic catalog (`core.*` requests) in `goliath_app/semantic/catalog.py`. Descendant applications add entities and requests without forking the runner. Registration happens in PostgreSQL; Python models and `schemas/semantic/catalog.json` stay in sync through `goliath-semantic-export`.
+GoliathApp ships a **core** semantic catalog (`core.*` and optional `inv.*` requests and relations) in `goliath_app/semantic/catalog.py`. Descendant applications add entities, relations, and requests without forking the runner. Registration happens in PostgreSQL; Python models, `schemas/semantic/catalog.json`, and `exo/` stay in sync through `goliath-semantic-export` and `goliath-exograph-gen`.
 
 ## Namespaces
 
 | Namespace | Owner | Purpose |
 |-----------|--------|---------|
-| `core` | GoliathApp | Platform tenancy reads (organizations today) |
-| `inv` | GoliathApp | Optional inventory & purchasing reads (`inv.item`, `inv.purchase_order`, …) |
+| `core` | GoliathApp | Platform tenancy reads (organizations) |
+| `inv` | GoliathApp | Optional inventory & purchasing reads (`inv.item`, `inv.stock_lot`, `inv.supplier_item`, `inv.purchase_order`) |
 | `engine` | GoliathApp | Reserved for workflow-adjacent portal reads |
 
 Each namespace row lives in `portal.semantic_namespace`. Application apply scripts insert additional namespaces and registry rows, then run `seed_semantic_catalog.py` or an app-specific seeder that calls `portal.sp_semantic_register_*`.
 
-## Registering entities and requests
+## Registering entities, relations, and requests
 
-Administrators and release automation use **registration procedures** (not the `goliath_portal` role):
+Administrators and release automation use **registration procedures** (revoked from `goliath_portal`):
 
 - `portal.sp_semantic_register_entity`
-- `portal.sp_semantic_register_attribute`
+- `portal.sp_semantic_register_attribute` (includes `p_sensitivity`: `'none'`, `'internal'`, `'sensitive'`, or `'restricted'`)
+- `portal.sp_semantic_register_relation` (idempotent upsert into `portal.semantic_relation`, syncing cardinality, hierarchy, join attribute codes, navigation role, allowed transitions, and optional `"Meta"."MetaLinks"` link)
 - `portal.sp_semantic_register_request`
+
+For Meta-backed entities, `"Meta".sp_semantic_sync_meta_links(p_namespace DEFAULT NULL)` synchronizes `"Meta"."MetaLinks"` rows between Meta-backed semantic entities into `portal.semantic_relation` (also invoked automatically by `"Meta".sp_semantic_sync_class_entity`).
+
+In Python specs (`goliath_app/semantic/spec.py`), descendant apps can define relations either as explicit `SemanticRelationSpec` entries or via JSON Schema hints (`x-goliath-relation` on properties and `x-goliath-relations` on entity schemas). `normalize_relation_hints()` normalizes both forms into first-class `SemanticRelationSpec` rows during catalog export and seeding, with explicit specs taking precedence over schema hints.
+
+Session-authenticated callers read and manage relations through:
+
+- `portal.sp_list_semantic_relations(p_session_token, p_entity_id)` / `portal.sp_session_list_semantic_relations(p_session_token, p_entity_id)`
+- Editor procedures `portal.sp_session_semantic_list_relations_editor`, `portal.sp_session_semantic_get_relation`, `portal.sp_session_semantic_save_relation`, and `portal.sp_session_semantic_delete_relation` (mutations to `platform`, `portal`, and `core` namespaces require the God Architect role).
 
 The committed export (`goliath-semantic-export`) generates:
 
 - Pydantic row and parameter models
 - `portal_semantic_row_types.sql` composite types
-- `schemas/semantic/catalog.json` for drift checks in CI
+- `schemas/semantic/catalog.json` (entities with attribute `sensitivity`, `relations`, and `requests`) for drift checks in CI
 
-After changing Python specs, regenerate the SQL and JSON, apply schema, and seed.
+After changing Python specs, regenerate the SQL, JSON, and Exograph project, apply schema, and seed:
+
+```bash
+goliath-semantic-export --catalog schemas/semantic/catalog.json \
+  -o workflow_engine/sql_pg/portal_semantic_row_types.sql
+goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo
+bash workflow_engine/sql_pg/apply_schema.sh
+python3 workflow_engine/sql_pg/seed_semantic_catalog.py
+```
+
+## Catalog-driven Exograph generation
+
+`goliath-exograph-gen` (`goliath_app/semantic/exograph_gen.py`) deterministically generates `src/index.exo` and `src/semantic.ts` from one or more exported semantic catalog JSON files:
+
+- **Platform catalog (`GoliathApp`):**
+  ```bash
+  goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo
+  goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo --check
+  ```
+- **Descendant application catalog (merging platform + child catalog JSON):**
+  ```bash
+  goliath-exograph-gen \
+    --catalog path/to/goliath_app/schemas/semantic/catalog.json \
+    --catalog schemas/semantic/catalog.json \
+    --out exo
+  goliath-exograph-gen \
+    --catalog path/to/goliath_app/schemas/semantic/catalog.json \
+    --catalog schemas/semantic/catalog.json \
+    --out exo --check
+  ```
+
+The generator emits:
+
+- Read-only `GoliathPortalRegistry` models (`SemanticNamespace`, `SemanticEntity`, `SemanticAttribute`, `SemanticRelation`, `SemanticRequest`) over `portal`.
+- Per-entity Exograph DTO types with mapped attributes and relation traversal fields (`Vector<TargetEntity>?` for `one_to_many`/`many_to_many`, `TargetEntity?` for `one_to_one`/`many_to_one`).
+- Backward-compatible `runSemanticRequest` plus session-authenticated `semanticCatalog`, `semanticRelations`, `traverseSemanticRelation`, per-request typed queries, per-relation traversal queries, and `saveMetaEntityObject` (plus per-Meta-entity `create*`/`update*` mutations when `meta_class_name` is set).
+- **G1 `'restricted'` sensitivity guards:** attributes marked `sensitivity = "restricted"` are annotated `@access(false)` in `.exo`, stripped from all query results in `semantic.ts`, and rejected from plaintext Exograph mutations so ciphertext never leaks and step-up/encryption boundaries cannot be bypassed.
+
+CI enforces `goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo --check` followed by `exo build` (pinned to Exograph `0.29.1`). See [deployment](deployment.md) for the `goliath-exo` profile.
+
+## Connecting `apps/platform-host` to Exograph
+
+`apps/platform-host/src/server/portal/exograph.ts` provides a typed server-side GraphQL client over the generated Exograph schema:
+
+| Environment variable | Required | Purpose |
+|----------------------|----------|---------|
+| `GOLIATH_EXOGRAPH_URL` | Optional | Exograph GraphQL endpoint URL. Must use `https://` (`http://` allowed only for loopback hosts such as `127.0.0.1`/`localhost`). When unset, semantic routes fall back cleanly to `portal.sp_*` over PostgreSQL. |
+| `GOLIATH_EXOGRAPH_JWT_SECRET` (or `EXO_JWT_SECRET`) | Required when `GOLIATH_EXOGRAPH_URL` is set | HS256 signing secret shared with Exograph to mint short-lived JWTs carrying `{ session_token }` for `PortalAuthContext`. Never hardcoded; client fails closed if omitted while `GOLIATH_EXOGRAPH_URL` is set. |
+| `GOLIATH_EXOGRAPH_TIMEOUT_MS` | Optional (default `15000`) | Request timeout in milliseconds (clamped `500`..`120000`). |
+
+Routes wired through the client with automatic fallback to `portal.sp_*`:
+
+- `POST /api/portal/semantic/run` (`semanticRunRequest`)
+- `GET /api/portal/semantic/relations` (`semanticListRelations`, optional `?entityId=<id>`)
+
+GraphQL errors carrying PostgreSQL `GS401`/`GS403`/`GS404`/`GS400`/`GS409`/`GS428` codes are mapped back to the same typed `Portal*Error` HTTP statuses as the direct PostgreSQL bridge.
 
 ## Overrides
 
@@ -40,9 +105,7 @@ Every `portal.semantic_request` row must set `required_permission`. At runtime `
 
 When the params carry `organization_id`, the runner requires it to be the organization of the session's active scope and passes that organization to the target; any other value is denied (`GS403`). Organization-scoped reads additionally enforce membership through `portal.fn_semantic_user_organization_ids` inside core list/filter functions. A user cannot pass another tenant's `organization_id` even when the request is otherwise allowed.
 
-Sensitive reads should **always** enforce scope in SQL. GraphQL or MCP façades must not skip these checks.
-
-Exograph (`exo/`) connects as `goliath_portal`, exposes registry types read-only (`@access(query=true, mutation=false)`), and dispatches saved requests through the same `portal.sp_run_semantic_request` procedure as `PortalClient`. Meta-backed entities and the `wf.data_type` catalog share class JSON Schemas ([Meta model](meta-model.md) §7); fully catalog-driven Exograph generation remains a follow-up. See [deployment](deployment.md) for the `goliath-exo` profile.
+Sensitive reads and writes **always** enforce scope, active role, RBAC, and G1 restricted-field boundaries in PostgreSQL. GraphQL and MCP façades forward only the caller's `session_token` JWT and cannot bypass these checks.
 
 ## Auth policy hooks
 
