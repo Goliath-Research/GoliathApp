@@ -88,6 +88,10 @@ LANGUAGE plpgsql
 STABLE
 AS $$
 DECLARE
+  v_params jsonb;
+  v_schema_params jsonb;
+  v_limit_raw text;
+  v_limit_num numeric;
   v_key text;
   v_required jsonb;
   v_props jsonb;
@@ -95,6 +99,27 @@ DECLARE
   v_type text;
   v_val jsonb;
 BEGIN
+  v_params := COALESCE(p_params, '{}'::jsonb);
+
+  -- `limit` is a reserved framework parameter handled by sp_run_semantic_request.
+  IF v_params ? 'limit' THEN
+    v_val := v_params->'limit';
+    v_limit_raw := v_params->>'limit';
+    IF jsonb_typeof(v_val) <> 'number' OR v_limit_raw IS NULL OR v_limit_raw !~ '^[0-9]+$' THEN
+      PERFORM portal.fn_semantic_raise(
+        'GS400',
+        format('param limit must be integer between 1 and 500 for %s', p_request_code)
+      );
+    END IF;
+    v_limit_num := v_limit_raw::numeric;
+    IF v_limit_num < 1 OR v_limit_num > 500 THEN
+      PERFORM portal.fn_semantic_raise(
+        'GS400',
+        format('param limit must be integer between 1 and 500 for %s', p_request_code)
+      );
+    END IF;
+  END IF;
+
   IF p_schema IS NULL OR p_schema = '{}'::jsonb THEN
     RETURN;
   END IF;
@@ -106,12 +131,14 @@ BEGIN
     );
   END IF;
 
+  v_schema_params := v_params - 'limit';
+
   v_required := COALESCE(p_schema->'required', '[]'::jsonb);
   IF jsonb_typeof(v_required) = 'array' THEN
     FOR v_key IN
       SELECT jsonb_array_elements_text(v_required)
     LOOP
-      IF p_params ? v_key IS FALSE OR p_params->v_key = 'null'::jsonb THEN
+      IF v_schema_params ? v_key IS FALSE OR v_schema_params->v_key = 'null'::jsonb THEN
         PERFORM portal.fn_semantic_raise(
           'GS400',
           format('missing required param %s for %s', v_key, p_request_code)
@@ -121,7 +148,7 @@ BEGIN
   END IF;
 
   v_props := COALESCE(p_schema->'properties', '{}'::jsonb);
-  FOR v_key, v_val IN SELECT * FROM jsonb_each(p_params)
+  FOR v_key, v_val IN SELECT * FROM jsonb_each(v_schema_params)
   LOOP
     IF NOT (v_props ? v_key) THEN
       IF COALESCE((p_schema->>'additionalProperties')::boolean, true) = false THEN

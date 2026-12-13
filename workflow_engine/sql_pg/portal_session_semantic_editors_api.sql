@@ -761,8 +761,8 @@ BEGIN
   IF v_type IS NULL OR v_type NOT IN ('string', 'integer', 'number', 'boolean') THEN
     PERFORM portal.fn_semantic_raise('GS400', 'type must be string, integer, number or boolean');
   END IF;
-  IF v_role IS NULL OR v_role NOT IN ('list', 'detail', 'filter', 'key') THEN
-    PERFORM portal.fn_semantic_raise('GS400', 'role must be list, detail, filter or key');
+  IF v_role IS NULL OR v_role NOT IN ('list', 'detail', 'filter', 'key', 'meta_key') THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'role must be list, detail, filter, key or meta_key');
   END IF;
   SELECT COALESCE(array_agg(DISTINCT o ORDER BY o), ARRAY[]::text[]) INTO v_ops
   FROM jsonb_array_elements_text(
