@@ -1198,12 +1198,13 @@ export async function portalSessionSemanticCatalog(
     description: string;
     maxRows: number;
     requiredPermission: string | null;
+    paramsSchema: Record<string, unknown> | null;
   }>
 > {
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT request_code, version, namespace, entity_code, display_name, required_permission
+        `SELECT request_code, version, namespace, entity_code, display_name, params_schema, required_permission
          FROM portal.sp_list_semantic_catalog($1)`,
         [sessionToken],
       );
@@ -1217,6 +1218,10 @@ export async function portalSessionSemanticCatalog(
         maxRows: 500,
         requiredPermission:
           row.required_permission == null ? null : String(row.required_permission),
+        paramsSchema:
+          row.params_schema && typeof row.params_schema === "object" && !Array.isArray(row.params_schema)
+            ? (row.params_schema as Record<string, unknown>)
+            : null,
       }));
     } catch (err) {
       mapPgPortalError(err);

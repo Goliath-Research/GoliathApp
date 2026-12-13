@@ -7,6 +7,7 @@ import {
   formatRecordCell,
   humanizeCode,
   RecordDialog,
+  resolveRecordMetaObjectId,
   SemanticAttributeForm,
   SemanticMethodActionBar,
   SemanticMethodInvocationModal,
@@ -23,6 +24,7 @@ export type SemanticEntityDetailWorkspaceProps = {
   mode: "admin" | "entities";
   entity: SemanticEntityMeta;
   recordId: string;
+  metaObjectId?: number | null;
   record: Record<string, unknown>;
   attributes: SemanticAttributeMeta[];
   restrictedCount: number;
@@ -44,6 +46,7 @@ export function SemanticEntityDetailWorkspace({
   mode,
   entity,
   recordId,
+  metaObjectId,
   record: initialRecord,
   attributes,
   restrictedCount,
@@ -58,6 +61,14 @@ export function SemanticEntityDetailWorkspace({
   const detailApiPath = `/api/portal/semantic/entities/${encodeURIComponent(entity.namespace)}/${encodeURIComponent(entity.code)}/${encodeURIComponent(recordId)}`;
 
   const [record, setRecord] = useState<Record<string, unknown>>(initialRecord);
+  const resolvedMetaObjectId = useMemo(
+    () =>
+      metaObjectId !== undefined
+        ? metaObjectId
+        : resolveRecordMetaObjectId(record, attributes, entity),
+    [metaObjectId, record, attributes, entity],
+  );
+  const canEditRecord = resolvedMetaObjectId !== null;
   const [editOpen, setEditOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -343,7 +354,7 @@ export function SemanticEntityDetailWorkspace({
           >
             {startingWorkflow ? "Starting workflow…" : "Start guided workflow"}
           </button>
-          {entity.metaClassName ? (
+          {canEditRecord ? (
             <button
               type="button"
               className="g-host-button g-host-button--primary"
@@ -409,24 +420,26 @@ export function SemanticEntityDetailWorkspace({
         onCreateRelated={handleCreateRelated}
       />
 
-      <RecordDialog
-        open={editOpen}
-        title={`Edit ${entity.displayName} #${recordId}`}
-        onClose={() => setEditOpen(false)}
-        testId="semantic-detail-edit-dialog"
-      >
-        <SemanticAttributeForm
-          entityLabel={entity.displayName}
-          attributes={attributes}
-          relations={allRelations}
-          initialValues={record}
-          mode="edit"
-          submitting={saving}
-          error={saveError}
-          onSubmit={handleSaveEdit}
-          onCancel={() => setEditOpen(false)}
-        />
-      </RecordDialog>
+      {canEditRecord ? (
+        <RecordDialog
+          open={editOpen}
+          title={`Edit ${entity.displayName} #${recordId}`}
+          onClose={() => setEditOpen(false)}
+          testId="semantic-detail-edit-dialog"
+        >
+          <SemanticAttributeForm
+            entityLabel={entity.displayName}
+            attributes={attributes}
+            relations={allRelations}
+            initialValues={record}
+            mode="edit"
+            submitting={saving}
+            error={saveError}
+            onSubmit={handleSaveEdit}
+            onCancel={() => setEditOpen(false)}
+          />
+        </RecordDialog>
+      ) : null}
 
       <SemanticMethodInvocationModal
         method={activeMethod}

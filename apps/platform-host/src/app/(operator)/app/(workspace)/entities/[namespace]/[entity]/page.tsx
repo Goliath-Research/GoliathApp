@@ -1,12 +1,8 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SemanticEntityListWorkspace } from "@/components/SemanticEntityListWorkspace";
-import {
-  PortalForbiddenError,
-  PortalMetaNotFoundError,
-  PortalSessionDeniedError,
-} from "@/server/portal/bridge";
-import { loadSemanticEntityList } from "@/server/portal/semantic-ui";
+import { PortalSessionDeniedError } from "@/server/portal/bridge";
+import { isKnownPortalError, loadSemanticEntityList } from "@/server/portal/semantic-ui";
 import { SESSION_COOKIE_NAME } from "@/server/session/cookies";
 
 export const dynamic = "force-dynamic";
@@ -42,13 +38,14 @@ export default async function UserSemanticEntityPage({
         initialPage={data.page}
         initialPageSize={data.pageSize}
         initialSource={data.source}
+        initialListNotice={data.listNotice ?? null}
       />
     );
   } catch (err) {
     if (err instanceof PortalSessionDeniedError) {
       redirect("/login");
     }
-    if (err instanceof PortalForbiddenError || err instanceof PortalMetaNotFoundError) {
+    if (isKnownPortalError(err)) {
       return (
         <div className="g-portal-stage" data-testid="entity-list-error">
           <h2>Entities</h2>

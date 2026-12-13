@@ -210,7 +210,7 @@ const SEMANTIC_ENTITY_EDIT = {
 const SEMANTIC_ATTRIBUTE_EDIT = {
   column_name: str("Column in the row type / storage relation"),
   json_type: { type: "string", enum: JSON_TYPES },
-  role: { type: "string", enum: ["list", "detail", "filter", "key"] },
+  role: { type: "string", enum: ["list", "detail", "filter", "key", "meta_key"] },
   filterable_ops: { type: "array", items: { type: "string", enum: FILTER_OPS } },
 };
 

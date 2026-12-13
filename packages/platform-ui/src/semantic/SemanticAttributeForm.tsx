@@ -104,8 +104,8 @@ export function SemanticAttributeForm({
 
     const payload: Record<string, unknown> = {};
     for (const attr of visibleAttributes) {
-      if (mode === "edit" && attr.role === "key") {
-        // Key attributes are immutable on edit.
+      if ((mode === "edit" && attr.role === "key") || attr.role === "meta_key") {
+        // Key and Meta object key attributes are immutable / system-assigned.
         continue;
       }
       const raw = values[attr.code];
@@ -175,7 +175,7 @@ export function SemanticAttributeForm({
           {visibleAttributes.map((attr) => {
             const fieldId = `${formId}-${attr.code}`;
             const label = attr.displayName ?? humanizeCode(attr.code);
-            const isKeyOnEdit = mode === "edit" && attr.role === "key";
+            const isKeyOnEdit = (mode === "edit" && attr.role === "key") || attr.role === "meta_key";
             const rel = relationBySourceAttr.get(attr.code);
             const refKind = attr.referenceKind ?? (rel ? `semantic:${rel.targetNamespace}.${rel.targetEntityCode}` : null);
             const isRequired = Boolean(attr.required);
