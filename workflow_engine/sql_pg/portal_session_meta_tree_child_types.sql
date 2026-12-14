@@ -8,7 +8,14 @@
 
   Callable by goliath_portal only (EXECUTE granted by database_gateway_roles.sql).
   Applied after portal_session_meta_tree_api.sql.
+
+  Widening RETURNS TABLE columns (#172 branch_kind / cardinality) requires DROP before CREATE OR REPLACE
+  on databases that still have the pre-#172 row type. EXECUTE grants are re-applied later in
+  database_gateway_roles.sql.
 */
+
+DROP FUNCTION IF EXISTS portal.sp_session_meta_tree_child_types(text, text, integer);
+DROP FUNCTION IF EXISTS portal.fn_meta_tree_allowed_child_classes(integer);
 
 CREATE OR REPLACE FUNCTION portal.fn_meta_tree_allowed_child_classes(p_parent_class_id integer)
 RETURNS TABLE (

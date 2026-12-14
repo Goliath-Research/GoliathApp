@@ -91,6 +91,18 @@ jobs:
       - name: Install the Python gateway
         run: python -m pip install -e "workflow_engine/[dev,device_adapters]"
 
+      - name: Verify apply_schema.sh is idempotent on one database
+        run: |
+          bash workflow_engine/sql_pg/apply_schema.sh
+          bash workflow_engine/sql_pg/apply_schema.sh
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: goliath_ci
+          PGDATABASE: goliathapp_schema_test
+          PGSSLMODE: verify-full
+
       - name: Type check with Pyrefly
         run: pyrefly check
 
