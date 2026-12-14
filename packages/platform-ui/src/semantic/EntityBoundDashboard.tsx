@@ -5,6 +5,7 @@ import { formatRecordCell } from "../shell/RecordGrid.js";
 import {
   filterVisibleAttributes,
   humanizeCode,
+  resolveRecordPrimaryKey,
   type SemanticAttributeMeta,
   type SemanticRelationMeta,
 } from "./types.js";
@@ -609,12 +610,17 @@ export function EntityBoundDashboard({
                 </thead>
                 <tbody>
                   {data.resultsPanel.rows.map((row, idx) => {
-                    const rowId = String(row.id ?? row.obj_id ?? idx);
+                    const resolvedPk = resolveRecordPrimaryKey(row, data.resultsPanel.attributes);
+                    const rowId = resolvedPk || String(row.id ?? row.obj_id ?? idx);
+                    const canOpenRow = Boolean(
+                      resolvedPk || row.id != null || row.obj_id != null,
+                    );
                     return (
                       <tr key={rowId}>
                         {resultColumns.map((col, cIdx) => (
                           <td key={col.key}>
                             {cIdx === 0 &&
+                            canOpenRow &&
                             onOpenRelatedRecord &&
                             data.resultsPanel.targetNamespace &&
                             data.resultsPanel.targetEntityCode ? (

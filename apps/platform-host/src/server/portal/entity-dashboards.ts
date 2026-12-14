@@ -4,6 +4,7 @@ import {
   filterVisibleAttributes,
   isPlatformSemanticNamespace,
   isRestrictedSensitivity,
+  resolveRecordPrimaryKey,
   stripRestrictedFieldsFromRecord,
   type EntityDashboardData,
   type EntityDashboardRefreshMode,
@@ -22,7 +23,13 @@ import {
   portalSessionResolve,
   portalSessionSaveEntityDashboardTemplate,
 } from "./bridge";
-import { semanticListAttributes, semanticListEntities, semanticTraverseRelation } from "./exograph";
+import {
+  semanticListAttributes,
+  semanticListCatalog,
+  semanticListEntities,
+  semanticTraverseRelation,
+  type SemanticCatalogEntryRow,
+} from "./exograph";
 import { assertGlobalAdminAuthorized, loadSemanticEntityList } from "./semantic-ui";
 
 function pickStateAttribute(
@@ -62,6 +69,42 @@ function computeCountsByState(
     .sort((a, b) => b.count - a.count || a.stateValue.localeCompare(b.stateValue));
 }
 
+function findPrimaryListRequestCode(
+  namespace: string,
+  entityCode: string,
+  catalogEntries: readonly SemanticCatalogEntryRow[],
+): string | null {
+  const matching = catalogEntries.filter(
+    (entry) => entry.namespace === namespace && entry.entityCode === entityCode,
+  );
+  if (matching.length === 0) return null;
+  const listReq = matching.find(
+    (entry) =>
+      entry.requestCode.includes("list") ||
+      entry.requestCode.endsWith(".all") ||
+      entry.requestCode.endsWith("_all"),
+  );
+  return (listReq ?? matching[0])!.requestCode;
+}
+
+function deduplicateRows(
+  rows: readonly Record<string, unknown>[],
+  attributes: readonly SemanticAttributeMeta[],
+  maxRows: number,
+): Record<string, unknown>[] {
+  const seen = new Set<string>();
+  const out: Record<string, unknown>[] = [];
+  for (const row of rows) {
+    const pk = resolveRecordPrimaryKey(row, attributes);
+    const dedupeKey = pk || JSON.stringify(row);
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push(row);
+    if (out.length >= maxRows) break;
+  }
+  return out;
+}
+
 function pickResultsRelation(
   preferredCode: string | null,
   relations: readonly SemanticRelationMeta[],
@@ -72,7 +115,9 @@ function pickResultsRelation(
     (r) => r.sourceNamespace === namespace && r.sourceEntityCode === entityCode,
   );
   if (preferredCode) {
-    const exact = relations.find((r) => r.code === preferredCode);
+    const exact = relations.find(
+      (r) => r.code === preferredCode || r.inverseCode === preferredCode,
+    );
     if (exact) return exact;
   }
   const childRel = outgoing.find(
@@ -115,63 +160,107 @@ export async function loadEntityBoundDashboard(
     entityCode,
   );
 
+  const isOutgoingRelation =
+    selectedRelation !== null &&
+    selectedRelation.sourceNamespace === namespace &&
+    selectedRelation.sourceEntityCode === entityCode;
+  const targetNamespace = selectedRelation
+    ? isOutgoingRelation
+      ? selectedRelation.targetNamespace
+      : selectedRelation.sourceNamespace
+    : null;
+  const targetEntityCode = selectedRelation
+    ? isOutgoingRelation
+      ? selectedRelation.targetEntityCode
+      : selectedRelation.sourceEntityCode
+    : null;
+
   let resultsPanel: EntityDashboardData["resultsPanel"] = {
     relationCode: selectedRelation?.code ?? null,
     relationDisplayName: selectedRelation?.displayName ?? null,
-    targetNamespace: selectedRelation?.targetNamespace ?? null,
-    targetEntityCode: selectedRelation?.targetEntityCode ?? null,
+    targetNamespace,
+    targetEntityCode,
     attributes: [],
     rows: [],
   };
-  if (selectedRelation && dbData.activeTemplate.showResultsPanel) {
+  if (selectedRelation && targetNamespace && targetEntityCode && dbData.activeTemplate.showResultsPanel) {
     try {
-      const { entities } = await semanticListEntities(sessionToken);
+      const [{ entities }, { entries: catalogEntries }] = await Promise.all([
+        semanticListEntities(sessionToken),
+        semanticListCatalog(sessionToken).catch(() => ({
+          entries: [] as SemanticCatalogEntryRow[],
+        })),
+      ]);
       const targetEntity = entities.find(
-        (e) =>
-          e.namespace === selectedRelation.targetNamespace &&
-          e.code === selectedRelation.targetEntityCode,
+        (e) => e.namespace === targetNamespace && e.code === targetEntityCode,
       );
       const targetAttrs = targetEntity
         ? (await semanticListAttributes(sessionToken, targetEntity.id)).attributes
         : [];
       const visibleTargetAttrs = filterVisibleAttributes(targetAttrs);
-      const firstRow = listData.rows[0];
+      const targetRequestCode = findPrimaryListRequestCode(
+        targetNamespace,
+        targetEntityCode,
+        catalogEntries,
+      );
+      const sourceJoinAttr = isOutgoingRelation
+        ? selectedRelation.sourceAttributeCode
+        : selectedRelation.targetAttributeCode;
+      const targetJoinAttr = isOutgoingRelation
+        ? selectedRelation.targetAttributeCode
+        : selectedRelation.sourceAttributeCode;
+      const traversalRelationCode = isOutgoingRelation
+        ? selectedRelation.code
+        : (selectedRelation.inverseCode ?? selectedRelation.code);
+      const maxRows = dbData.activeTemplate.maxRows;
+
       let relRows: Record<string, unknown>[] = [];
-      if (firstRow) {
-        const traversed = await semanticTraverseRelation(sessionToken, {
-          sourceEntity: `${namespace}.${entityCode}`,
-          relationCode: selectedRelation.code,
-          sourceRecord: firstRow,
-          sourceAttributeCode: selectedRelation.sourceAttributeCode,
-          targetAttributeCode: selectedRelation.targetAttributeCode,
-          limit: dbData.activeTemplate.maxRows,
-        }).catch(() => ({ rows: [] as Record<string, unknown>[] }));
-        relRows = traversed.rows.map((r) => stripRestrictedFieldsFromRecord(r, targetAttrs));
+      if (listData.rows.length > 0) {
+        const aggregated: Record<string, unknown>[] = [];
+        for (const sourceRow of listData.rows.slice(0, 20)) {
+          const traversed = await semanticTraverseRelation(sessionToken, {
+            sourceEntity: `${namespace}.${entityCode}`,
+            relationCode: traversalRelationCode,
+            sourceRecord: sourceRow,
+            targetRequestCode,
+            sourceAttributeCode: sourceJoinAttr,
+            targetAttributeCode: targetJoinAttr,
+            limit: maxRows,
+          }).catch(() => ({ rows: [] as Record<string, unknown>[] }));
+          for (const r of traversed.rows) {
+            aggregated.push(stripRestrictedFieldsFromRecord(r, targetAttrs));
+          }
+          if (deduplicateRows(aggregated, targetAttrs, maxRows).length >= maxRows) {
+            break;
+          }
+        }
+        relRows = aggregated;
       } else {
         const fallbackList = await loadSemanticEntityList(
           sessionToken,
-          selectedRelation.targetNamespace,
-          selectedRelation.targetEntityCode,
-          { page: 1, pageSize: dbData.activeTemplate.maxRows },
+          targetNamespace,
+          targetEntityCode,
+          { page: 1, pageSize: maxRows },
         ).catch(() => null);
         if (fallbackList) {
-          relRows = fallbackList.rows.slice(0, dbData.activeTemplate.maxRows);
+          relRows = fallbackList.rows.slice(0, maxRows);
         }
       }
+
       resultsPanel = {
         relationCode: selectedRelation.code,
         relationDisplayName: selectedRelation.displayName,
-        targetNamespace: selectedRelation.targetNamespace,
-        targetEntityCode: selectedRelation.targetEntityCode,
+        targetNamespace,
+        targetEntityCode,
         attributes: visibleTargetAttrs,
-        rows: relRows.slice(0, dbData.activeTemplate.maxRows),
+        rows: deduplicateRows(relRows, targetAttrs, maxRows),
       };
     } catch {
       resultsPanel = {
         relationCode: selectedRelation.code,
         relationDisplayName: selectedRelation.displayName,
-        targetNamespace: selectedRelation.targetNamespace,
-        targetEntityCode: selectedRelation.targetEntityCode,
+        targetNamespace,
+        targetEntityCode,
         attributes: [],
         rows: [],
       };

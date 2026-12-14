@@ -430,4 +430,52 @@ describe("EntityBoundDashboard (Semantic UI Phase 3)", () => {
     expect("restricted_pin" in nested).toBe(false);
     expect(nested.safe_count).toBe(5);
   });
+
+  it("uses domain key attributes when opening related rows from Final Results / Analysis panel", () => {
+    const onOpenRelatedRecord = vi.fn();
+    const domainDashboard: EntityDashboardData = {
+      ...dashboardData,
+      resultsPanel: {
+        relationCode: "items",
+        relationDisplayName: "Work Items",
+        targetNamespace: "acme_ops",
+        targetEntityCode: "work_item",
+        attributes: [
+          {
+            id: 501,
+            entityId: 11,
+            code: "work_item_id",
+            columnName: "work_item_id",
+            jsonType: "integer",
+            role: "key",
+            filterableOps: ["eq"],
+            sensitivity: "none",
+          },
+          {
+            id: 502,
+            entityId: 11,
+            code: "label",
+            columnName: "label",
+            jsonType: "string",
+            role: "list",
+            filterableOps: ["eq"],
+            sensitivity: "none",
+          },
+        ],
+        rows: [{ work_item_id: 3324, label: "Canary item" }],
+      },
+    };
+
+    render(
+      <EntityBoundDashboard
+        data={domainDashboard}
+        attributes={SAMPLE_ATTRS}
+        relations={SAMPLE_RELATIONS}
+        onOpenRelatedRecord={onOpenRelatedRecord}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "3324" }));
+    expect(onOpenRelatedRecord).toHaveBeenCalledWith("acme_ops", "work_item", "3324");
+  });
 });
