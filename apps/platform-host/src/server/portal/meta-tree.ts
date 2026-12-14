@@ -13,7 +13,13 @@ export type MetaTreeRow = {
 
 export type MetaTreeClassRow = { className: string; linkId: number; linkName: string; declaredOn: string };
 
-export type MetaTreeChildTypeRow = { className: string; linkName: string };
+export type MetaTreeChildTypeRow = {
+  className: string;
+  linkName: string;
+  branchKind: string | null;
+  minCard: number;
+  maxCard: number | null;
+};
 
 export async function listMetaTreeClasses(token: string): Promise<MetaTreeClassRow[]> {
   const rows = await portalSessionCall(token, "SELECT * FROM portal.sp_session_meta_tree_classes($1)");
@@ -74,6 +80,9 @@ export async function listMetaTreeChildTypes(
   return rows.map((r) => ({
     className: String(r.class_name),
     linkName: String(r.link_name ?? ""),
+    branchKind: r.branch_kind == null || r.branch_kind === "" ? null : String(r.branch_kind),
+    minCard: Number(r.min_card ?? 0),
+    maxCard: r.max_card == null ? null : Number(r.max_card),
   }));
 }
 

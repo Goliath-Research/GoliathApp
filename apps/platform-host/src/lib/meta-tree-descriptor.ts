@@ -9,7 +9,13 @@ export type MetaTreeRowDto = {
   childCount: number;
 };
 
-export type MetaTreeChildTypeRow = { className: string; linkName: string };
+export type MetaTreeChildTypeRow = {
+  className: string;
+  linkName: string;
+  branchKind?: string | null;
+  minCard?: number;
+  maxCard?: number | null;
+};
 
 async function treePost(body: Record<string, unknown>): Promise<void> {
   const res = await fetch("/api/portal/meta-tree", {
@@ -30,7 +36,14 @@ async function fetchChildTypes(treeClassName: string, parentObjId: number | null
   const res = await fetch(`/api/portal/meta-tree/child-types?${q}`, { credentials: "same-origin" });
   const body = (await res.json().catch(() => ({}))) as { types?: MetaTreeChildTypeRow[]; error?: string };
   if (!res.ok) throw new Error(body.error ?? `child types failed (${res.status})`);
-  return (body.types ?? []).map((t) => ({ typeKey: t.className, label: t.className, linkName: t.linkName }));
+  return (body.types ?? []).map((t) => ({
+    typeKey: t.className,
+    label: t.className,
+    linkName: t.linkName,
+    branchKind: t.branchKind ?? undefined,
+    minCard: t.minCard,
+    maxCard: t.maxCard ?? undefined,
+  }));
 }
 
 function mapRow(r: MetaTreeRowDto, treeClassName: string): TreeEditorNode {
@@ -95,8 +108,8 @@ export function createMetaTreeDescriptor(
       };
       return bundle;
     },
-    async add(parent, childTypeKey, position, document) {
-      const { objId } = await client.createMetaObject(childTypeKey, document);
+    async add(parent, childType, position, document) {
+      const { objId } = await client.createMetaObject(childType.typeKey, document);
       await treePost({
         action: "move",
         className: treeClassName,
@@ -108,7 +121,7 @@ export function createMetaTreeDescriptor(
         {
           objId,
           parentObjId: parent ? Number(parent.key) : null,
-          className: childTypeKey,
+          className: childType.typeKey,
           displayLabel: String(document.Caption ?? document.Name ?? document.name ?? `#${objId}`),
           childCount: 0,
         },

@@ -11,12 +11,23 @@
 */
 
 CREATE OR REPLACE FUNCTION portal.fn_meta_tree_allowed_child_classes(p_parent_class_id integer)
-RETURNS TABLE (class_id integer, link_name text)
+RETURNS TABLE (
+  class_id integer,
+  link_name text,
+  branch_kind text,
+  min_card integer,
+  max_card integer
+)
 LANGUAGE sql
 STABLE
 SET search_path = portal, "Meta", pg_temp
 AS $$
-  SELECT DISTINCT cc."DescendantID", ml."Name"::text
+  SELECT DISTINCT
+    cc."DescendantID",
+    ml."Name"::text,
+    ml.branch_kind::text,
+    ml."MinCard",
+    ml."MaxCard"
   FROM "Meta"."MetaLinks" ml
   JOIN "Meta"."ClassClosure" cc ON cc."AncestorID" = ml."TargetClassID"
   WHERE ml."ClassID" = p_parent_class_id
@@ -29,7 +40,13 @@ CREATE OR REPLACE FUNCTION portal.sp_session_meta_tree_child_types(
   p_class_name text,
   p_parent_obj_id integer DEFAULT NULL
 )
-RETURNS TABLE (class_name text, link_name text)
+RETURNS TABLE (
+  class_name text,
+  link_name text,
+  branch_kind text,
+  min_card integer,
+  max_card integer
+)
 LANGUAGE plpgsql
 STABLE
 SECURITY DEFINER
@@ -57,7 +74,12 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  SELECT c."Name"::text, ac.link_name
+  SELECT
+    c."Name"::text,
+    ac.link_name,
+    ac.branch_kind,
+    ac.min_card,
+    ac.max_card
   FROM portal.fn_meta_tree_allowed_child_classes(v_parent_class_id) ac
   JOIN "Meta"."Classes" c ON c."ID" = ac.class_id
   WHERE NOT COALESCE(c."IsAbstract", false)
@@ -68,6 +90,6 @@ BEGIN
       NOT portal.fn_meta_tree_is_platform_class(c."Name")
       OR portal.fn_session_is_god_architect(v.session_id, v.user_id, v.active_scope_id)
     )
-  ORDER BY c."Name", ac.link_name;
+  ORDER BY c."Name", ac.link_name, ac.branch_kind NULLS FIRST;
 END;
 $$;

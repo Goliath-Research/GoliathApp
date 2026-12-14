@@ -210,7 +210,9 @@ export function TreeContextMenu({
                     }}
                   >
                     {opt.label}
-                    {opt.linkName ? <span className="g-tree-menu__hint">{opt.linkName}</span> : null}
+                    {opt.branchKind ?? opt.linkName ? (
+                      <span className="g-tree-menu__hint">{opt.branchKind ?? opt.linkName}</span>
+                    ) : null}
                   </button>
                 ))}
               </div>
