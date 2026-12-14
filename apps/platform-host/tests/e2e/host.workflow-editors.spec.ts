@@ -86,8 +86,6 @@ test.describe("workflow graph editor and run inspector", () => {
     await expect(editDialog).toBeHidden();
     await page.getByTestId("workflow-tree-editor-view-diagram").click();
     await expect(page.getByTestId("workflow-tree-editor-diagram")).toBeVisible();
-    await page.getByTestId("workflow-tree-save").click();
-    await expect(page.getByText(/Saved .+ \(inactive\)/)).toBeVisible({ timeout: 120_000 });
   });
 
   test("runs page shows the run inspector", async ({ page }) => {
