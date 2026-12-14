@@ -1,4 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { resolve } from "node:path";
+
+import { expect, test, type Locator, type TestInfo } from "@playwright/test";
+
+/** Seeded by `scripts/ci/platform_host_e2e_pg_seed.py` via `seed_action_catalog.py`. */
+const E2E_WORKFLOW_ACTION = "validation.plan_iterations";
+
+async function selectSeededAction(dialog: Locator) {
+  const actionSelect = dialog.getByLabel("action_name");
+  await expect(actionSelect).toBeVisible();
+  await expect(actionSelect.locator(`option[value="${E2E_WORKFLOW_ACTION}"]`)).toHaveCount(1, {
+    timeout: 30_000,
+  });
+  await actionSelect.selectOption(E2E_WORKFLOW_ACTION);
+}
+
+function artifactScreenshotPath(testInfo: TestInfo, filename: string): string {
+  const artifactDir = process.env.PLAYWRIGHT_SCREENSHOT_DIR;
+  return artifactDir ? resolve(artifactDir, filename) : testInfo.outputPath(filename);
+}
 
 test.describe("workflow graph editor and run inspector", () => {
   test.skip(
@@ -38,7 +57,7 @@ test.describe("workflow graph editor and run inspector", () => {
     await expect(page.getByTestId("workflow-graph-steps")).toBeVisible();
   });
 
-  test("workflow tree editor adds IF with branch menu and diagram", async ({ page }) => {
+  test("workflow tree editor adds IF with branch menu and diagram", async ({ page }, testInfo) => {
     test.setTimeout(180_000);
     await page.goto("/app");
     const name = `pw_tree_${Date.now()}`;
@@ -61,6 +80,10 @@ test.describe("workflow graph editor and run inspector", () => {
     await ifRow.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
     await expect(page.getByTestId("workflow-tree-editor-context-menu")).toContainText("ELSE");
+    await page.screenshot({
+      path: artifactScreenshotPath(testInfo, "workflow-tree-context-menu.png"),
+      fullPage: true,
+    });
     // Escape also closes the wide RecordDialog; dismiss the menu with an outside click instead.
     await page.getByTestId("workflow-tree-editor-node-root").click();
     const tree = page.getByTestId("workflow-tree-editor");
@@ -75,9 +98,11 @@ test.describe("workflow graph editor and run inspector", () => {
       .click({ force: true });
     const actionDialog = page.getByTestId("workflow-tree-editor-dialog");
     await expect(actionDialog).toBeVisible();
+    await selectSeededAction(actionDialog);
     await actionDialog.getByRole("button", { name: "Create" }).click();
     await expect(actionDialog).toBeHidden({ timeout: 15_000 });
     const actionRow = page.locator('[data-testid^="workflow-tree-editor-node-action_"]').first();
+    await expect(actionRow).toContainText(E2E_WORKFLOW_ACTION);
     await actionRow.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-edit").click();
     const editDialog = page.getByTestId("workflow-tree-editor-dialog");
@@ -86,6 +111,34 @@ test.describe("workflow graph editor and run inspector", () => {
     await expect(editDialog).toBeHidden();
     await page.getByTestId("workflow-tree-editor-view-diagram").click();
     await expect(page.getByTestId("workflow-tree-editor-diagram")).toBeVisible();
+    await page.screenshot({
+      path: artifactScreenshotPath(testInfo, "workflow-tree-diagram.png"),
+      fullPage: true,
+    });
+
+    const saveResponse = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/portal/records/workflow_version")
+        && res.request().method() === "POST"
+        && res.request().postDataJSON()?.key === key,
+    );
+    await page.getByTestId("workflow-tree-save").click();
+    const saved = await saveResponse;
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+    const { key: savedKey } = (await saved.json()) as { key: string };
+    expect(savedKey).not.toBe(key);
+
+    await expect(page.getByText(/Saved .+ \(inactive\)/)).toBeVisible({ timeout: 120_000 });
+
+    await page.goto(`/app/workflows/steps?version=${savedKey}`);
+    await expect(page.getByTestId("workflow-editor-tab-tree")).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('[data-testid^="workflow-tree-editor-node-if_"]').first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      page.locator('[data-testid^="workflow-tree-editor-node-action_"]').first(),
+    ).toContainText(E2E_WORKFLOW_ACTION);
+    await expect(page.getByTestId("workflow-tree-editor-node-sequence_1")).toBeVisible();
   });
 
   test("runs page shows the run inspector", async ({ page }) => {
