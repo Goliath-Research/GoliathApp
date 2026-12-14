@@ -9,14 +9,14 @@ import {
 
 describe("workflow-tree-child-rules", () => {
   it("maps portal/WfStep* class names to node types", () => {
-    expect(wfNodeTypeToMetaClass("IF")).toBe("portal/WfStepIF");
-    expect(wfMetaClassToNodeType("portal/WfStepACTION")).toBe("ACTION");
+    expect(wfNodeTypeToMetaClass("IF")).toBe("workflow/WfStepIF");
+    expect(wfMetaClassToNodeType("workflow/WfStepACTION")).toBe("ACTION");
   });
 
   it("expands Meta child-type rows", () => {
     const options = expandMetaChildTypes([
       {
-        className: "portal/WfStepSEQUENCE",
+        className: "workflow/WfStepSEQUENCE",
         linkName: "ThenBranch",
         branchKind: "THEN",
         minCard: 1,

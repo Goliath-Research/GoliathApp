@@ -415,12 +415,16 @@ export function WorkflowGraphWorkspace({ mode }: { mode: GraphEditorMode }) {
                   testId="workflow-tree-editor"
                   renderDiagram={({ selectedKey, onSelectNode, testId: diagramTestId }) =>
                     doc ? (
-                      <WorkflowGraphCanvas
-                        spec={doc}
-                        selectedNodeKey={selectedKey}
-                        onSelectNode={onSelectNode}
-                        versionActive={selected.is_active}
-                      />
+                      <div data-testid={diagramTestId}>
+                        <WorkflowGraphCanvas
+                          spec={doc}
+                          selectedNodeKey={selectedKey}
+                          onSelectNode={(key) => {
+                            if (key != null) onSelectNode(key);
+                          }}
+                          versionActive={selected.is_active}
+                        />
+                      </div>
                     ) : null
                   }
                 />

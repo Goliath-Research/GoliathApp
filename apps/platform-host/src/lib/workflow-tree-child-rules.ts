@@ -1,16 +1,16 @@
 import type { TreeNodeTypeOption } from "@goliath/platform-ui";
 import { NODE_TYPES } from "./workflow-graph-schemas.js";
 
-/** Maps portal/WfStep<node_type> Meta class names to engine node_type keys. */
+/** Maps workflow/WfStep<node_type> Meta class names to engine node_type keys. */
 export function wfMetaClassToNodeType(className: string): string | null {
-  const prefix = "portal/WfStep";
+  const prefix = "workflow/WfStep";
   if (!className.startsWith(prefix)) return null;
   const tail = className.slice(prefix.length);
   return NODE_TYPES.includes(tail as (typeof NODE_TYPES)[number]) ? tail : null;
 }
 
 export function wfNodeTypeToMetaClass(nodeType: string): string {
-  return `portal/WfStep${nodeType}`;
+  return `workflow/WfStep${nodeType}`;
 }
 
 export type WfChildRuleRow = {
@@ -21,7 +21,7 @@ export type WfChildRuleRow = {
   maxCard: number | null;
 };
 
-/** Read-only language rules when portal/WfStep* MetaLinks are not seeded yet. */
+/** Read-only language rules when workflow/WfStep* MetaLinks are not seeded yet. */
 export const WORKFLOW_CHILD_RULES_FALLBACK: Record<string, WfChildRuleRow[]> = {
   SEQUENCE: [{ typeKey: "SEQUENCE", label: "Step", branchKind: "SEQUENCE", minCard: 0, maxCard: null }],
   PARALLEL: [{ typeKey: "SEQUENCE", label: "Step", branchKind: "SEQUENCE", minCard: 0, maxCard: null }],

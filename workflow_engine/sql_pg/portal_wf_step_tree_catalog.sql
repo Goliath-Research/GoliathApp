@@ -1,6 +1,6 @@
 /*
-  Workflow step node types for the generic tree editor (portal-owned Meta classes).
-  Each engine node_type maps to portal/WfStep<node_type>. Child rules are hierarchical MetaLinks
+  Workflow step node types for the generic tree editor (workflow/* Meta classes, not portal/*).
+  Each engine node_type maps to workflow/WfStep<node_type>. Child rules are hierarchical MetaLinks
   with branch_kind and cardinality; the same child-types API as NavTree serves the workflow editor.
 
   Idempotent: portal.sp_wf_step_tree_ensure_catalog().
@@ -22,17 +22,17 @@ DECLARE
   v_type text;
   v_name text;
 BEGIN
-  SELECT c."ID" INTO v_base_id FROM "Meta"."Classes" c WHERE c."Name" = 'portal/WfStep';
+  SELECT c."ID" INTO v_base_id FROM "Meta"."Classes" c WHERE c."Name" = 'workflow/WfStep';
   IF v_base_id IS NULL THEN
     INSERT INTO "Meta"."Classes" ("Name", "IsAbstract")
-    VALUES ('portal/WfStep', true)
+    VALUES ('workflow/WfStep', true)
     RETURNING "ID" INTO v_base_id;
   ELSE
     UPDATE "Meta"."Classes" SET "IsAbstract" = true WHERE "ID" = v_base_id AND NOT "IsAbstract";
   END IF;
 
   FOREACH v_type IN ARRAY v_types LOOP
-    v_name := 'portal/WfStep' || v_type;
+    v_name := 'workflow/WfStep' || v_type;
     SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = v_name;
     IF v_class_id IS NULL THEN
       INSERT INTO "Meta"."Classes" ("Name", "ParentID", "IsAbstract")
@@ -45,7 +45,7 @@ BEGIN
 
   /* SEQUENCE / PARALLEL: any step under SEQUENCE branch */
   FOREACH v_type IN ARRAY ARRAY['SEQUENCE', 'PARALLEL'] LOOP
-    SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'portal/WfStep' || v_type;
+    SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'workflow/WfStep' || v_type;
     INSERT INTO "Meta"."MetaLinks" ("ClassID", "Name", "TargetClassID", "MinCard", "MaxCard", "IsHierarchical", branch_kind)
     SELECT v_class_id, 'Step', v_target, 0, NULL, true, 'SEQUENCE'
     WHERE NOT EXISTS (
@@ -54,7 +54,7 @@ BEGIN
     );
   END LOOP;
 
-  SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'portal/WfStepIF';
+  SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'workflow/WfStepIF';
   INSERT INTO "Meta"."MetaLinks" ("ClassID", "Name", "TargetClassID", "MinCard", "MaxCard", "IsHierarchical", branch_kind)
   SELECT v_class_id, 'ThenBranch', v_target, 1, 1, true, 'THEN'
   WHERE NOT EXISTS (
@@ -66,7 +66,7 @@ BEGIN
     SELECT 1 FROM "Meta"."MetaLinks" ml WHERE ml."ClassID" = v_class_id AND ml.branch_kind = 'ELSE'
   );
 
-  SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'portal/WfStepSWITCH';
+  SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'workflow/WfStepSWITCH';
   INSERT INTO "Meta"."MetaLinks" ("ClassID", "Name", "TargetClassID", "MinCard", "MaxCard", "IsHierarchical", branch_kind)
   SELECT v_class_id, 'CaseBranch', v_target, 0, NULL, true, 'CASE'
   WHERE NOT EXISTS (
@@ -79,7 +79,7 @@ BEGIN
   );
 
   FOREACH v_type IN ARRAY ARRAY['REPEAT', 'WHILE', 'FOREACH'] LOOP
-    SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'portal/WfStep' || v_type;
+    SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = 'workflow/WfStep' || v_type;
     INSERT INTO "Meta"."MetaLinks" ("ClassID", "Name", "TargetClassID", "MinCard", "MaxCard", "IsHierarchical", branch_kind)
     SELECT v_class_id, 'Body', v_target, 1, 1, true, 'BODY'
     WHERE NOT EXISTS (
@@ -94,5 +94,5 @@ RETURNS text
 LANGUAGE sql
 IMMUTABLE
 AS $$
-  SELECT 'portal/WfStep' || upper(trim(COALESCE(p_node_type, '')));
+  SELECT 'workflow/WfStep' || upper(trim(COALESCE(p_node_type, '')));
 $$;

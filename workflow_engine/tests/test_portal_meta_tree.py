@@ -49,7 +49,7 @@ def test_wf_step_child_types_include_branch_kind(editor_env: dict[str, str], aut
     _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
     rows = _psql(
         f"SELECT class_name, link_name, branch_kind, min_card, max_card "
-        f"FROM portal.sp_session_meta_tree_child_types({tok}, 'portal/WfStepIF', NULL)",
+        f"FROM portal.sp_session_meta_tree_child_types({tok}, 'workflow/WfStepIF', NULL)",
         env,
     )
     assert "THEN" in rows and "ELSE" in rows
