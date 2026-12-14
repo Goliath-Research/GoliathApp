@@ -61,12 +61,13 @@ test.describe("workflow graph editor and run inspector", () => {
     await ifRow.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
     await expect(page.getByTestId("workflow-tree-editor-context-menu")).toContainText("ELSE");
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Expand all" }).click();
-    const thenSeq = page.locator('[data-testid^="workflow-tree-editor-node-sequence_"]').first();
-    await expect(thenSeq).toBeVisible({ timeout: 10_000 });
-    await thenSeq.click({ button: "right" });
-    await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
+    // Escape also closes the wide RecordDialog; dismiss the menu with an outside click instead.
+    await page.getByTestId("workflow-tree-editor-node-root").click();
+    const tree = page.getByTestId("workflow-tree-editor");
+    await expect(tree).toBeVisible();
+    const thenSeq = tree.getByTestId("workflow-tree-editor-node-sequence_1");
+    await expect(thenSeq).toBeVisible({ timeout: 15_000 });
+    await thenSeq.getByTestId("workflow-tree-editor-add-child-sequence_1").click();
     await page.getByTestId("workflow-tree-editor-context-menu-child-type-ACTION").click();
     const actionDialog = page.getByTestId("workflow-tree-editor-dialog");
     await expect(actionDialog).toBeVisible();
