@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { SemanticEntityListWorkspace } from "@/components/SemanticEntityListWorkspace";
+import { parseSemanticListSearchParams } from "@/lib/semantic-list-query";
 import { PortalSessionDeniedError } from "@/server/portal/bridge";
 import { isKnownPortalError, loadSemanticEntityList } from "@/server/portal/semantic-ui";
 import { SESSION_COOKIE_NAME } from "@/server/session/cookies";
@@ -9,8 +10,10 @@ export const dynamic = "force-dynamic";
 
 export default async function AdminSemanticEntityPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ namespace: string; entity: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
@@ -18,12 +21,15 @@ export default async function AdminSemanticEntityPage({
     redirect("/login");
   }
   const { namespace, entity } = await params;
+  const resolvedSearchParams = searchParams ? await searchParams : undefined;
+  const query = parseSemanticListSearchParams(resolvedSearchParams);
 
   try {
     const data = await loadSemanticEntityList(
       token,
       decodeURIComponent(namespace),
       decodeURIComponent(entity),
+      query,
     );
     return (
       <SemanticEntityListWorkspace
@@ -39,6 +45,10 @@ export default async function AdminSemanticEntityPage({
         initialPageSize={data.pageSize}
         initialSource={data.source}
         initialListNotice={data.listNotice ?? null}
+        initialSearch={query.search ?? ""}
+        initialSortBy={query.sortBy ?? null}
+        initialSortDir={query.sortDir ?? "asc"}
+        initialFilters={query.filters ?? {}}
       />
     );
   } catch (err) {

@@ -271,12 +271,83 @@ async function resolveEntityOrThrow(
 
 function getMissingRequiredParams(
   paramsSchema: Record<string, unknown> | null | undefined,
+  suppliedParams: Record<string, unknown> = {},
 ): string[] {
   if (!paramsSchema || !Array.isArray(paramsSchema.required)) {
     return [];
   }
-  return paramsSchema.required
-    .filter((k): k is string => typeof k === "string" && k.trim() !== "" && k !== "limit");
+  return paramsSchema.required.filter(
+    (k): k is string =>
+      typeof k === "string" &&
+      k.trim() !== "" &&
+      k !== "limit" &&
+      (suppliedParams[k] === undefined || suppliedParams[k] === null || suppliedParams[k] === ""),
+  );
+}
+
+function coerceSchemaParamValue(
+  rawValue: string,
+  propSchema: Record<string, unknown> | undefined,
+): unknown {
+  const trimmed = rawValue.trim();
+  if (!propSchema) return trimmed;
+
+  let baseType: unknown = propSchema.type;
+  if (Array.isArray(baseType)) {
+    baseType = baseType.find((t) => t !== "null");
+  } else if (Array.isArray(propSchema.anyOf)) {
+    const nonNull = propSchema.anyOf.find(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === "object" && (item as Record<string, unknown>).type !== "null"),
+    );
+    if (nonNull) {
+      baseType = nonNull.type;
+    }
+  }
+
+  if (baseType === "integer") {
+    if (/^-?\d+$/.test(trimmed)) {
+      const parsed = Number.parseInt(trimmed, 10);
+      if (Number.isInteger(parsed)) return parsed;
+    }
+    return undefined;
+  }
+  if (baseType === "number") {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  if (baseType === "boolean") {
+    const lower = trimmed.toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+    return undefined;
+  }
+  return trimmed;
+}
+
+function buildBackendFilterParams(
+  paramsSchema: Record<string, unknown> | null | undefined,
+  filters: Record<string, string> | undefined,
+): Record<string, unknown> {
+  if (!filters || !paramsSchema) return {};
+  const props = paramsSchema.properties;
+  if (!props || typeof props !== "object" || Array.isArray(props)) return {};
+  const propMap = props as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(filters)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (!Object.prototype.hasOwnProperty.call(propMap, key)) continue;
+    const propSchema =
+      propMap[key] && typeof propMap[key] === "object" && !Array.isArray(propMap[key])
+        ? (propMap[key] as Record<string, unknown>)
+        : undefined;
+    const coerced = coerceSchemaParamValue(trimmed, propSchema);
+    if (coerced !== undefined) {
+      out[key] = coerced;
+    }
+  }
+  return out;
 }
 
 function shouldSendLimitParam(
@@ -318,13 +389,15 @@ async function fetchEntityRows(
   entity: SemanticEntityMeta,
   catalogEntries: readonly SemanticCatalogEntryRow[] = [],
   limit = 200,
+  filters?: Record<string, string>,
 ): Promise<{ rows: Record<string, unknown>[]; source: SemanticBackendSource; listNotice: string | null }> {
   if (entity.primaryRequestCode) {
     const primaryEntry = catalogEntries.find(
       (entry) => entry.requestCode === entity.primaryRequestCode,
     );
     const paramsSchema = primaryEntry?.paramsSchema ?? null;
-    const missingRequired = getMissingRequiredParams(paramsSchema);
+    const backendFilters = buildBackendFilterParams(paramsSchema, filters);
+    const missingRequired = getMissingRequiredParams(paramsSchema, backendFilters);
     if (missingRequired.length > 0) {
       if (entity.metaClassName) {
         return fetchMetaClassRows(sessionToken, entity.metaClassName, limit);
@@ -337,11 +410,15 @@ async function fetchEntityRows(
     }
 
     const sendLimit = shouldSendLimitParam(paramsSchema);
+    const requestParams: Record<string, unknown> = {
+      ...backendFilters,
+      ...(sendLimit ? { limit } : {}),
+    };
     try {
       const res = await semanticRunRequest(
         sessionToken,
         entity.primaryRequestCode,
-        sendLimit ? { limit } : {},
+        requestParams,
         "1",
       );
       return { ...res, listNotice: null };
@@ -351,7 +428,16 @@ async function fetchEntityRows(
           const retry = await semanticRunRequest(
             sessionToken,
             entity.primaryRequestCode,
-            {},
+            backendFilters,
+            "1",
+          );
+          return { ...retry, listNotice: null };
+        }
+        if (Object.keys(backendFilters).length > 0 && /unknown param/i.test(err.message)) {
+          const retry = await semanticRunRequest(
+            sessionToken,
+            entity.primaryRequestCode,
+            sendLimit ? { limit } : {},
             "1",
           );
           return { ...retry, listNotice: null };
@@ -376,6 +462,49 @@ async function fetchEntityRows(
   return { rows: [], source: "postgres", listNotice: null };
 }
 
+function rowMatchesColumnFilter(
+  row: Record<string, unknown>,
+  attrCode: string,
+  rawFilterVal: string,
+  attr: SemanticAttributeMeta | undefined,
+): boolean {
+  const filterVal = rawFilterVal.trim();
+  if (!filterVal) return true;
+  const rowVal = attr ? (row[attr.code] ?? row[attr.columnName]) : row[attrCode];
+  if (rowVal === null || rowVal === undefined) return false;
+
+  if (attr?.jsonType === "integer" || attr?.jsonType === "number") {
+    const left = Number(rowVal);
+    const right = Number(filterVal);
+    if (Number.isFinite(left) && Number.isFinite(right)) {
+      return left === right;
+    }
+    return String(rowVal).trim() === filterVal;
+  }
+
+  if (attr?.jsonType === "boolean") {
+    const normalizedFilter = filterVal.toLowerCase();
+    const rowBool = typeof rowVal === "boolean" ? rowVal : String(rowVal).toLowerCase() === "true";
+    if (normalizedFilter === "true" || normalizedFilter === "1") return rowBool === true;
+    if (normalizedFilter === "false" || normalizedFilter === "0") return rowBool === false;
+    return false;
+  }
+
+  const rowStr = String(rowVal).toLowerCase();
+  const filterStr = filterVal.toLowerCase();
+  const ops = attr?.filterableOps ?? [];
+  if (attr?.enumValues && attr.enumValues.length > 0) {
+    return rowStr === filterStr;
+  }
+  if (ops.includes("contains")) {
+    return rowStr.includes(filterStr);
+  }
+  if (ops.includes("starts_with")) {
+    return rowStr.startsWith(filterStr);
+  }
+  return rowStr === filterStr;
+}
+
 function applyListQuery(
   rows: Record<string, unknown>[],
   options: {
@@ -384,14 +513,49 @@ function applyListQuery(
     sortDir?: "asc" | "desc";
     page?: number;
     pageSize?: number;
+    filters?: Record<string, string>;
   },
+  visibleAttributes: readonly SemanticAttributeMeta[] = [],
+  allAttributes: readonly SemanticAttributeMeta[] = [],
 ): { rows: Record<string, unknown>[]; totalCount: number; page: number; pageSize: number } {
-  const search = (options.search ?? "").trim().toLowerCase();
   let filtered = rows;
+
+  const restrictedCodes = new Set<string>();
+  for (const attr of allAttributes) {
+    if (isRestrictedSensitivity(attr.sensitivity)) {
+      restrictedCodes.add(attr.code);
+      restrictedCodes.add(attr.columnName);
+    }
+  }
+
+  const attrByCode = new Map<string, SemanticAttributeMeta>();
+  for (const attr of visibleAttributes) {
+    attrByCode.set(attr.code, attr);
+    attrByCode.set(attr.columnName, attr);
+  }
+
+  if (options.filters) {
+    const activeEntries = Object.entries(options.filters).filter(
+      ([code, val]) => val.trim() !== "" && !restrictedCodes.has(code),
+    );
+    if (activeEntries.length > 0) {
+      filtered = filtered.filter((row) =>
+        activeEntries.every(([code, val]) =>
+          rowMatchesColumnFilter(row, code, val, attrByCode.get(code)),
+        ),
+      );
+    }
+  }
+
+  const search = (options.search ?? "").trim().toLowerCase();
   if (search) {
     const terms = search.split(/\s+/).filter(Boolean);
-    filtered = rows.filter((row) => {
-      const hay = Object.values(row)
+    filtered = filtered.filter((row) => {
+      const valuesToSearch =
+        visibleAttributes.length > 0
+          ? visibleAttributes.map((a) => row[a.code] ?? row[a.columnName])
+          : Object.values(row);
+      const hay = valuesToSearch
         .map((v) => (v == null ? "" : String(v)))
         .join(" ")
         .toLowerCase();
@@ -424,6 +588,49 @@ function applyListQuery(
   };
 }
 
+/**
+ * Resolve a record's real `"Meta"."Objs"."ID"`, verifying against `portalSessionMetaObjGet`
+ * when the entity's primary key attribute uses a domain name (e.g. `study_id`) whose value
+ * is itself a `"Meta"."Objs"."ID"` of `entity.metaClassName` in the active session scope.
+ *
+ * Preserves the `role = 'meta_key'` convention: if an entity explicitly declares a `meta_key`
+ * attribute and its value on this row is null/invalid, returns `null` without fallback.
+ */
+async function resolveVerifiedMetaObjectId(
+  sessionToken: string,
+  record: Record<string, unknown>,
+  recordId: string,
+  attributes: readonly SemanticAttributeMeta[],
+  entity: Pick<SemanticEntityMeta, "metaClassName">,
+): Promise<number | null> {
+  const direct = resolveRecordMetaObjectId(record, attributes, entity);
+  if (direct !== null) {
+    return direct;
+  }
+  if (!entity.metaClassName) {
+    return null;
+  }
+  if (attributes.some((a) => a.role === "meta_key")) {
+    return null;
+  }
+  if (!/^\d+$/.test(recordId.trim())) {
+    return null;
+  }
+  const candidateId = Number.parseInt(recordId.trim(), 10);
+  if (!Number.isInteger(candidateId) || candidateId <= 0) {
+    return null;
+  }
+  try {
+    const obj = await portalSessionMetaObjGet(sessionToken, candidateId);
+    if (obj && obj.className === entity.metaClassName) {
+      return obj.objId;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export async function loadSemanticEntityList(
   sessionToken: string,
   namespace: string,
@@ -434,6 +641,7 @@ export async function loadSemanticEntityList(
     sortDir?: "asc" | "desc";
     page?: number;
     pageSize?: number;
+    filters?: Record<string, string>;
   } = {},
 ): Promise<SemanticEntityListResult> {
   const { entity, catalogEntries } = await resolveEntityOrThrow(sessionToken, namespace, entityCode);
@@ -451,7 +659,7 @@ export async function loadSemanticEntityList(
       methods: [] as SemanticMethodMeta[],
       source: "postgres" as SemanticBackendSource,
     })),
-    fetchEntityRows(sessionToken, entity, catalogEntries),
+    fetchEntityRows(sessionToken, entity, catalogEntries, 200, query.filters),
   ]);
 
   const restrictedCount = allAttributes.filter((a) => isRestrictedSensitivity(a.sensitivity)).length;
@@ -459,7 +667,7 @@ export async function loadSemanticEntityList(
   const sanitizedRows = rowsRes.rows.map((row) =>
     stripRestrictedFieldsFromRecord(row, allAttributes),
   );
-  const paged = applyListQuery(sanitizedRows, query);
+  const paged = applyListQuery(sanitizedRows, query, visibleAttributes, allAttributes);
 
   return {
     entity,
@@ -521,7 +729,13 @@ export async function loadSemanticEntityDetail(
   }
 
   const sanitizedRecord = stripRestrictedFieldsFromRecord(matchedRow, allAttributes);
-  const metaObjectId = resolveRecordMetaObjectId(sanitizedRecord, allAttributes, entity);
+  const metaObjectId = await resolveVerifiedMetaObjectId(
+    sessionToken,
+    sanitizedRecord,
+    recordId,
+    allAttributes,
+    entity,
+  );
   const restrictedCount = allAttributes.filter((a) => isRestrictedSensitivity(a.sensitivity)).length;
   const visibleAttributes = filterVisibleAttributes(allAttributes);
 
@@ -643,7 +857,13 @@ export async function updateSemanticEntityRecordByKey(
     );
   }
 
-  const metaObjectId = resolveRecordMetaObjectId(matchedRow, allAttributes, entity);
+  const metaObjectId = await resolveVerifiedMetaObjectId(
+    sessionToken,
+    matchedRow,
+    recordId,
+    allAttributes,
+    entity,
+  );
   if (metaObjectId === null) {
     throw new PortalMetaValidationError(
       `record ${recordId} in ${namespace}.${entityCode} does not carry a Meta object ID and cannot be updated`,

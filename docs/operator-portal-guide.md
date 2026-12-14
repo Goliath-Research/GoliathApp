@@ -296,3 +296,28 @@ The **Runs** page includes a **Run inspector**: pick a recent run to see its nod
 variables and linked study. From there you can **Cancel run** (queued work is dropped), **Retry** a failed
 node (it is queued again for a worker), or **Link study** by picking an existing study. These actions
 require `platform.model.author` and are recorded in `portal.record_editor_audit`.
+
+## Working with semantic entities: filtering, editing, views, and dashboards
+
+### Filtering and searching entity lists
+
+Every entity list (`/app/entities/<namespace>/<entity>` and `/app/admin/<namespace>/<entity>`) renders typed filter controls automatically from the entity's registered filterable attributes (`role = 'filter'` or non-empty `filterable_ops`), alongside free-text search:
+
+- **Typed column filters:** integer/number inputs, boolean selectors, enum dropdowns, or text inputs are generated from attribute metadata with zero raw JSON. Restricted (G1) and `meta_key` attributes are never exposed as filters.
+- **Linkable URLs:** applying filters, searching, sorting, or changing pages updates the URL query string (`?filter.<attribute>=<value>&search=<term>&sortBy=<attr>&sortDir=asc|desc&page=<n>`). Bookmarking or sharing the URL reproduces the exact filtered view on load. Bare attribute parameters (such as `?parent_id=79`) are also accepted.
+- **Clear filters:** click **Clear filters** whenever a search term or column filter is active to reset the list and URL.
+
+### Editing entity records
+
+On any entity detail page (`/app/entities/<namespace>/<entity>/<id>`), records backed by a writable Meta object in the active scope display an **Edit** button that opens `/app/entities/<namespace>/<entity>/<id>/edit` (and `/app/admin/<namespace>/<entity>/<id>/edit` for platform administration entities):
+
+- **Typed attribute form:** inputs are generated from `portal.semantic_attribute` metadata (text, integer, number, boolean, enum, UTC date-time, and searchable reference pickers — no raw JSON).
+- **Attribute rules:** `key`, `meta_key`, `readOnly`, and `internal` attributes are rendered read-only and omitted from update payloads; `restricted` (G1) attributes are redacted and blocked from plaintext writes; `sensitive` attributes are labeled and subject to backend Meta write permissions.
+- **Inline validation:** client-side type/required errors appear inline next to each invalid field, and backend validation or permission errors (`GS400`/`GS403`) appear inline on save.
+
+### Building saved views and dashboards
+
+- **Saved views (`/app/views/list`):** click **Add view** to create a view on any semantic request in your active catalog (including child-app entity list requests) or any Meta class. Pick columns, filters, sort order, row limit (`1..500`), and visualization type (`table`, `bar`, `line`, `pie`, `kpi`) with typed controls. Click **View** or **Edit** on a saved view to open its live preview; previews validate parameters against the request schema and apply view filters and sorting cleanly.
+- **Operator dashboards (`/app/views/dashboards`):** click **Add dashboard**, enter a title, description, visibility, and optional dashboard-level filters, then add saved views to the 12-column canvas by clicking or dragging views from the **Saved views** palette. Move, resize, or override each widget's chart type without writing JSON, then click **Save dashboard**.
+- **Entity dashboards (`/app/entities/<namespace>/<entity>/dashboard`):** show **Counts by State**, **Live Run Monitor**, **Recent Workflow Runs**, and **Final Results / Analysis** (aggregating related records across the entity's visible records, with clickable links to each related record's detail page).
+
