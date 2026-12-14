@@ -2,8 +2,8 @@ import { resolve } from "node:path";
 
 import { expect, test, type Locator, type TestInfo } from "@playwright/test";
 
-/** Seeded by `scripts/ci/platform_host_e2e_pg_seed.py` via `seed_action_catalog.py`. */
-const E2E_WORKFLOW_ACTION = "validation.plan_iterations";
+/** Seeded by `scripts/ci/platform_host_e2e_pg_seed.py` → `seed_action_catalog.py --use-db`. */
+const E2E_WORKFLOW_ACTION = "workflow.const_string";
 
 async function selectSeededAction(dialog: Locator) {
   const actionSelect = dialog.getByTestId("pi-ref-action_name").locator("select");
