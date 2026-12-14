@@ -19,6 +19,7 @@ const mockSemanticUi = vi.hoisted(() => ({
 const mockExograph = vi.hoisted(() => ({
   semanticListEntities: vi.fn(),
   semanticListAttributes: vi.fn(),
+  semanticListCatalog: vi.fn(),
   semanticTraverseRelation: vi.fn(),
 }));
 
@@ -48,6 +49,7 @@ vi.mock("@/server/portal/semantic-ui", () => ({
 vi.mock("@/server/portal/exograph", () => ({
   semanticListEntities: mockExograph.semanticListEntities,
   semanticListAttributes: mockExograph.semanticListAttributes,
+  semanticListCatalog: mockExograph.semanticListCatalog,
   semanticTraverseRelation: mockExograph.semanticTraverseRelation,
 }));
 
@@ -217,6 +219,22 @@ describe("Entity-bound platform/Dashboard API routes (/api/portal/dashboards/ent
       entities: [{ id: 11, namespace: "acme_ops", code: "work_item" }],
       source: "postgres",
     });
+    mockExograph.semanticListCatalog.mockResolvedValue({
+      entries: [
+        {
+          requestCode: "acme_ops.list_work_items",
+          version: "1",
+          namespace: "acme_ops",
+          entityCode: "work_item",
+          displayName: "Work Items",
+          description: "",
+          maxRows: 500,
+          requiredPermission: null,
+          paramsSchema: null,
+        },
+      ],
+      source: "postgres",
+    });
     mockExograph.semanticListAttributes.mockResolvedValue({
       attributes: [
         {
@@ -263,7 +281,163 @@ describe("Entity-bound platform/Dashboard API routes (/api/portal/dashboards/ent
       { stateValue: "DONE", count: 1 },
     ]);
     expect(body.dashboard.resultsPanel?.rows).toEqual([{ id: 101, label: "Passed" }]);
+    expect(mockExograph.semanticTraverseRelation).toHaveBeenCalledWith(
+      "sess_tok_dash_123",
+      expect.objectContaining({
+        sourceEntity: "acme_ops.work_order",
+        relationCode: "items",
+        targetRequestCode: "acme_ops.list_work_items",
+        sourceAttributeCode: "id",
+        targetAttributeCode: "order_id",
+      }),
+    );
     expect(body.dashboard.canManageTemplates).toBe(false);
+  });
+
+  it("GET /api/portal/dashboards/entity aggregates and deduplicates related rows across multiple entity records", async () => {
+    mockBridge.portalSessionGetEntityDashboardData.mockResolvedValue({
+      entityId: 10,
+      namespace: "acme_ops",
+      entityCode: "work_order",
+      displayName: "Work Order",
+      recentRuns: [],
+      liveRuns: [],
+      templates: [],
+      activeTemplate: {
+        objId: null,
+        templateKey: "default",
+        label: "Work Order Dashboard",
+        description: "",
+        entityNamespace: "acme_ops",
+        entityCode: "work_order",
+        stateAttributeCode: "status",
+        resultsRelationCode: "items",
+        refreshMode: "sse",
+        showCountsByState: true,
+        showRecentRuns: true,
+        showLiveMonitor: true,
+        showResultsPanel: true,
+        maxRows: 25,
+        visibility: "organization",
+      },
+      restrictedCount: 0,
+      generatedAtUtc: "2026-12-14T00:00:00Z",
+    });
+
+    mockSemanticUi.loadSemanticEntityList.mockResolvedValue({
+      entity: {
+        id: 10,
+        namespace: "acme_ops",
+        code: "work_order",
+        displayName: "Work Order",
+        schemaVersion: "1",
+        metaClassName: "acme_ops/WorkOrder",
+      },
+      attributes: [
+        {
+          id: 1,
+          entityId: 10,
+          code: "order_id",
+          columnName: "order_id",
+          jsonType: "integer",
+          role: "key",
+          filterableOps: ["eq"],
+          sensitivity: "none",
+        },
+      ],
+      restrictedCount: 0,
+      relations: [
+        {
+          id: 20,
+          namespace: "acme_ops",
+          sourceEntityId: 10,
+          sourceNamespace: "acme_ops",
+          sourceEntityCode: "work_order",
+          targetEntityId: 11,
+          targetNamespace: "acme_ops",
+          targetEntityCode: "work_item",
+          code: "items",
+          displayName: "Work Items",
+          description: "",
+          inverseCode: null,
+          cardinality: "one_to_many",
+          minCard: 0,
+          maxCard: null,
+          isHierarchical: false,
+          sourceAttributeCode: "order_id",
+          targetAttributeCode: "order_id",
+          navigationRole: "child",
+          allowedTransitions: [],
+          metaLinkId: null,
+        },
+      ],
+      methods: [],
+      rows: [{ order_id: 1 }, { order_id: 2 }],
+      totalCount: 2,
+      page: 1,
+      pageSize: 100,
+      source: "postgres",
+    });
+
+    mockExograph.semanticListEntities.mockResolvedValue({
+      entities: [{ id: 11, namespace: "acme_ops", code: "work_item" }],
+      source: "postgres",
+    });
+    mockExograph.semanticListCatalog.mockResolvedValue({
+      entries: [
+        {
+          requestCode: "acme_ops.list_work_items",
+          version: "1",
+          namespace: "acme_ops",
+          entityCode: "work_item",
+          displayName: "Work Items",
+          description: "",
+          maxRows: 500,
+          requiredPermission: null,
+          paramsSchema: null,
+        },
+      ],
+      source: "postgres",
+    });
+    mockExograph.semanticListAttributes.mockResolvedValue({
+      attributes: [
+        {
+          id: 21,
+          entityId: 11,
+          code: "item_id",
+          columnName: "item_id",
+          jsonType: "integer",
+          role: "key",
+          filterableOps: ["eq"],
+          sensitivity: "none",
+        },
+      ],
+      source: "postgres",
+    });
+    mockExograph.semanticTraverseRelation
+      .mockResolvedValueOnce({
+        rows: [
+          { item_id: 101, order_id: 1 },
+          { item_id: 102, order_id: 1 },
+        ],
+        source: "postgres",
+      })
+      .mockResolvedValueOnce({
+        rows: [
+          { item_id: 102, order_id: 2 },
+          { item_id: 103, order_id: 2 },
+        ],
+        source: "postgres",
+      });
+
+    const res = await dashboardGet(
+      new Request("http://localhost:3400/api/portal/dashboards/entity?namespace=acme_ops&entity=work_order"),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      dashboard: { resultsPanel: { rows: Array<{ item_id: number }> } };
+    };
+    expect(body.dashboard.resultsPanel.rows.map((r) => r.item_id)).toEqual([101, 102, 103]);
   });
 
   it("POST /api/portal/dashboards/entity enforces God Architect governance (403 for operator)", async () => {

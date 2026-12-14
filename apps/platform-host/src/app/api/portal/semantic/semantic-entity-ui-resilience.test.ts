@@ -89,6 +89,7 @@ vi.mock("@/server/session/meta-route", () => ({
 import { PortalMetaValidationError } from "@/server/portal/bridge";
 import UserSemanticEntityPage from "@/app/(operator)/app/(workspace)/entities/[namespace]/[entity]/page";
 import UserSemanticEntityDetailPage from "@/app/(operator)/app/(workspace)/entities/[namespace]/[entity]/[id]/page";
+import UserSemanticEntityEditPage from "@/app/(operator)/app/(workspace)/entities/[namespace]/[entity]/[id]/edit/page";
 import { SemanticEntityDetailWorkspace } from "@/components/SemanticEntityDetailWorkspace";
 import { GET as entityListGet } from "./entities/[namespace]/[entity]/route";
 import { PATCH as entityDetailPatch } from "./entities/[namespace]/[entity]/[id]/route";
@@ -401,5 +402,204 @@ describe("Semantic entity UI resilience and Meta-object-key edit gating", () => 
       9001,
       { name: "Updated Name" },
     );
+  });
+
+  it("verifies domain-named primary keys that are real Meta object IDs, enables /edit route, and updates via PATCH", async () => {
+    seedBaseMocks();
+    const entity = {
+      id: 30,
+      namespace: "acme",
+      code: "project",
+      displayName: "Project",
+      schemaVersion: "1",
+      metaClassName: "acme/Project",
+    };
+    const attrs = [
+      {
+        id: 301,
+        entityId: 30,
+        code: "project_id",
+        columnName: "project_id",
+        jsonType: "integer" as const,
+        role: "key" as const,
+        filterableOps: ["eq"],
+        sensitivity: "none" as const,
+      },
+      {
+        id: 302,
+        entityId: 30,
+        code: "name",
+        columnName: "name",
+        jsonType: "string" as const,
+        role: "list" as const,
+        filterableOps: ["eq", "contains"],
+        sensitivity: "none" as const,
+      },
+    ];
+    mockBridge.portalSessionSemanticEntities.mockResolvedValue([entity]);
+    mockBridge.portalSessionSemanticCatalog.mockResolvedValue([
+      {
+        requestCode: "acme.project.list",
+        version: "1",
+        namespace: "acme",
+        entityCode: "project",
+        displayName: "Project",
+        description: "",
+        maxRows: 500,
+        requiredPermission: "acme.project.read",
+        paramsSchema: { type: "object", properties: {}, additionalProperties: false },
+      },
+    ]);
+    mockBridge.portalSessionSemanticAttributes.mockResolvedValue(attrs);
+    mockBridge.portalSessionRunSemanticRequest.mockResolvedValue([
+      { project_id: 79, name: "Canary Project" },
+    ]);
+    mockBridge.portalSessionMetaObjGet.mockResolvedValue({
+      objId: 79,
+      classId: 500,
+      className: "acme/Project",
+      document: { name: "Canary Project" },
+    });
+
+    const detailEl = await UserSemanticEntityDetailPage({
+      params: Promise.resolve({ namespace: "acme", entity: "project", id: "79" }),
+    });
+    const detailHtml = renderToStaticMarkup(detailEl);
+    expect(detailHtml).toContain("semantic-detail-edit-btn");
+    expect(detailHtml).toContain("/app/entities/acme/project/79/edit");
+
+    const editEl = await UserSemanticEntityEditPage({
+      params: Promise.resolve({ namespace: "acme", entity: "project", id: "79" }),
+    });
+    const editHtml = renderToStaticMarkup(editEl);
+    expect(editHtml).toContain("semantic-entity-edit-form");
+    expect(editHtml).toContain("Canary Project");
+
+    const patchRes = await entityDetailPatch(
+      new Request("http://localhost:3400/api/portal/semantic/entities/acme/project/79", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ document: { name: "Renamed Canary" } }),
+      }),
+      { params: Promise.resolve({ namespace: "acme", entity: "project", id: "79" }) },
+    );
+    expect(patchRes.status).toBe(200);
+    expect(mockBridge.portalSessionMetaObjUpdate).toHaveBeenCalledWith(
+      "sess_resilience_tok",
+      79,
+      { name: "Renamed Canary" },
+    );
+  });
+
+  it("filters entity lists by column filter attributes and narrows search results in API and SSR", async () => {
+    seedBaseMocks();
+    const entity = {
+      id: 40,
+      namespace: "acme",
+      code: "batch_run",
+      displayName: "Batch Run",
+      schemaVersion: "1",
+      metaClassName: "acme/BatchRun",
+    };
+    const attrs = [
+      {
+        id: 401,
+        entityId: 40,
+        code: "run_id",
+        columnName: "run_id",
+        jsonType: "integer" as const,
+        role: "key" as const,
+        filterableOps: ["eq"],
+        sensitivity: "none" as const,
+      },
+      {
+        id: 402,
+        entityId: 40,
+        code: "project_id",
+        columnName: "project_id",
+        jsonType: "integer" as const,
+        role: "filter" as const,
+        filterableOps: ["eq"],
+        sensitivity: "none" as const,
+      },
+      {
+        id: 403,
+        entityId: 40,
+        code: "label",
+        columnName: "label",
+        jsonType: "string" as const,
+        role: "list" as const,
+        filterableOps: ["contains"],
+        sensitivity: "none" as const,
+      },
+    ];
+    mockBridge.portalSessionSemanticEntities.mockResolvedValue([entity]);
+    mockBridge.portalSessionSemanticCatalog.mockResolvedValue([
+      {
+        requestCode: "acme.batch_run.list",
+        version: "1",
+        namespace: "acme",
+        entityCode: "batch_run",
+        displayName: "Batch Run",
+        description: "",
+        maxRows: 500,
+        requiredPermission: "acme.batch_run.read",
+        paramsSchema: {
+          type: "object",
+          properties: {
+            project_id: { anyOf: [{ type: "integer" }, { type: "null" }] },
+          },
+          additionalProperties: false,
+        },
+      },
+    ]);
+    mockBridge.portalSessionSemanticAttributes.mockResolvedValue(attrs);
+    mockBridge.portalSessionRunSemanticRequest.mockResolvedValue([
+      { run_id: 3324, project_id: 79, label: "sample-a" },
+      { run_id: 3325, project_id: 79, label: "sample-b" },
+      { run_id: 4001, project_id: 80, label: "sample-c" },
+    ]);
+
+    // Column filter by project_id=79 narrows rows AND forwards declared param to backend
+    const filterRes = await entityListGet(
+      new Request("http://localhost:3400/api/portal/semantic/entities/acme/batch_run?filter.project_id=79"),
+      { params: Promise.resolve({ namespace: "acme", entity: "batch_run" }) },
+    );
+    expect(filterRes.status).toBe(200);
+    const filterBody = (await filterRes.json()) as {
+      rows: Array<{ run_id: number }>;
+      totalCount: number;
+    };
+    expect(filterBody.totalCount).toBe(2);
+    expect(filterBody.rows.map((r) => r.run_id)).toEqual([3324, 3325]);
+    expect(mockBridge.portalSessionRunSemanticRequest).toHaveBeenCalledWith(
+      "sess_resilience_tok",
+      "acme.batch_run.list",
+      { project_id: 79 },
+      "1",
+    );
+
+    // Search for "3324" narrows to just the matching row
+    const searchRes = await entityListGet(
+      new Request("http://localhost:3400/api/portal/semantic/entities/acme/batch_run?search=3324"),
+      { params: Promise.resolve({ namespace: "acme", entity: "batch_run" }) },
+    );
+    expect(searchRes.status).toBe(200);
+    const searchBody = (await searchRes.json()) as {
+      rows: Array<{ run_id: number }>;
+      totalCount: number;
+    };
+    expect(searchBody.totalCount).toBe(1);
+    expect(searchBody.rows.map((r) => r.run_id)).toEqual([3324]);
+
+    // SSR page reads URL searchParams and renders typed filter controls
+    const ssrEl = await UserSemanticEntityPage({
+      params: Promise.resolve({ namespace: "acme", entity: "batch_run" }),
+      searchParams: Promise.resolve({ "filter.project_id": "79", search: "3324" }),
+    });
+    const ssrHtml = renderToStaticMarkup(ssrEl);
+    expect(ssrHtml).toContain("semantic-filter-project_id");
+    expect(ssrHtml).toContain("3324");
+    expect(ssrHtml).not.toContain("3325");
   });
 });

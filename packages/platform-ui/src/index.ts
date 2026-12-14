@@ -56,6 +56,7 @@ export {
 export {
   PLATFORM_SEMANTIC_NAMESPACES,
   isPlatformSemanticNamespace,
+  isAttributeReadOnly,
   isRestrictedSensitivity,
   filterVisibleAttributes,
   stripRestrictedFieldsFromRecord,

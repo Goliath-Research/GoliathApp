@@ -24,6 +24,7 @@ export type SemanticAttributeMeta = {
   filterableOps: string[];
   sensitivity: SemanticAttributeSensitivity;
   required?: boolean;
+  readOnly?: boolean;
   enumValues?: string[];
   format?: "date-time" | "date" | "time" | null;
   referenceKind?: string | null;
@@ -142,6 +143,18 @@ export function isPlatformSemanticNamespace(namespace: string | null | undefined
 
 export function isRestrictedSensitivity(sensitivity: string | null | undefined): boolean {
   return (sensitivity ?? "").trim().toLowerCase() === "restricted";
+}
+
+/** Determine whether an attribute must be rendered read-only and omitted from form write payloads. */
+export function isAttributeReadOnly(
+  attr: Pick<SemanticAttributeMeta, "role" | "sensitivity" | "readOnly">,
+  mode: "create" | "edit",
+): boolean {
+  if (attr.readOnly) return true;
+  if (attr.role === "meta_key") return true;
+  if (mode === "edit" && attr.role === "key") return true;
+  if (attr.sensitivity === "internal" || isRestrictedSensitivity(attr.sensitivity)) return true;
+  return false;
 }
 
 /** G1 guard: exclude `'restricted'` attributes from UI rendering and forms. */

@@ -76,6 +76,7 @@ export function SemanticEntityDetailWorkspace({
   const [workflowError, setWorkflowError] = useState<string | null>(null);
   const [activeMethod, setActiveMethod] = useState<SemanticMethodMeta | null>(null);
   const dashboardHref = `${basePath}/${encodeURIComponent(entity.namespace)}/${encodeURIComponent(entity.code)}/dashboard`;
+  const editHref = `${listHref}/${encodeURIComponent(recordId)}/edit`;
 
   async function handleStartGuidedWorkflow() {
     setStartingWorkflow(true);
@@ -355,17 +356,13 @@ export function SemanticEntityDetailWorkspace({
             {startingWorkflow ? "Starting workflow…" : "Start guided workflow"}
           </button>
           {canEditRecord ? (
-            <button
-              type="button"
+            <Link
+              href={editHref}
               className="g-host-button g-host-button--primary"
               data-testid="semantic-detail-edit-btn"
-              onClick={() => {
-                setSaveError(null);
-                setEditOpen(true);
-              }}
             >
-              Edit record
-            </button>
+              Edit
+            </Link>
           ) : null}
         </div>
       </header>

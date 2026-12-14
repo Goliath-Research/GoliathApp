@@ -5,6 +5,7 @@ import type { MetaClassListRow } from "@goliath/platform-ui";
 import { MetaClassHierarchyList, RecordDialog, RecordGrid } from "@goliath/platform-ui";
 import {
   DEFAULT_VIEW_DEFINITION,
+  applyViewDefinitionToRows,
   buildSemanticRunParams,
   parseViewDefinition,
   type ColumnFormat,
@@ -23,6 +24,7 @@ type CatalogEntry = {
   displayName: string;
   namespace: string;
   entityCode: string;
+  paramsSchema?: Record<string, unknown> | null;
 };
 
 type SavedViewSummary = {
@@ -114,7 +116,8 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
   const runPreview = useCallback(async () => {
     setStatus(null);
     if (sourceKind === "semantic" && requestCode) {
-      const params = buildSemanticRunParams(definition);
+      const catalogEntry = catalog.find((c) => c.requestCode === requestCode);
+      const params = buildSemanticRunParams(definition, catalogEntry?.paramsSchema);
       const res = await fetch("/api/portal/semantic/run", {
         method: "POST",
         credentials: "same-origin",
@@ -122,12 +125,19 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
         body: JSON.stringify({ requestCode, params }),
       });
       if (!res.ok) {
-        setStatus("Preview failed");
+        let errDetail = "";
+        try {
+          const errBody = (await res.json()) as { error?: string };
+          if (errBody.error) errDetail = `: ${errBody.error}`;
+        } catch {
+          // ignore non-JSON error body
+        }
+        setStatus(`Preview failed${errDetail}`);
         setPreviewRows([]);
         return;
       }
       const body = (await res.json()) as { rows: Record<string, unknown>[] };
-      setPreviewRows(body.rows);
+      setPreviewRows(applyViewDefinitionToRows(body.rows ?? [], definition));
     } else if (sourceKind === "meta" && metaClass) {
       const res = await fetch(`/api/meta/classes/${encodeURIComponent(metaClass)}/objects`, {
         credentials: "same-origin",
@@ -140,10 +150,10 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
       const body = (await res.json()) as {
         objects: Array<{ document: Record<string, unknown> }>;
       };
-      const docs = body.objects.slice(0, definition.limit).map((o) => flattenDocument(o.document));
-      setPreviewRows(docs);
+      const docs = body.objects.map((o) => flattenDocument(o.document));
+      setPreviewRows(applyViewDefinitionToRows(docs, definition));
     }
-  }, [sourceKind, requestCode, metaClass, definition]);
+  }, [catalog, sourceKind, requestCode, metaClass, definition]);
 
   const loadView = useCallback(
     async (viewId: number) => {
@@ -198,11 +208,14 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
   }, [selectedId, loadView]);
 
   useEffect(() => {
+    if (drawer == null) {
+      return;
+    }
     const t = window.setTimeout(() => {
       void runPreview();
     }, 400);
     return () => window.clearTimeout(t);
-  }, [runPreview, definition, sourceKind, requestCode, metaClass]);
+  }, [drawer, runPreview, definition, sourceKind, requestCode, metaClass]);
 
   function markDirty() {
     setDirty(true);
@@ -771,6 +784,11 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
         )}
         <section aria-labelledby="view-live-preview-heading">
           <h3 id="view-live-preview-heading">Live preview</h3>
+          {status && drawer === "view" ? (
+            <p role="alert" className="g-host-error">
+              {status}
+            </p>
+          ) : null}
           <ViewVisualizationPreview definition={definition} rows={previewRows} caption={title || "Preview"} />
         </section>
       </RecordDialog>

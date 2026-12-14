@@ -18,6 +18,10 @@ import {
   type SemanticMethodMeta,
   type SemanticRelationMeta,
 } from "@goliath/platform-ui";
+import {
+  buildSemanticListSearchParams,
+  getFilterableAttributes,
+} from "@/lib/semantic-list-query";
 
 export type SemanticEntityListWorkspaceProps = {
   mode: "admin" | "entities";
@@ -32,6 +36,10 @@ export type SemanticEntityListWorkspaceProps = {
   initialPageSize: number;
   initialSource: "exograph" | "postgres";
   initialListNotice?: string | null;
+  initialSearch?: string;
+  initialSortBy?: string | null;
+  initialSortDir?: "asc" | "desc";
+  initialFilters?: Record<string, string>;
 };
 
 export function SemanticEntityListWorkspace({
@@ -47,9 +55,14 @@ export function SemanticEntityListWorkspace({
   initialPageSize,
   initialSource,
   initialListNotice = null,
+  initialSearch = "",
+  initialSortBy = null,
+  initialSortDir = "asc",
+  initialFilters = {},
 }: SemanticEntityListWorkspaceProps) {
   const router = useRouter();
   const basePath = mode === "admin" ? "/app/admin" : "/app/entities";
+  const listBaseHref = `${basePath}/${encodeURIComponent(entity.namespace)}/${encodeURIComponent(entity.code)}`;
   const entityApiPath = `/api/portal/semantic/entities/${encodeURIComponent(entity.namespace)}/${encodeURIComponent(entity.code)}`;
 
   const [rows, setRows] = useState<Record<string, unknown>[]>(initialRows);
@@ -58,9 +71,10 @@ export function SemanticEntityListWorkspace({
   const [pageSize] = useState(initialPageSize);
   const [source, setSource] = useState(initialSource);
   const [listNotice, setListNotice] = useState<string | null>(initialListNotice);
-  const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState<string | null>(null);
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
+  const [search, setSearch] = useState(initialSearch);
+  const [filters, setFilters] = useState<Record<string, string>>(initialFilters);
+  const [sortBy, setSortBy] = useState<string | null>(initialSortBy);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">(initialSortDir);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -112,31 +126,62 @@ export function SemanticEntityListWorkspace({
       .map((k) => ({ key: k, label: humanizeCode(k) }));
   }, [attributes, rows]);
 
+  const filterableAttributes = useMemo(
+    () => getFilterableAttributes(attributes),
+    [attributes],
+  );
+
+  const hasActiveFilters = useMemo(
+    () =>
+      search.trim() !== "" ||
+      Object.values(filters).some((v) => v.trim() !== ""),
+    [search, filters],
+  );
+
   const loadRows = useCallback(
     async (opts?: {
       nextSearch?: string;
+      nextFilters?: Record<string, string>;
       nextSortBy?: string | null;
       nextSortDir?: "asc" | "desc";
       nextPage?: number;
+      syncUrl?: boolean;
     }) => {
       const qSearch = opts?.nextSearch ?? search;
+      const qFilters = opts?.nextFilters ?? filters;
       const qSortBy = opts?.nextSortBy !== undefined ? opts.nextSortBy : sortBy;
       const qSortDir = opts?.nextSortDir ?? sortDir;
       const qPage = opts?.nextPage ?? page;
 
-      const params = new URLSearchParams();
-      if (qSearch.trim()) params.set("search", qSearch.trim());
-      if (qSortBy) {
-        params.set("sortBy", qSortBy);
-        params.set("sortDir", qSortDir);
+      const apiParams = buildSemanticListSearchParams({
+        search: qSearch,
+        filters: qFilters,
+        sortBy: qSortBy,
+        sortDir: qSortDir,
+        page: qPage,
+        pageSize,
+        includePageSize: true,
+      });
+      if (!apiParams.has("page")) {
+        apiParams.set("page", String(qPage));
       }
-      params.set("page", String(qPage));
-      params.set("pageSize", String(pageSize));
+
+      if (opts?.syncUrl !== false) {
+        const urlParams = buildSemanticListSearchParams({
+          search: qSearch,
+          filters: qFilters,
+          sortBy: qSortBy,
+          sortDir: qSortDir,
+          page: qPage,
+        });
+        const qs = urlParams.toString();
+        router.replace(qs ? `${listBaseHref}?${qs}` : listBaseHref, { scroll: false });
+      }
 
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`${entityApiPath}?${params.toString()}`, {
+        const res = await fetch(`${entityApiPath}?${apiParams.toString()}`, {
           credentials: "same-origin",
         });
         const data = (await res.json()) as {
@@ -161,7 +206,7 @@ export function SemanticEntityListWorkspace({
         setLoading(false);
       }
     },
-    [entityApiPath, page, pageSize, search, sortBy, sortDir],
+    [entityApiPath, filters, listBaseHref, page, pageSize, router, search, sortBy, sortDir],
   );
 
   function handleSort(colKey: string) {
@@ -304,9 +349,10 @@ export function SemanticEntityListWorkspace({
 
       <form
         className="g-semantic-toolbar"
+        data-testid="semantic-list-toolbar"
         onSubmit={(e) => {
           e.preventDefault();
-          void loadRows({ nextSearch: search, nextPage: 1 });
+          void loadRows({ nextSearch: search, nextFilters: filters, nextPage: 1 });
         }}
       >
         <input
@@ -317,14 +363,97 @@ export function SemanticEntityListWorkspace({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {filterableAttributes.map((attr) => {
+          const label = attr.displayName ?? humanizeCode(attr.code);
+          const val = filters[attr.code] ?? "";
+          if (attr.enumValues && attr.enumValues.length > 0) {
+            return (
+              <label key={attr.code} className="g-semantic-filter-field">
+                <span>{label}</span>
+                <select
+                  className="g-host-input"
+                  aria-label={`Filter by ${label}`}
+                  data-testid={`semantic-filter-${attr.code}`}
+                  value={val}
+                  onChange={(e) => {
+                    const nextFilters = { ...filters, [attr.code]: e.target.value };
+                    setFilters(nextFilters);
+                    void loadRows({ nextFilters, nextPage: 1 });
+                  }}
+                >
+                  <option value="">All</option>
+                  {attr.enumValues.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          }
+          if (attr.jsonType === "boolean") {
+            return (
+              <label key={attr.code} className="g-semantic-filter-field">
+                <span>{label}</span>
+                <select
+                  className="g-host-input"
+                  aria-label={`Filter by ${label}`}
+                  data-testid={`semantic-filter-${attr.code}`}
+                  value={val}
+                  onChange={(e) => {
+                    const nextFilters = { ...filters, [attr.code]: e.target.value };
+                    setFilters(nextFilters);
+                    void loadRows({ nextFilters, nextPage: 1 });
+                  }}
+                >
+                  <option value="">All</option>
+                  <option value="true">True</option>
+                  <option value="false">False</option>
+                </select>
+              </label>
+            );
+          }
+          return (
+            <label key={attr.code} className="g-semantic-filter-field">
+              <span>{label}</span>
+              <input
+                type={attr.jsonType === "integer" || attr.jsonType === "number" ? "number" : "text"}
+                step={attr.jsonType === "integer" ? "1" : attr.jsonType === "number" ? "any" : undefined}
+                className="g-host-input"
+                aria-label={`Filter by ${label}`}
+                data-testid={`semantic-filter-${attr.code}`}
+                placeholder={label}
+                value={val}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, [attr.code]: e.target.value }))
+                }
+              />
+            </label>
+          );
+        })}
         <button type="submit" className="g-host-button" disabled={loading}>
-          {loading ? "Loading…" : "Search"}
+          {loading ? "Loading…" : "Apply"}
         </button>
+        {hasActiveFilters ? (
+          <button
+            type="button"
+            className="g-host-button"
+            data-testid="semantic-list-clear-filters"
+            disabled={loading}
+            onClick={() => {
+              setSearch("");
+              setFilters({});
+              void loadRows({ nextSearch: "", nextFilters: {}, nextPage: 1 });
+            }}
+          >
+            Clear filters
+          </button>
+        ) : null}
         <button
           type="button"
           className="g-host-button"
           disabled={loading}
-          onClick={() => void loadRows()}
+          onClick={() => void loadRows({ syncUrl: false })}
         >
           Refresh
         </button>

@@ -6,6 +6,7 @@ import {
   dateTimeInputFromUtcIso,
   filterVisibleAttributes,
   humanizeCode,
+  isAttributeReadOnly,
   isRestrictedSensitivity,
   isUtcTimestampField,
   utcIsoFromDateTimeInput,
@@ -88,28 +89,39 @@ export function SemanticAttributeForm({
     initialFormStrings(visibleAttributes, initialValues),
   );
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     setValues(initialFormStrings(visibleAttributes, initialValues));
     setValidationError(null);
+    setFieldErrors({});
   }, [visibleAttributes, initialValues]);
 
   function handleFieldChange(code: string, next: string | boolean) {
     setValues((prev) => ({ ...prev, [code]: next }));
+    setFieldErrors((prev) => {
+      if (!prev[code]) return prev;
+      const copy = { ...prev };
+      delete copy[code];
+      return copy;
+    });
   }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setValidationError(null);
+    setFieldErrors({});
 
     const payload: Record<string, unknown> = {};
+    const nextFieldErrors: Record<string, string> = {};
     for (const attr of visibleAttributes) {
-      if ((mode === "edit" && attr.role === "key") || attr.role === "meta_key") {
-        // Key and Meta object key attributes are immutable / system-assigned.
+      if (isAttributeReadOnly(attr, mode)) {
+        // Key (on edit), Meta object key, internal, and read-only attributes are immutable.
         continue;
       }
       const raw = values[attr.code];
       const isRequired = Boolean(attr.required);
+      const label = attr.displayName ?? humanizeCode(attr.code);
 
       if (attr.jsonType === "boolean") {
         payload[attr.code] = Boolean(raw);
@@ -119,8 +131,7 @@ export function SemanticAttributeForm({
       const str = typeof raw === "string" ? raw.trim() : "";
       if (str === "") {
         if (isRequired) {
-          setValidationError(`${attr.displayName ?? humanizeCode(attr.code)} is required.`);
-          return;
+          nextFieldErrors[attr.code] = `${label} is required.`;
         }
         continue;
       }
@@ -128,22 +139,22 @@ export function SemanticAttributeForm({
       if (attr.jsonType === "integer") {
         const parsed = Number.parseInt(str, 10);
         if (!Number.isInteger(parsed) || String(parsed) !== str.replace(/^\+/, "")) {
-          setValidationError(`${attr.displayName ?? humanizeCode(attr.code)} must be an integer.`);
-          return;
+          nextFieldErrors[attr.code] = `${label} must be an integer.`;
+          continue;
         }
         payload[attr.code] = parsed;
       } else if (attr.jsonType === "number") {
         const parsed = Number(str);
         if (!Number.isFinite(parsed)) {
-          setValidationError(`${attr.displayName ?? humanizeCode(attr.code)} must be a valid number.`);
-          return;
+          nextFieldErrors[attr.code] = `${label} must be a valid number.`;
+          continue;
         }
         payload[attr.code] = parsed;
       } else if (isUtcTimestampField(attr.code, attr.format)) {
         const iso = utcIsoFromDateTimeInput(str);
         if (!iso) {
-          setValidationError(`${attr.displayName ?? humanizeCode(attr.code)} must be a valid UTC date/time.`);
-          return;
+          nextFieldErrors[attr.code] = `${label} must be a valid UTC date/time.`;
+          continue;
         }
         payload[attr.code] = iso;
       } else {
@@ -151,14 +162,27 @@ export function SemanticAttributeForm({
       }
     }
 
+    const errorMessages = Object.values(nextFieldErrors);
+    if (errorMessages.length > 0) {
+      setFieldErrors(nextFieldErrors);
+      setValidationError(errorMessages[0] ?? "Please fix the highlighted fields.");
+      return;
+    }
+
     await onSubmit(payload);
   }
+
+  const editableAttributeCount = useMemo(
+    () => visibleAttributes.filter((attr) => !isAttributeReadOnly(attr, mode)).length,
+    [visibleAttributes, mode],
+  );
 
   return (
     <form
       className="g-semantic-form"
       data-testid={testId}
       aria-label={`${mode === "create" ? "Create" : "Edit"} ${entityLabel}`}
+      noValidate
       onSubmit={(e) => void handleSubmit(e)}
     >
       {restrictedCount > 0 ? (
@@ -175,11 +199,12 @@ export function SemanticAttributeForm({
           {visibleAttributes.map((attr) => {
             const fieldId = `${formId}-${attr.code}`;
             const label = attr.displayName ?? humanizeCode(attr.code);
-            const isKeyOnEdit = (mode === "edit" && attr.role === "key") || attr.role === "meta_key";
+            const isReadOnly = isAttributeReadOnly(attr, mode);
             const rel = relationBySourceAttr.get(attr.code);
             const refKind = attr.referenceKind ?? (rel ? `semantic:${rel.targetNamespace}.${rel.targetEntityCode}` : null);
-            const isRequired = Boolean(attr.required);
+            const isRequired = Boolean(attr.required) && !isReadOnly;
             const fieldValue = values[attr.code];
+            const fieldError = fieldErrors[attr.code] ?? null;
 
             return (
               <div
@@ -190,7 +215,18 @@ export function SemanticAttributeForm({
                 <label htmlFor={fieldId} className="g-semantic-form__label">
                   <span>{label}</span>
                   {isRequired ? <span className="g-semantic-form__req" aria-hidden="true">*</span> : null}
-                  {attr.sensitivity !== "none" ? (
+                  {isReadOnly ? (
+                    <span className="g-semantic-badge">
+                      {attr.role === "meta_key"
+                        ? "meta key"
+                        : attr.role === "key"
+                          ? "key"
+                          : attr.sensitivity === "internal"
+                            ? "internal"
+                            : "read-only"}
+                    </span>
+                  ) : null}
+                  {attr.sensitivity !== "none" && attr.sensitivity !== "internal" ? (
                     <span className="g-semantic-badge g-semantic-badge--sensitivity">
                       {attr.sensitivity}
                     </span>
@@ -205,7 +241,8 @@ export function SemanticAttributeForm({
                     id={fieldId}
                     type="checkbox"
                     checked={Boolean(fieldValue)}
-                    disabled={submitting || isKeyOnEdit}
+                    disabled={submitting || isReadOnly}
+                    aria-invalid={fieldError ? "true" : undefined}
                     onChange={(e) => handleFieldChange(attr.code, e.target.checked)}
                   />
                 ) : attr.enumValues && attr.enumValues.length > 0 ? (
@@ -213,8 +250,9 @@ export function SemanticAttributeForm({
                     id={fieldId}
                     className="g-host-input"
                     value={typeof fieldValue === "string" ? fieldValue : ""}
-                    disabled={submitting || isKeyOnEdit}
+                    disabled={submitting || isReadOnly}
                     required={isRequired}
+                    aria-invalid={fieldError ? "true" : undefined}
                     onChange={(e) => handleFieldChange(attr.code, e.target.value)}
                   >
                     <option value="">{isRequired ? "— select —" : "— none —"}</option>
@@ -229,7 +267,7 @@ export function SemanticAttributeForm({
                     fieldName={attr.code}
                     kind={refKind}
                     value={typeof fieldValue === "string" ? fieldValue : ""}
-                    disabled={submitting || isKeyOnEdit}
+                    disabled={submitting || isReadOnly}
                     optional={!isRequired}
                     onChange={(next) => handleFieldChange(attr.code, next)}
                   />
@@ -239,8 +277,9 @@ export function SemanticAttributeForm({
                     type="datetime-local"
                     className="g-host-input"
                     value={typeof fieldValue === "string" ? fieldValue : ""}
-                    disabled={submitting || isKeyOnEdit}
+                    disabled={submitting || isReadOnly}
                     required={isRequired}
+                    aria-invalid={fieldError ? "true" : undefined}
                     onChange={(e) => handleFieldChange(attr.code, e.target.value)}
                   />
                 ) : attr.jsonType === "integer" || attr.jsonType === "number" ? (
@@ -250,8 +289,9 @@ export function SemanticAttributeForm({
                     step={attr.jsonType === "integer" ? "1" : "any"}
                     className="g-host-input"
                     value={typeof fieldValue === "string" ? fieldValue : ""}
-                    disabled={submitting || isKeyOnEdit}
+                    disabled={submitting || isReadOnly}
                     required={isRequired}
+                    aria-invalid={fieldError ? "true" : undefined}
                     onChange={(e) => handleFieldChange(attr.code, e.target.value)}
                   />
                 ) : (
@@ -260,11 +300,22 @@ export function SemanticAttributeForm({
                     type="text"
                     className="g-host-input"
                     value={typeof fieldValue === "string" ? fieldValue : ""}
-                    disabled={submitting || isKeyOnEdit}
+                    disabled={submitting || isReadOnly}
                     required={isRequired}
+                    aria-invalid={fieldError ? "true" : undefined}
                     onChange={(e) => handleFieldChange(attr.code, e.target.value)}
                   />
                 )}
+
+                {fieldError ? (
+                  <span
+                    role="alert"
+                    className="g-host-error"
+                    data-testid={`${testId}-error-${attr.code}`}
+                  >
+                    {fieldError}
+                  </span>
+                ) : null}
 
                 {attr.description ? (
                   <span className="g-semantic-form__help">{attr.description}</span>
@@ -275,7 +326,7 @@ export function SemanticAttributeForm({
         </div>
       )}
 
-      {validationError ? (
+      {validationError && Object.keys(fieldErrors).length === 0 ? (
         <p role="alert" className="g-host-error">
           {validationError}
         </p>
@@ -290,7 +341,7 @@ export function SemanticAttributeForm({
         <button
           type="submit"
           className="g-host-button g-host-button--primary"
-          disabled={submitting || visibleAttributes.length === 0}
+          disabled={submitting || editableAttributeCount === 0}
         >
           {submitting ? "Saving…" : (submitLabel ?? (mode === "create" ? `Create ${entityLabel}` : "Save changes"))}
         </button>

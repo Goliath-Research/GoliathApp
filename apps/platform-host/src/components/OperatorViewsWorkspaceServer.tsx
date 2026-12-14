@@ -3,7 +3,7 @@ import { SESSION_COOKIE_NAME } from "@/server/session/cookies";
 import {
   portalSessionListOperatorViews,
   portalSessionMetaListClasses,
-  portalSessionPlatformQuery,
+  portalSessionSemanticCatalog,
 } from "@/server/portal/bridge";
 import { OperatorViewEditor } from "@/components/OperatorViewEditor";
 
@@ -14,21 +14,18 @@ export async function OperatorViewsWorkspaceServer({ runViewId }: { runViewId?: 
 
   const [views, catalogRows, classes] = await Promise.all([
     portalSessionListOperatorViews(token),
-    portalSessionPlatformQuery(
-      token,
-      `SELECT request_code, display_name, namespace, entity_code
-       FROM portal.sp_list_semantic_catalog($1)`,
-    ),
+    portalSessionSemanticCatalog(token),
     portalSessionMetaListClasses(token),
   ]);
 
   return (
     <OperatorViewEditor
       catalog={catalogRows.map((row) => ({
-        requestCode: String(row.request_code),
-        displayName: String(row.display_name),
-        namespace: String(row.namespace),
-        entityCode: String(row.entity_code),
+        requestCode: row.requestCode,
+        displayName: row.displayName,
+        namespace: row.namespace,
+        entityCode: row.entityCode,
+        paramsSchema: row.paramsSchema,
       }))}
       metaClasses={classes}
       initialViews={views.map((v) => ({

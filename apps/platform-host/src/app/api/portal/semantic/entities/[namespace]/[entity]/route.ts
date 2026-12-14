@@ -8,6 +8,7 @@ import {
   loadSemanticEntityList,
   saveSemanticEntityRecord,
 } from "@/server/portal/semantic-ui";
+import { parseSemanticListSearchParams } from "@/lib/semantic-list-query";
 import { jsonError, mapPortalError } from "@/server/http/errors";
 import { readSessionTokenOrThrow, withSessionCookie } from "@/server/session/meta-route";
 
@@ -28,26 +29,13 @@ export async function GET(
     const token = await readSessionTokenOrThrow();
     const { namespace, entity } = await context.params;
     const url = new URL(request.url);
-    const search = url.searchParams.get("search") ?? undefined;
-    const sortBy = url.searchParams.get("sortBy") ?? undefined;
-    const sortDirRaw = url.searchParams.get("sortDir");
-    const sortDir = sortDirRaw === "desc" ? "desc" : sortDirRaw === "asc" ? "asc" : undefined;
-    const pageRaw = url.searchParams.get("page");
-    const pageSizeRaw = url.searchParams.get("pageSize");
-    const page = pageRaw ? Number.parseInt(pageRaw, 10) : undefined;
-    const pageSize = pageSizeRaw ? Number.parseInt(pageSizeRaw, 10) : undefined;
+    const parsedQuery = parseSemanticListSearchParams(url.searchParams);
 
     const data = await loadSemanticEntityList(
       token,
       decodeURIComponent(namespace),
       decodeURIComponent(entity),
-      {
-        search,
-        sortBy,
-        sortDir,
-        page: Number.isFinite(page) ? page : undefined,
-        pageSize: Number.isFinite(pageSize) ? pageSize : undefined,
-      },
+      parsedQuery,
     );
     return withSessionCookie(NextResponse.json(data), token);
   } catch (err) {
