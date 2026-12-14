@@ -65,9 +65,13 @@ export function createMetaTreeDescriptor(
       }
       return (body.rows ?? []).map((r) => mapRow(r, treeClassName));
     },
-    allowedChildren(parent) {
+    async allowedChildren(parent) {
       const parentObjId = parent ? Number(parent.key) : null;
-      return fetchChildTypes(treeClassName, parentObjId);
+      const types = await fetchChildTypes(treeClassName, parentObjId);
+      if (types.length === 0) {
+        return [{ typeKey: treeClassName, label: treeClassName }];
+      }
+      return types;
     },
     async paramSchema(node, childTypeKey) {
       const typeKey = childTypeKey ?? node?.typeKey ?? treeClassName;
