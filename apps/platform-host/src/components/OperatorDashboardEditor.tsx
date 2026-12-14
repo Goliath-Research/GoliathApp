@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RecordDialog, RecordGrid } from "@goliath/platform-ui";
 import {
-  applyViewFilters,
+  applyViewDefinitionToRows,
   buildSemanticRunParams,
   DEFAULT_VIEW_DEFINITION,
   mergeVizOverride,
@@ -142,11 +142,12 @@ export function OperatorDashboardEditor({
         w.vizOverrideJson as Partial<ViewVisualization>,
       );
       let rows: Record<string, unknown>[] = [];
+      const mergedDefinition = {
+        ...definition,
+        filters: [...definition.filters, ...filters],
+      };
       if (w.semanticRequestCode) {
-        const params = buildSemanticRunParams({
-          ...definition,
-          filters: [...definition.filters, ...filters],
-        });
+        const params = buildSemanticRunParams(mergedDefinition);
         const res = await fetch("/api/portal/semantic/run", {
           method: "POST",
           credentials: "same-origin",
@@ -158,7 +159,7 @@ export function OperatorDashboardEditor({
         });
         if (res.ok) {
           const body = (await res.json()) as { rows: Record<string, unknown>[] };
-          rows = body.rows;
+          rows = applyViewDefinitionToRows(body.rows ?? [], mergedDefinition);
         }
       } else if (w.metaClassName) {
         const res = await fetch(`/api/meta/classes/${encodeURIComponent(w.metaClassName)}/objects`, {
@@ -168,9 +169,8 @@ export function OperatorDashboardEditor({
           const body = (await res.json()) as {
             objects: Array<{ document: Record<string, unknown> }>;
           };
-          const mergedFilters = [...definition.filters, ...filters];
           const flattened = body.objects.map((o) => flattenMetaDocument(o.document));
-          rows = applyViewFilters(flattened, mergedFilters).slice(0, definition.limit);
+          rows = applyViewDefinitionToRows(flattened, mergedDefinition);
         }
       }
       next.push({ widget: w, rows, definition: { ...definition, visualization: viz }, viz });
@@ -228,6 +228,22 @@ export function OperatorDashboardEditor({
       vizOverrideJson: {},
     };
     setWidgets((prev) => [...prev, w]);
+  }
+
+  function nextOpenGridPosition(): { x: number; y: number } {
+    for (let y = 0; y < maxRow + 4; y++) {
+      for (let x = 0; x <= GRID_COLS - 4; x += 4) {
+        const occupied =
+          widgetAt(x, y) ||
+          widgetAt(x + 1, y) ||
+          widgetAt(x + 2, y) ||
+          widgetAt(x + 3, y);
+        if (!occupied) {
+          return { x, y };
+        }
+      }
+    }
+    return { x: 0, y: maxRow };
   }
 
   function onGridDrop(x: number, y: number) {
@@ -474,21 +490,29 @@ export function OperatorDashboardEditor({
 
           {!viewMode ? (
             <aside aria-labelledby="widget-palette-heading" className="g-portal-dashboard-editor__palette">
-              <h4 id="widget-palette-heading">Saved views (drag onto grid)</h4>
+              <h4 id="widget-palette-heading">Saved views (click or drag onto grid)</h4>
               <ul className="g-operator-nav">
-                {views.map((v) => (
-                  <li key={v.viewId}>
-                    <button
-                      type="button"
-                      className="g-host-button g-portal-dashboard-editor__drag-source"
-                      draggable
-                      onDragStart={() => setDragViewId(v.viewId)}
-                      onDragEnd={() => setDragViewId(null)}
-                    >
-                      {v.title}
-                    </button>
-                  </li>
-                ))}
+                {views.map((v) => {
+                  const alreadyAdded = widgets.some((w) => w.viewId === v.viewId);
+                  return (
+                    <li key={v.viewId}>
+                      <button
+                        type="button"
+                        className="g-host-button g-portal-dashboard-editor__drag-source"
+                        draggable={!alreadyAdded}
+                        disabled={alreadyAdded}
+                        onDragStart={() => setDragViewId(v.viewId)}
+                        onDragEnd={() => setDragViewId(null)}
+                        onClick={() => {
+                          const pos = nextOpenGridPosition();
+                          void addWidgetFromView(v.viewId, pos.x, pos.y);
+                        }}
+                      >
+                        {alreadyAdded ? `${v.title} (added)` : `+ ${v.title}`}
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </aside>
           ) : null}
