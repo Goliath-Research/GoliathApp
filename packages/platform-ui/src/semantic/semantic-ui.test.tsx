@@ -431,4 +431,104 @@ describe("SemanticRelationPanels", () => {
     expect(screen.getByTestId("semantic-rel-link-dialog")).toBeInTheDocument();
     expect(container.querySelectorAll("textarea")).toHaveLength(0);
   });
+
+  it("honors readOnly, key, meta_key, internal, and sensitive attributes and shows inline per-field validation errors", async () => {
+    const onSubmit = vi.fn(async () => {});
+    const attrs: SemanticAttributeMeta[] = [
+      {
+        id: 1,
+        entityId: 20,
+        code: "record_id",
+        columnName: "record_id",
+        jsonType: "integer",
+        role: "key",
+        filterableOps: ["eq"],
+        sensitivity: "none",
+      },
+      {
+        id: 2,
+        entityId: 20,
+        code: "meta_object_id",
+        columnName: "meta_object_id",
+        jsonType: "integer",
+        role: "meta_key",
+        filterableOps: [],
+        sensitivity: "none",
+      },
+      {
+        id: 3,
+        entityId: 20,
+        code: "internal_row_id",
+        columnName: "internal_row_id",
+        jsonType: "integer",
+        role: "detail",
+        filterableOps: [],
+        sensitivity: "internal",
+      },
+      {
+        id: 4,
+        entityId: 20,
+        code: "computed_tag",
+        columnName: "computed_tag",
+        jsonType: "string",
+        role: "detail",
+        filterableOps: [],
+        sensitivity: "none",
+        readOnly: true,
+      },
+      {
+        id: 5,
+        entityId: 20,
+        code: "contact_email",
+        columnName: "contact_email",
+        jsonType: "string",
+        role: "detail",
+        filterableOps: [],
+        sensitivity: "sensitive",
+        required: true,
+      },
+    ];
+
+    render(
+      <ReferenceResolverProvider resolver={mockResolver}>
+        <SemanticAttributeForm
+          entityLabel="Record"
+          attributes={attrs}
+          initialValues={{
+            record_id: 79,
+            meta_object_id: 79,
+            internal_row_id: 2,
+            computed_tag: "auto",
+            contact_email: "",
+          }}
+          mode="edit"
+          onSubmit={onSubmit}
+        />
+      </ReferenceResolverProvider>,
+    );
+
+    expect(screen.getByLabelText(/Record Id/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Meta Object Id/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Internal Row Id/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Computed Tag/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Contact Email/i)).not.toBeDisabled();
+
+    // Submitting with empty required field shows inline per-field error
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId("semantic-attribute-form-error-contact_email")).toHaveTextContent(
+        "Contact Email is required.",
+      );
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // Filling the editable sensitive field submits ONLY the editable field
+    fireEvent.change(screen.getByLabelText(/Contact Email/i), {
+      target: { value: "ops@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save changes/i }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith({ contact_email: "ops@example.com" });
+    });
+  });
 });
