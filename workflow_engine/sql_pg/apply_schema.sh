@@ -135,6 +135,7 @@ SCRIPTS=(
   meta_model_semantic.sql
   portal_session_semantic_editors_api.sql
   portal_session_meta_tree_api.sql
+  portal_session_meta_tree_child_types.sql
   portal_session_meta_editors_api.sql
   platform_action_methods_seed.sql
   portal_session_admin_config_editors_api.sql

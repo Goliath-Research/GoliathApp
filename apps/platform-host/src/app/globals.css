@@ -1107,6 +1107,60 @@
 .g-record-tree__move { display: flex; gap: 0.5rem; align-items: center; margin: 0.25rem 0 0.5rem 1.5rem; }
 .g-record-tree__root-drop { margin-top: 0.5rem; padding: 0.75rem; border: 2px dashed var(--g-host-border); border-radius: 6px; text-align: center; }
 
+/* Generic tree editor context menu (packages/platform-ui TreeEditor). */
+.g-tree-editor__view-toggle { display: inline-flex; gap: 0.25rem; margin-right: 0.5rem; }
+.g-tree-editor__view-toggle .g-host-button.is-active { font-weight: 600; }
+.g-tree-row-menu,
+.g-tree-row-add {
+  all: unset;
+  cursor: pointer;
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  text-align: center;
+  border-radius: 4px;
+  line-height: 1.75rem;
+}
+.g-tree-row-menu:hover,
+.g-tree-row-add:hover { background: var(--g-hover, rgba(80, 120, 220, 0.12)); }
+.g-tree-menu {
+  min-width: 11rem;
+  padding: 0.35rem 0;
+  border: 1px solid var(--g-host-border);
+  border-radius: 6px;
+  background: var(--g-host-bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+}
+.g-tree-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.45rem 0.75rem;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.g-tree-menu__item:hover:not(:disabled) { background: var(--g-hover, rgba(80, 120, 220, 0.08)); }
+.g-tree-menu__item:disabled { opacity: 0.45; cursor: not-allowed; }
+.g-tree-menu__submenu-wrap { position: relative; }
+.g-tree-menu__submenu {
+  position: absolute;
+  left: 100%;
+  top: 0;
+  min-width: 12rem;
+  margin-left: 0.15rem;
+  padding: 0.35rem 0;
+  border: 1px solid var(--g-host-border);
+  border-radius: 6px;
+  background: var(--g-host-bg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+}
+.g-tree-menu__hint { font-size: 0.75rem; opacity: 0.65; }
+.g-tree-diagram { height: min(70vh, 640px); margin: 0.75rem 0; border: 1px solid var(--g-host-border); border-radius: 6px; }
+
 .g-graph-toolbar {
   display: flex;
   flex-wrap: wrap;

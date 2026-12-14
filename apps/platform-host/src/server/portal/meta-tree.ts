@@ -13,6 +13,8 @@ export type MetaTreeRow = {
 
 export type MetaTreeClassRow = { className: string; linkId: number; linkName: string; declaredOn: string };
 
+export type MetaTreeChildTypeRow = { className: string; linkName: string };
+
 export async function listMetaTreeClasses(token: string): Promise<MetaTreeClassRow[]> {
   const rows = await portalSessionCall(token, "SELECT * FROM portal.sp_session_meta_tree_classes($1)");
   return rows.map((r) => ({
@@ -59,6 +61,22 @@ export async function deleteMetaTreeNode(token: string, className: string, objId
 }
 
 /** Whether a class is tree-shaped; false when the caller cannot see the tree catalog. */
+export async function listMetaTreeChildTypes(
+  token: string,
+  className: string,
+  parentObjId: number | null,
+): Promise<MetaTreeChildTypeRow[]> {
+  const rows = await portalSessionCall(
+    token,
+    "SELECT * FROM portal.sp_session_meta_tree_child_types($1, $2, $3::int)",
+    [className, parentObjId],
+  );
+  return rows.map((r) => ({
+    className: String(r.class_name),
+    linkName: String(r.link_name ?? ""),
+  }));
+}
+
 export async function isMetaTreeClass(token: string, className: string): Promise<boolean> {
   try {
     return (await listMetaTreeClasses(token)).some((c) => c.className === className);

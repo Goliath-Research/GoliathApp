@@ -55,6 +55,7 @@ nav:
   - Pipeline profiles: pipeline-profiles.md
   - Schema apply: schema-apply.md
   - Portal nav (Meta Tree): nav-tree-meta.md
+  - Generic tree editor: generic-tree-editor.md
   - Deploy NavTree Meta bridge: deploy-nav-tree-migration.md
   - Meta model (design): meta-model.md
   - Meta catalogs: meta-catalogs.md

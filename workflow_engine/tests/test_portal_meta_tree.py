@@ -44,6 +44,21 @@ def _tree(env: dict[str, str], token: str, name: str) -> dict[str, tuple[str, in
     return out
 
 
+def test_child_types_from_hierarchical_link(editor_env: dict[str, str], author_token: str) -> None:
+    env, tok = editor_env, _lit(author_token)
+    name, (a, *_rest) = _tree_class(env, author_token)
+    rows = _psql(
+        f"SELECT class_name, link_name FROM portal.sp_session_meta_tree_child_types({tok}, {_lit(name)}, {a})",
+        env,
+    )
+    assert any(line.split("|", 1)[0] == name for line in rows.splitlines() if line)
+    root_rows = _psql(
+        f"SELECT class_name, link_name FROM portal.sp_session_meta_tree_child_types({tok}, {_lit(name)}, NULL)",
+        env,
+    )
+    assert any(line.split("|", 1)[0] == name for line in root_rows.splitlines() if line)
+
+
 def test_tree_functions_executable_by_portal(editor_env: dict[str, str]) -> None:
     missing = _psql(
         """
