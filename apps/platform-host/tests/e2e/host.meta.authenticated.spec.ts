@@ -168,7 +168,8 @@ test.describe("authenticated meta (CI postgres)", () => {
 
     await page.goto("/app/meta?class=portal%2FNavNode");
     await expect(page.getByTestId(`meta-tree-node-${objId}`)).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("button", { name: `Edit ${pick}`, exact: true }).click();
+    await page.getByTestId(`meta-tree-menu-${objId}`).click();
+    await page.getByTestId("meta-tree-context-menu-edit").click();
     const caption = page.getByTestId("pi-row-Caption").locator("input");
     await expect(caption).toHaveValue(pick, { timeout: 15_000 });
     await caption.fill(`${pick}Edited`);

@@ -55,7 +55,7 @@ test.describe("generic tree editor (CI postgres)", () => {
     await expect(dialog).toBeVisible();
     const caption = `E2E nav ${Date.now()}`;
     await dialog.getByLabel(/Caption/i).fill(caption);
-    await dialog.getByRole("button", { name: "Create" }).click();
+    await dialog.getByRole("button", { name: "Create instance" }).click();
     await expect(dialog).not.toBeVisible({ timeout: 20_000 });
     await expect(page.getByText(caption)).toBeVisible({ timeout: 15_000 });
 

@@ -173,6 +173,11 @@ export function MetaInstanceWorkbench({
           registry={registry}
           catalogResolver={catalogResolver}
           testId="meta-tree"
+          dialogTestId="meta-instance-dialog"
+          statusTestId="meta-workbench-status"
+          createSubmitLabel="Create instance"
+          editSubmitLabel="Save changes"
+          formatUpdateStatus={(node) => `Updated object #${node.key}.`}
         />
       ) : (
         <RecordGrid

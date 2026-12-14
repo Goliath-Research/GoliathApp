@@ -15,6 +15,11 @@ export type TreeEditorProps<N extends TreeEditorNode = TreeEditorNode> = {
   registry?: HierarchyPresentationRegistry;
   catalogResolver?: MetaCatalogResolver;
   testId?: string;
+  dialogTestId?: string;
+  statusTestId?: string;
+  createSubmitLabel?: string;
+  editSubmitLabel?: string;
+  formatUpdateStatus?: (node: N) => string;
 };
 
 
@@ -27,6 +32,11 @@ export function TreeEditor<N extends TreeEditorNode>({
   registry,
   catalogResolver,
   testId = "tree-editor",
+  dialogTestId,
+  statusTestId,
+  createSubmitLabel = "Create",
+  editSubmitLabel = "Save changes",
+  formatUpdateStatus,
 }: TreeEditorProps<N>) {
   const noun = descriptor.noun ?? "node";
   const [nodes, setNodes] = useState<N[]>([]);
@@ -110,6 +120,20 @@ export function TreeEditor<N extends TreeEditorNode>({
       setDialog({ kind: "create", parent, childType, position });
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed to load form");
+    }
+  };
+
+  const startRootAdd = async () => {
+    try {
+      const types = await descriptor.allowedChildren(null);
+      if (types.length === 1) {
+        void openCreate(null, types[0]!, null);
+        return;
+      }
+      setMenuChildTypes(types);
+      setMenu({ node: null, x: 240, y: 160 });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "failed to load child types");
     }
   };
 
@@ -376,6 +400,14 @@ export function TreeEditor<N extends TreeEditorNode>({
         <button type="button" className="g-host-button" onClick={() => void refresh()} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}
         </button>
+        <button
+          type="button"
+          className="g-host-button g-host-button--primary"
+          data-testid={testId ? `${testId}-add` : undefined}
+          onClick={() => void startRootAdd()}
+        >
+          Add {noun}
+        </button>
       </header>
       {error ? (
         <p role="alert" className="g-meta-workbench__error">
@@ -383,7 +415,7 @@ export function TreeEditor<N extends TreeEditorNode>({
         </p>
       ) : null}
       {status ? (
-        <p role="status">
+        <p role="status" data-testid={statusTestId}>
           {status}
         </p>
       ) : null}
@@ -433,7 +465,7 @@ export function TreeEditor<N extends TreeEditorNode>({
               : dialog?.node.label ?? ""
         }
         onClose={closeDialog}
-        testId={`${testId}-dialog`}
+        testId={dialogTestId ?? `${testId}-dialog`}
       >
         {dialogError ? <p role="alert">{dialogError}</p> : null}
         {paramSchema && editorDocument ? (
@@ -459,7 +491,7 @@ export function TreeEditor<N extends TreeEditorNode>({
                         setStatus(`Created ${dialog.childType.label}.`);
                       } else if (dialog?.kind === "edit") {
                         await descriptor.update(dialog.node, document);
-                        setStatus(`Updated ${dialog.node.label}.`);
+                        setStatus(formatUpdateStatus?.(dialog.node) ?? `Updated ${dialog.node.label}.`);
                       }
                       closeDialog();
                       await refresh();
@@ -468,7 +500,7 @@ export function TreeEditor<N extends TreeEditorNode>({
                     }
                   }
             }
-            submitLabel={dialog?.kind === "edit" ? "Save changes" : "Create"}
+            submitLabel={dialog?.kind === "edit" ? editSubmitLabel : createSubmitLabel}
           />
         ) : dialogError ? null : (
           <p role="status">Loading…</p>

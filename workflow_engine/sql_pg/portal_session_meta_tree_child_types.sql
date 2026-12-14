@@ -38,10 +38,8 @@ AS $$
 DECLARE
   v record;
   v_parent_class_id integer;
-  v_god boolean;
 BEGIN
   SELECT * INTO v FROM portal.fn_meta_tree_require(p_session_token, p_class_name, true) LIMIT 1;
-  v_god := portal.fn_session_is_god_architect(v.session_id);
 
   IF p_parent_obj_id IS NULL THEN
     v_parent_class_id := v.class_id;
@@ -68,7 +66,7 @@ BEGIN
     )
     AND (
       NOT portal.fn_meta_tree_is_platform_class(c."Name")
-      OR v_god
+      OR portal.fn_session_is_god_architect(v.session_id, v.user_id, v.active_scope_id)
     )
   ORDER BY c."Name", ac.link_name;
 END;
