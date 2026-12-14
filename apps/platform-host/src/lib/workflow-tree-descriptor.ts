@@ -90,6 +90,14 @@ export function createWorkflowTreeDescriptor(opts: WorkflowTreeDescriptorOptions
     },
     async paramSchema(node, childTypeKey) {
       const typeKey = childTypeKey ?? node?.typeKey ?? "SEQUENCE";
+      if (childTypeKey && childTypeKey !== "ACTION") {
+        return {
+          typeKey: childTypeKey,
+          fields: [],
+          flattenedSchema: { type: "object", properties: {} },
+          initialDocument: {},
+        };
+      }
       if (node?.typeKey === "ACTION" && !childTypeKey) {
         const actionName = opts.getSpec();
         const row = (Array.isArray(actionName.nodes) ? actionName.nodes : []).find(
@@ -133,7 +141,10 @@ export function createWorkflowTreeDescriptor(opts: WorkflowTreeDescriptorOptions
       if (nodeType === "ACTION" && document.values && typeof document.values === "object") {
         opts.setTemplate(created.key, document.values as Record<string, unknown>);
       }
-      spec = updateWorkflowNode(spec, created.key, document);
+      const { node_key: _nk, node_type: _nt, values: _v, bindings: _b, ...rest } = document;
+      if (Object.keys(rest).length > 0) {
+        spec = updateWorkflowNode(spec, created.key, rest);
+      }
       if (["IF", "REPEAT", "WHILE", "FOREACH"].includes(nodeType)) {
         const edgeRows = Array.isArray(spec.edges) ? (spec.edges as Record<string, unknown>[]) : [];
         const slotBranch = nodeType === "IF" ? "THEN" : "BODY";

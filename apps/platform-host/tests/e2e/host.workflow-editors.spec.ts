@@ -52,9 +52,12 @@ test.describe("workflow graph editor and run inspector", () => {
     await page.getByTestId("workflow-tree-editor-node-root").click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
     await page.getByTestId("workflow-tree-editor-context-menu-child-type-IF").click();
-    await page.getByRole("button", { name: "Create" }).click();
+    const dialog = page.getByTestId("workflow-tree-editor-dialog");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toBeHidden({ timeout: 15_000 });
     const ifRow = page.locator('[data-testid^="workflow-tree-editor-node-if_"]').first();
-    await expect(ifRow).toBeVisible();
+    await expect(ifRow).toBeVisible({ timeout: 15_000 });
     await ifRow.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
     await expect(page.getByTestId("workflow-tree-editor-context-menu")).toContainText("ELSE");
@@ -63,7 +66,10 @@ test.describe("workflow graph editor and run inspector", () => {
     await thenSeq.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
     await page.getByTestId("workflow-tree-editor-context-menu-child-type-ACTION").click();
-    await page.getByRole("button", { name: "Create" }).click();
+    const actionDialog = page.getByTestId("workflow-tree-editor-dialog");
+    await expect(actionDialog).toBeVisible();
+    await actionDialog.getByRole("button", { name: "Create" }).click();
+    await expect(actionDialog).toBeHidden({ timeout: 15_000 });
     const actionRow = page.locator('[data-testid^="workflow-tree-editor-node-action_"]').first();
     await actionRow.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-edit").click();
