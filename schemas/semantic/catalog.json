@@ -1,5 +1,319 @@
 {
   "entities": {
+    "core.access_audit": {
+      "attributes": [
+        {
+          "code": "audit_id",
+          "column_name": "audit_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "actor_user_id",
+          "column_name": "actor_user_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "actor_email",
+          "column_name": "actor_email",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "scope_id",
+          "column_name": "scope_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "class_name",
+          "column_name": "class_name",
+          "filterable_ops": [
+            "eq"
+          ],
+          "json_type": "string",
+          "role": "filter",
+          "sensitivity": "none"
+        },
+        {
+          "code": "access_route",
+          "column_name": "access_route",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "method_name",
+          "column_name": "method_name",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "break_glass_grant_id",
+          "column_name": "break_glass_grant_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "recorded_at_utc",
+          "column_name": "recorded_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "access_audit",
+      "content_hash": "d138727e49bc1c0c9bf5ad09e6e693f7c4bb05a45a4b9e8a9e6f12a76697b240",
+      "description": "Audited read/access entry from portal.access_audit.",
+      "display_name": "Access audit entry",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "core",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "access_route": {
+            "title": "Access Route",
+            "type": "string"
+          },
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actor Email"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actor User Id"
+          },
+          "audit_id": {
+            "title": "Audit Id",
+            "type": "integer"
+          },
+          "break_glass_grant_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Break Glass Grant Id"
+          },
+          "class_name": {
+            "title": "Class Name",
+            "type": "string"
+          },
+          "method_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Method Name"
+          },
+          "recorded_at_utc": {
+            "format": "date-time",
+            "title": "Recorded At Utc",
+            "type": "string"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "audit_id",
+          "scope_id",
+          "class_name",
+          "access_route",
+          "recorded_at_utc"
+        ],
+        "title": "AccessAuditRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_access_audit_row",
+      "schema_id": "goliath.semantic/core/access_audit/1",
+      "schema_version": "1",
+      "storage_relation": "portal.access_audit"
+    },
+    "core.break_glass_grant": {
+      "attributes": [
+        {
+          "code": "grant_id",
+          "column_name": "grant_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "grantee_user_id",
+          "column_name": "grantee_user_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "grantee_email",
+          "column_name": "grantee_email",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "justification",
+          "column_name": "justification",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "starts_at_utc",
+          "column_name": "starts_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "expires_at_utc",
+          "column_name": "expires_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "status",
+          "column_name": "status",
+          "filterable_ops": [
+            "eq"
+          ],
+          "json_type": "string",
+          "role": "filter",
+          "sensitivity": "none"
+        },
+        {
+          "code": "reviewed_at_utc",
+          "column_name": "reviewed_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "break_glass_grant",
+      "content_hash": "a1544d6b0817b13c5f2640b19746a3d9f9920238333fdc680d8660d64ddd807d",
+      "description": "Emergency break-glass access grant and review state.",
+      "display_name": "Break-glass grant",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "core",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "expires_at_utc": {
+            "format": "date-time",
+            "title": "Expires At Utc",
+            "type": "string"
+          },
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "integer"
+          },
+          "grantee_email": {
+            "title": "Grantee Email",
+            "type": "string"
+          },
+          "grantee_user_id": {
+            "title": "Grantee User Id",
+            "type": "integer"
+          },
+          "justification": {
+            "title": "Justification",
+            "type": "string"
+          },
+          "reviewed_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reviewed At Utc"
+          },
+          "starts_at_utc": {
+            "format": "date-time",
+            "title": "Starts At Utc",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "grantee_user_id",
+          "grantee_email",
+          "justification",
+          "starts_at_utc",
+          "expires_at_utc",
+          "status"
+        ],
+        "title": "BreakGlassGrantRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_break_glass_grant_row",
+      "schema_id": "goliath.semantic/core/break_glass_grant/1",
+      "schema_version": "1",
+      "storage_relation": "portal.break_glass_grant"
+    },
     "core.organization": {
       "attributes": [
         {
@@ -66,6 +380,583 @@
       "schema_id": "goliath.semantic/core/organization/1",
       "schema_version": "1",
       "storage_relation": "portal.\"Organizations\""
+    },
+    "core.role": {
+      "attributes": [
+        {
+          "code": "role_id",
+          "column_name": "role_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "name",
+          "column_name": "name",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "bypass_scope",
+          "column_name": "bypass_scope",
+          "filterable_ops": [],
+          "json_type": "boolean",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "role",
+      "content_hash": "5faa6fa06e15504873d1e4f8f431ca260195eea5a2697be6cc103a19eca344d2",
+      "description": "RBAC role definition.",
+      "display_name": "Role",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "core",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "bypass_scope": {
+            "title": "Bypass Scope",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "role_id",
+          "name",
+          "bypass_scope"
+        ],
+        "title": "RoleRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_role_row",
+      "schema_id": "goliath.semantic/core/role/1",
+      "schema_version": "1",
+      "storage_relation": "\"RBAC\".\"Roles\""
+    },
+    "core.scope": {
+      "attributes": [
+        {
+          "code": "scope_id",
+          "column_name": "scope_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "scope_type",
+          "column_name": "scope_type",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "name",
+          "column_name": "name",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "organization_id",
+          "column_name": "organization_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "active",
+          "column_name": "active",
+          "filterable_ops": [],
+          "json_type": "boolean",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "scope",
+      "content_hash": "b398a7d77688580a19db830705e756e5d28fdeb470176301ba6d8a922f881295",
+      "description": "RBAC scope record visible to the operator.",
+      "display_name": "Scope",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "core",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "organization_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Organization Id"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "integer"
+          },
+          "scope_type": {
+            "title": "Scope Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope_id",
+          "scope_type",
+          "name",
+          "active"
+        ],
+        "title": "ScopeRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_scope_row",
+      "schema_id": "goliath.semantic/core/scope/1",
+      "schema_version": "1",
+      "storage_relation": "\"RBAC\".\"Scopes\""
+    },
+    "core.user": {
+      "attributes": [
+        {
+          "code": "user_id",
+          "column_name": "user_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "full_name",
+          "column_name": "full_name",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "email",
+          "column_name": "email",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "active",
+          "column_name": "active",
+          "filterable_ops": [],
+          "json_type": "boolean",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "user",
+      "content_hash": "d5becb1d884d91a8c50aedafece67286fda20efb40ebb50572059c2eabf751fb",
+      "description": "Portal user directory record scoped to the operator's granted scopes.",
+      "display_name": "User",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "core",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "full_name",
+          "email",
+          "active"
+        ],
+        "title": "UserRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_user_row",
+      "schema_id": "goliath.semantic/core/user/1",
+      "schema_version": "1",
+      "storage_relation": "\"RBAC\".\"Users\""
+    },
+    "engine.worker": {
+      "attributes": [
+        {
+          "code": "worker_id",
+          "column_name": "worker_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "cluster_key",
+          "column_name": "cluster_key",
+          "filterable_ops": [
+            "eq"
+          ],
+          "json_type": "string",
+          "role": "filter",
+          "sensitivity": "none"
+        },
+        {
+          "code": "external_worker_key",
+          "column_name": "external_worker_key",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "display_name",
+          "column_name": "display_name",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "hostname",
+          "column_name": "hostname",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "status",
+          "column_name": "status",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "desired_state",
+          "column_name": "desired_state",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "last_seen_at_utc",
+          "column_name": "last_seen_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "created_at_utc",
+          "column_name": "created_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "worker",
+      "content_hash": "05457a65981412553e8f2f4602205732f4faf8a3f50b5a211f366457c982cfa8",
+      "description": "Enrolled worker health and desired state from portal.sp_list_worker_health.",
+      "display_name": "Worker",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "engine",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "cluster_key": {
+            "title": "Cluster Key",
+            "type": "string"
+          },
+          "created_at_utc": {
+            "format": "date-time",
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "desired_state": {
+            "title": "Desired State",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Name"
+          },
+          "external_worker_key": {
+            "title": "External Worker Key",
+            "type": "string"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hostname"
+          },
+          "last_seen_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Seen At Utc"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "worker_id": {
+            "title": "Worker Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "worker_id",
+          "cluster_key",
+          "external_worker_key",
+          "status",
+          "desired_state",
+          "created_at_utc"
+        ],
+        "title": "WorkerRow",
+        "type": "object"
+      },
+      "row_type": "portal.engine_worker_row",
+      "schema_id": "goliath.semantic/engine/worker/1",
+      "schema_version": "1",
+      "storage_relation": "wf.worker"
+    },
+    "engine.workflow_run": {
+      "attributes": [
+        {
+          "code": "instance_id",
+          "column_name": "instance_id",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "workflow_def_name",
+          "column_name": "workflow_def_name",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "status",
+          "column_name": "status",
+          "filterable_ops": [
+            "eq"
+          ],
+          "json_type": "string",
+          "role": "filter",
+          "sensitivity": "none"
+        },
+        {
+          "code": "study_name",
+          "column_name": "study_name",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "started_at_utc",
+          "column_name": "started_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        },
+        {
+          "code": "completed_at_utc",
+          "column_name": "completed_at_utc",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "workflow_run",
+      "content_hash": "6828b27c6ec7bd644bc127d595cb46508348f20d9dbad1f2bc8d09c905ce26d3",
+      "description": "Recent workflow execution instance from portal.sp_list_recent_instances.",
+      "display_name": "Workflow run",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "engine",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "completed_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completed At Utc"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "integer"
+          },
+          "started_at_utc": {
+            "format": "date-time",
+            "title": "Started At Utc",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "study_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Study Name"
+          },
+          "workflow_def_name": {
+            "title": "Workflow Def Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "workflow_def_name",
+          "status",
+          "started_at_utc"
+        ],
+        "title": "WorkflowRunRow",
+        "type": "object"
+      },
+      "row_type": "portal.engine_workflow_run_row",
+      "schema_id": "goliath.semantic/engine/workflow_run/1",
+      "schema_version": "1",
+      "storage_relation": "wf.workflow_instance"
+    },
+    "engine.workflow_run_state_count": {
+      "attributes": [
+        {
+          "code": "status",
+          "column_name": "status",
+          "filterable_ops": [],
+          "json_type": "string",
+          "role": "key",
+          "sensitivity": "none"
+        },
+        {
+          "code": "run_count",
+          "column_name": "run_count",
+          "filterable_ops": [],
+          "json_type": "integer",
+          "role": "list",
+          "sensitivity": "none"
+        }
+      ],
+      "catalog_type_name": null,
+      "code": "workflow_run_state_count",
+      "content_hash": "8adc8af00ac000fb1badae328db692720aa4648f0538ed589f44346b3a985cb6",
+      "description": "Aggregate count of recent workflow runs grouped by execution state.",
+      "display_name": "Workflow runs by state",
+      "meta_class_id": null,
+      "meta_class_name": null,
+      "namespace": "engine",
+      "owner_class_name": null,
+      "row_schema": {
+        "properties": {
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "run_count"
+        ],
+        "title": "WorkflowRunStateCountRow",
+        "type": "object"
+      },
+      "row_type": "portal.engine_workflow_run_state_count_row",
+      "schema_id": "goliath.semantic/engine/workflow_run_state_count/1",
+      "schema_version": "1",
+      "storage_relation": "wf.workflow_instance"
     },
     "inv.item": {
       "attributes": [
@@ -710,6 +1601,242 @@
       "target_name": "portal.fn_semantic_core_filter_organizations",
       "version": "1"
     },
+    "core.list_access_audit": {
+      "base_namespace": null,
+      "content_hash": "4df48e66624751957f59201b9b2fa0e976312222f0f2194bc9c58852f1562d5c",
+      "entity_code": "access_audit",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "core",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "class_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Class Name"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "ListAccessAuditParams",
+        "type": "object"
+      },
+      "request_code": "core.list_access_audit",
+      "required_permission": "platform.security.admin",
+      "result_schema": {
+        "properties": {
+          "access_route": {
+            "title": "Access Route",
+            "type": "string"
+          },
+          "actor_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actor Email"
+          },
+          "actor_user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Actor User Id"
+          },
+          "audit_id": {
+            "title": "Audit Id",
+            "type": "integer"
+          },
+          "break_glass_grant_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Break Glass Grant Id"
+          },
+          "class_name": {
+            "title": "Class Name",
+            "type": "string"
+          },
+          "method_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Method Name"
+          },
+          "recorded_at_utc": {
+            "format": "date-time",
+            "title": "Recorded At Utc",
+            "type": "string"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "audit_id",
+          "scope_id",
+          "class_name",
+          "access_route",
+          "recorded_at_utc"
+        ],
+        "title": "AccessAuditRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_access_audit_row",
+      "schema_id": "goliath.semantic/core/core.list_access_audit/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_core_list_access_audit",
+      "version": "1"
+    },
+    "core.list_break_glass_grants": {
+      "base_namespace": null,
+      "content_hash": "1deab0bef0a98ecfc4f37658f2e412d9bded8a90b95a246919672323a677b6aa",
+      "entity_code": "break_glass_grant",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "core",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          }
+        },
+        "title": "ListBreakGlassGrantsParams",
+        "type": "object"
+      },
+      "request_code": "core.list_break_glass_grants",
+      "required_permission": "platform.security.admin",
+      "result_schema": {
+        "properties": {
+          "expires_at_utc": {
+            "format": "date-time",
+            "title": "Expires At Utc",
+            "type": "string"
+          },
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "integer"
+          },
+          "grantee_email": {
+            "title": "Grantee Email",
+            "type": "string"
+          },
+          "grantee_user_id": {
+            "title": "Grantee User Id",
+            "type": "integer"
+          },
+          "justification": {
+            "title": "Justification",
+            "type": "string"
+          },
+          "reviewed_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reviewed At Utc"
+          },
+          "starts_at_utc": {
+            "format": "date-time",
+            "title": "Starts At Utc",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "grantee_user_id",
+          "grantee_email",
+          "justification",
+          "starts_at_utc",
+          "expires_at_utc",
+          "status"
+        ],
+        "title": "BreakGlassGrantRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_break_glass_grant_row",
+      "schema_id": "goliath.semantic/core/core.list_break_glass_grants/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_core_list_break_glass_grants",
+      "version": "1"
+    },
     "core.list_organizations": {
       "base_namespace": null,
       "content_hash": "0cbf5a5a8da04ace820ce60e343b540db0fb675b8c787eb64b6b9a2227037568",
@@ -781,6 +1908,229 @@
       "target_name": "portal.fn_semantic_core_list_organizations",
       "version": "1"
     },
+    "core.list_roles": {
+      "base_namespace": null,
+      "content_hash": "e6c3a3e0e6285af771af6a10071b72ccf37fdba2fa1b3714fdef2041a0a21918",
+      "entity_code": "role",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "core",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "ListRolesParams",
+        "type": "object"
+      },
+      "request_code": "core.list_roles",
+      "required_permission": "platform.security.admin",
+      "result_schema": {
+        "properties": {
+          "bypass_scope": {
+            "title": "Bypass Scope",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "role_id",
+          "name",
+          "bypass_scope"
+        ],
+        "title": "RoleRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_role_row",
+      "schema_id": "goliath.semantic/core/core.list_roles/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_core_list_roles",
+      "version": "1"
+    },
+    "core.list_scopes": {
+      "base_namespace": null,
+      "content_hash": "31896f3b3b0b5e9c5741b83826f00790189a5eb39e478aa83ba877b738b8f66b",
+      "entity_code": "scope",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "core",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_inactive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Include Inactive"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "ListScopesParams",
+        "type": "object"
+      },
+      "request_code": "core.list_scopes",
+      "required_permission": "platform.security.admin",
+      "result_schema": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "organization_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Organization Id"
+          },
+          "scope_id": {
+            "title": "Scope Id",
+            "type": "integer"
+          },
+          "scope_type": {
+            "title": "Scope Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope_id",
+          "scope_type",
+          "name",
+          "active"
+        ],
+        "title": "ScopeRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_scope_row",
+      "schema_id": "goliath.semantic/core/core.list_scopes/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_core_list_scopes",
+      "version": "1"
+    },
+    "core.list_users": {
+      "base_namespace": null,
+      "content_hash": "c2fe74ab0fe91004919e15cde825b0a33f930c9d3089fd11a8988acf2fdf3fcb",
+      "entity_code": "user",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "core",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_inactive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Include Inactive"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "ListUsersParams",
+        "type": "object"
+      },
+      "request_code": "core.list_users",
+      "required_permission": "platform.security.admin",
+      "result_schema": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "full_name",
+          "email",
+          "active"
+        ],
+        "title": "UserRow",
+        "type": "object"
+      },
+      "row_type": "portal.core_user_row",
+      "schema_id": "goliath.semantic/core/core.list_users/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_core_list_users",
+      "version": "1"
+    },
     "core.restricted_probe": {
       "base_namespace": null,
       "content_hash": "3b0c86c4146a32b17c13aa0036a439511b7679d61bae5df943d0fd4bcb15d200",
@@ -850,6 +2200,310 @@
       "schema_id": "goliath.semantic/core/core.restricted_probe/1",
       "target_kind": "function",
       "target_name": "portal.fn_semantic_core_list_organizations",
+      "version": "1"
+    },
+    "engine.list_workers": {
+      "base_namespace": null,
+      "content_hash": "fd3558782bfea2a252f6a85188f51290f2dba5fae2f61528be2bb97c3bd82888",
+      "entity_code": "worker",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "engine",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cluster_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cluster Key"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "ListWorkersParams",
+        "type": "object"
+      },
+      "request_code": "engine.list_workers",
+      "required_permission": "platform.model.author",
+      "result_schema": {
+        "properties": {
+          "cluster_key": {
+            "title": "Cluster Key",
+            "type": "string"
+          },
+          "created_at_utc": {
+            "format": "date-time",
+            "title": "Created At Utc",
+            "type": "string"
+          },
+          "desired_state": {
+            "title": "Desired State",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Display Name"
+          },
+          "external_worker_key": {
+            "title": "External Worker Key",
+            "type": "string"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hostname"
+          },
+          "last_seen_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Seen At Utc"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "worker_id": {
+            "title": "Worker Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "worker_id",
+          "cluster_key",
+          "external_worker_key",
+          "status",
+          "desired_state",
+          "created_at_utc"
+        ],
+        "title": "WorkerRow",
+        "type": "object"
+      },
+      "row_type": "portal.engine_worker_row",
+      "schema_id": "goliath.semantic/engine/engine.list_workers/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_engine_list_workers",
+      "version": "1"
+    },
+    "engine.list_workflow_runs": {
+      "base_namespace": null,
+      "content_hash": "224024823bee4cd82dea73eeb00fc24a0021f5a264951d9580a225a74809e9fb",
+      "entity_code": "workflow_run",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "engine",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "hours_back": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hours Back"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          }
+        },
+        "title": "ListWorkflowRunsParams",
+        "type": "object"
+      },
+      "request_code": "engine.list_workflow_runs",
+      "required_permission": "platform.model.author",
+      "result_schema": {
+        "properties": {
+          "completed_at_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Completed At Utc"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "integer"
+          },
+          "started_at_utc": {
+            "format": "date-time",
+            "title": "Started At Utc",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "study_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Study Name"
+          },
+          "workflow_def_name": {
+            "title": "Workflow Def Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance_id",
+          "workflow_def_name",
+          "status",
+          "started_at_utc"
+        ],
+        "title": "WorkflowRunRow",
+        "type": "object"
+      },
+      "row_type": "portal.engine_workflow_run_row",
+      "schema_id": "goliath.semantic/engine/engine.list_workflow_runs/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_engine_list_workflow_runs",
+      "version": "1"
+    },
+    "engine.workflow_runs_by_state": {
+      "base_namespace": null,
+      "content_hash": "37b48a372ff6cd490548b2b92d0b0899683914adab040f0cda3fe86b656e1414",
+      "entity_code": "workflow_run_state_count",
+      "filter_template": null,
+      "max_rows": 500,
+      "namespace": "engine",
+      "params_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "hours_back": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hours Back"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 500,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          }
+        },
+        "title": "WorkflowRunsByStateParams",
+        "type": "object"
+      },
+      "request_code": "engine.workflow_runs_by_state",
+      "required_permission": "platform.model.author",
+      "result_schema": {
+        "properties": {
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "run_count"
+        ],
+        "title": "WorkflowRunStateCountRow",
+        "type": "object"
+      },
+      "row_type": "portal.engine_workflow_run_state_count_row",
+      "schema_id": "goliath.semantic/engine/engine.workflow_runs_by_state/1",
+      "target_kind": "function",
+      "target_name": "portal.fn_semantic_engine_workflow_runs_by_state",
       "version": "1"
     },
     "inv.item.list": {

@@ -176,6 +176,61 @@ Once entities, attributes, relations, and action bindings are registered in Post
 - **God Architect governance:** Creating, editing, or deleting `platform/EntityDashboardTemplate` objects (`POST /api/portal/dashboards/entity`, `DELETE /api/portal/dashboards/entity/[templateId]`) requires God Architect (`user 1` / `god_architect` role) and accepts typed configuration parameters only (zero raw JSON).
 - **4-panel live UI (`/app/entities/[namespace]/[entity]/dashboard` and `/app/admin/[namespace]/[entity]/dashboard`):** Renders **Counts by State**, **Live Run Monitor**, **Recent Workflow Runs**, and **Final Results / Analysis** (traversed related child records with G1 redaction), wired to the entity SSE stream.
 
+## Seeding saved views and dashboards (platform & child apps)
+
+Saved views (`platform/OperatorView`) and dashboards (`platform/Dashboard`) are stored in `portal.operator_view`, `portal.operator_dashboard`, and `portal.operator_dashboard_widget` and synchronized to `"Meta"."Objs"` and `portal."ScopedMetaObjects"`.
+
+- **GoliathApp baseline:** `workflow_engine/sql_pg/seed_platform_views_dashboards.sql` is automatically invoked by `seed_semantic_catalog.py` (when organization scopes already exist) and by `seed_platform_nav_tree.sql` via `\ir` (idempotent; safe to re-run after adding organization scopes, or standalone with `psql`).
+- **Child-app SQL interface (privileged, revoked from `goliath_portal`):**
+  - `portal.sp_seed_operator_view(p_scope_id, p_title, p_description, p_semantic_request_code, p_semantic_request_version, p_meta_class_name, p_params_json, p_visibility, p_created_by_user_id)` — idempotent upsert keyed by `(scope_id, lower(btrim(title)))` with automatic `platform/OperatorView` Meta sync.
+  - `portal.sp_seed_operator_dashboard(p_scope_id, p_title, p_description, p_layout_json, p_visibility, p_widgets, p_created_by_user_id)` — idempotent upsert keyed by `(scope_id, lower(btrim(title)))` with automatic `platform/Dashboard` Meta sync and widget resolution by `view_id` or `view_title`.
+- **Child-app Python interface (`goliath_app.portal.view_seed`):** Import `OperatorViewSeedSpec`, `OperatorDashboardSeedSpec`, `DashboardWidgetSeedSpec`, and `seed_views_and_dashboards(conn, views, dashboards)` in your application's seed script to populate views and dashboards across active organization scopes. Requests not registered in `portal.semantic_request` are skipped cleanly, `limit` is clamped to `1..500`, and `bind_organization_id=True` injects the scope's `organization_id` filter automatically.
+
+```python
+from goliath_app.portal.view_seed import (
+    DashboardWidgetSeedSpec,
+    OperatorDashboardSeedSpec,
+    OperatorViewSeedSpec,
+    ViewColumnSpec,
+    ViewSortSpec,
+    ViewVisualizationSpec,
+    seed_views_and_dashboards,
+)
+
+seed_views_and_dashboards(
+    conn,
+    views=[
+        OperatorViewSeedSpec(
+            title="Domain Records",
+            description="Active records for this organization scope.",
+            semantic_request_code="acme.record.list",
+            columns=(ViewColumnSpec("code", "Code", "text"), ViewColumnSpec("status", "Status", "text")),
+            sort=(ViewSortSpec("code", "asc"),),
+            limit=100,
+            visualization=ViewVisualizationSpec(type="table"),
+            visibility="scope",
+            bind_organization_id=True,
+        ),
+    ],
+    dashboards=[
+        OperatorDashboardSeedSpec(
+            title="Domain Operations",
+            description="Overview of domain records.",
+            visibility="scope",
+            widgets=(
+                DashboardWidgetSeedSpec(
+                    view_title="Domain Records",
+                    grid_x=0,
+                    grid_y=0,
+                    grid_w=12,
+                    grid_h=2,
+                ),
+            ),
+        ),
+    ],
+)
+```
+
 ## Overrides
 
 Descendant apps can **override** a request while keeping the same `request_code` by registering a new row with a higher `version` or by replacing `target_name` / `filter_template` in apply scripts. The runner selects the row matching `p_version` (default `1`). Portal clients pass `version` to `PortalClient.run_semantic_request` when multiple versions coexist.

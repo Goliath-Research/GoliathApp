@@ -255,8 +255,28 @@ def seed(conn) -> int:
             )
             count += 1
         grant_entity_class_read(cur, sorted({e.namespace for e in SEMANTIC_CATALOG}))
+        seed_platform_views_dashboards(cur)
     conn.commit()
     return count
+
+
+def seed_platform_views_dashboards(cur) -> None:
+    """Seed baseline platform saved views and dashboards when operator view seed procs exist."""
+    cur.execute(
+        "SELECT to_regprocedure('portal.sp_seed_operator_view(integer,text,text,text,text,text,jsonb,text,integer)') IS NOT NULL"
+    )
+    row = cur.fetchone()
+    if not (row and row[0]):
+        return
+    seed_sql_path = Path(__file__).resolve().parent / "seed_platform_views_dashboards.sql"
+    if not seed_sql_path.is_file():
+        return
+    sql_lines = [
+        line
+        for line in seed_sql_path.read_text(encoding="utf-8").splitlines()
+        if line.strip().upper() not in ("BEGIN;", "COMMIT;")
+    ]
+    cur.execute("\n".join(sql_lines))
 
 
 def grant_entity_class_read(cur, namespaces: list[str]) -> None:

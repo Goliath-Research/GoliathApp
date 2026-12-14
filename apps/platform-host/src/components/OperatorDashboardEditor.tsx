@@ -56,9 +56,15 @@ type WidgetPreview = {
   viz: ViewVisualization;
 };
 
+type CatalogParamEntry = {
+  requestCode: string;
+  paramsSchema?: Record<string, unknown> | null;
+};
+
 type Props = {
   initialDashboards: DashboardSummary[];
   initialViews: ViewOption[];
+  catalog?: CatalogParamEntry[];
   selectedDashboardId?: number;
   viewMode?: boolean;
 };
@@ -68,6 +74,7 @@ const GRID_COLS = 12;
 export function OperatorDashboardEditor({
   initialDashboards,
   initialViews,
+  catalog = [],
   selectedDashboardId,
   viewMode: initialViewMode,
 }: Props) {
@@ -147,7 +154,8 @@ export function OperatorDashboardEditor({
         filters: [...definition.filters, ...filters],
       };
       if (w.semanticRequestCode) {
-        const params = buildSemanticRunParams(mergedDefinition);
+        const catalogEntry = catalog.find((c) => c.requestCode === w.semanticRequestCode);
+        const params = buildSemanticRunParams(mergedDefinition, catalogEntry?.paramsSchema);
         const res = await fetch("/api/portal/semantic/run", {
           method: "POST",
           credentials: "same-origin",
@@ -167,16 +175,18 @@ export function OperatorDashboardEditor({
         });
         if (res.ok) {
           const body = (await res.json()) as {
-            objects: Array<{ document: Record<string, unknown> }>;
+            objects: Array<{ document?: Record<string, unknown> } & Record<string, unknown>>;
           };
-          const flattened = body.objects.map((o) => flattenMetaDocument(o.document));
+          const flattened = body.objects.map((o) =>
+            flattenMetaDocument(o.document && typeof o.document === "object" ? o.document : o),
+          );
           rows = applyViewDefinitionToRows(flattened, mergedDefinition);
         }
       }
       next.push({ widget: w, rows, definition: { ...definition, visualization: viz }, viz });
     }
     setPreviews(next);
-  }, []);
+  }, [catalog]);
 
   useEffect(() => {
     if (activeDashboardId == null) return;

@@ -726,4 +726,49 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION portal.fn_semantic_core_list_break_glass_grants(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.core_break_glass_grant_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+DECLARE
+  v_status text := NULLIF(btrim(COALESCE(p_params->>'status', '')), '');
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 100), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    bg.grant_id::integer,
+    bg.grantee_user_id::integer,
+    u.email::text,
+    bg.justification::text,
+    bg.starts_at_utc,
+    bg.expires_at_utc,
+    bg.status::text,
+    bg.reviewed_at_utc
+  FROM portal.break_glass_grant bg
+  JOIN "RBAC"."Users" u ON u."ID" = bg.grantee_user_id
+  WHERE EXISTS (
+      SELECT 1
+      FROM "RBAC"."UserRoleGrants" g
+      WHERE g."UserID" = p_user_id
+        AND COALESCE(g."Active", true)
+        AND g."RevokedAtUtc" IS NULL
+        AND g."ScopeID" = bg.scope_id
+    )
+    AND (v_status IS NULL OR bg.status::text = v_status)
+  ORDER BY bg.starts_at_utc DESC, bg.grant_id DESC
+  LIMIT v_limit;
+END;
+$$;
+
 COMMIT;

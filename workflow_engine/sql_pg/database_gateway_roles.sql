@@ -56,6 +56,14 @@ BEGIN
           'fn_semantic_compile_filter',
           'fn_semantic_core_filter_organizations',
           'fn_semantic_core_list_organizations',
+          'fn_semantic_core_list_users',
+          'fn_semantic_core_list_roles',
+          'fn_semantic_core_list_scopes',
+          'fn_semantic_core_list_access_audit',
+          'fn_semantic_core_list_break_glass_grants',
+          'fn_semantic_engine_list_workflow_runs',
+          'fn_semantic_engine_workflow_runs_by_state',
+          'fn_semantic_engine_list_workers',
           'fn_semantic_assert_safe_compiled_where',
           'fn_semantic_validate_params',
           'fn_semantic_property_json_type',
@@ -208,3 +216,11 @@ GRANT EXECUTE ON FUNCTION inv.sp_stock_issue_stub(integer, integer, integer, num
 GRANT SELECT ON portal.mv_security_effective_grants TO goliath_portal;
 -- portal.external_identity_link_audit is an audit ledger: no direct portal reads
 -- (the REVOKE ALL ON ALL TABLES above also clears grants from earlier releases).
+
+-- Privileged view/dashboard seed helpers: schema owner / DBA release automation only.
+REVOKE EXECUTE ON FUNCTION portal.sp_seed_operator_view(
+  integer, text, text, text, text, text, jsonb, text, integer
+) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.sp_seed_operator_dashboard(
+  integer, text, text, jsonb, text, jsonb, integer
+) FROM PUBLIC, goliath_portal, goliath_gateway;

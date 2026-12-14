@@ -166,11 +166,13 @@ def test_operator_view_dashboard_meta_and_crud(portal_views_env: dict[str, str])
         ).fetchone()
         assert deleted is not None
         assert deleted[0] is True
+        conn.commit()
 
-        class_row = conn.execute(
-            """SELECT 1 FROM "Meta"."Classes" c WHERE c."Name" = 'platform/OperatorView'"""
-        ).fetchone()
-        assert class_row is not None
+    class_exists = _psql(
+        """SELECT 1 FROM "Meta"."Classes" c WHERE c."Name" = 'platform/OperatorView'""",
+        portal_views_env,
+    )
+    assert class_exists == "1"
 
 
 def test_private_operator_view_meta_redacts_definition(
@@ -201,39 +203,49 @@ def test_private_operator_view_meta_redacts_definition(
         ).fetchone()
         assert row is not None
         view_id = int(row[0])
+        conn.commit()
 
-        meta_row = conn.execute(
-            """
-            SELECT m.meta_obj_id
-            FROM portal.operator_view_meta_map m
-            WHERE m.legacy_view_id = %s
-            """,
-            (view_id,),
-        ).fetchone()
-        assert meta_row is not None
-        meta_obj_id = int(meta_row[0])
+    meta_obj_id_str = _psql(
+        f"""
+        SELECT m.meta_obj_id
+        FROM portal.operator_view_meta_map m
+        WHERE m.legacy_view_id = {view_id}
+        """,
+        portal_views_env,
+    )
+    assert meta_obj_id_str
+    meta_obj_id = int(meta_obj_id_str)
 
-        doc_row = conn.execute(
-            """
-            SELECT ov."Data"->>'DefinitionJson',
-                   ov."Data"->>'SemanticRequestCode'
-            FROM "Meta"."ObjValues" ov
-            WHERE ov."ObjID" = %s
-              AND ov."ClassID" = (
-                SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/OperatorView'
-              )
-            """,
-            (meta_obj_id,),
-        ).fetchone()
-        assert doc_row is not None
-        assert doc_row[0] == "{}"
-        assert doc_row[1] is None
+    def_json = _psql(
+        f"""
+        SELECT ov."Data"->>'DefinitionJson'
+        FROM "Meta"."ObjValues" ov
+        WHERE ov."ObjID" = {meta_obj_id}
+          AND ov."ClassID" = (
+            SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/OperatorView'
+          )
+        """,
+        portal_views_env,
+    )
+    req_code = _psql(
+        f"""
+        SELECT COALESCE(ov."Data"->>'SemanticRequestCode', '')
+        FROM "Meta"."ObjValues" ov
+        WHERE ov."ObjID" = {meta_obj_id}
+          AND ov."ClassID" = (
+            SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/OperatorView'
+          )
+        """,
+        portal_views_env,
+    )
+    assert def_json == "{}"
+    assert req_code == ""
 
-        scoped = conn.execute(
-            """
-            SELECT 1 FROM portal."ScopedMetaObjects"
-            WHERE "ObjID" = %s
-            """,
-            (meta_obj_id,),
-        ).fetchone()
-        assert scoped is None
+    scoped = _psql(
+        f"""
+        SELECT count(*) FROM portal."ScopedMetaObjects"
+        WHERE "ObjID" = {meta_obj_id}
+        """,
+        portal_views_env,
+    )
+    assert scoped == "0"

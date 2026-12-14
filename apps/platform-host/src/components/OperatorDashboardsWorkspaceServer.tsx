@@ -3,6 +3,7 @@ import { SESSION_COOKIE_NAME } from "@/server/session/cookies";
 import {
   portalSessionListOperatorDashboards,
   portalSessionListOperatorViews,
+  portalSessionSemanticCatalog,
 } from "@/server/portal/bridge";
 import { OperatorDashboardEditor } from "@/components/OperatorDashboardEditor";
 
@@ -17,9 +18,10 @@ export async function OperatorDashboardsWorkspaceServer({
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
 
-  const [dashboards, views] = await Promise.all([
+  const [dashboards, views, catalogRows] = await Promise.all([
     portalSessionListOperatorDashboards(token),
     portalSessionListOperatorViews(token),
+    portalSessionSemanticCatalog(token),
   ]);
 
   return (
@@ -35,6 +37,10 @@ export async function OperatorDashboardsWorkspaceServer({
         title: v.title,
         semanticRequestCode: v.semanticRequestCode,
         metaClassName: v.metaClassName,
+      }))}
+      catalog={catalogRows.map((row) => ({
+        requestCode: row.requestCode,
+        paramsSchema: row.paramsSchema,
       }))}
       selectedDashboardId={selectedDashboardId}
       viewMode={viewMode}
