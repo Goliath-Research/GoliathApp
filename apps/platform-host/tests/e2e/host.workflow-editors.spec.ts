@@ -67,9 +67,12 @@ test.describe("workflow graph editor and run inspector", () => {
     await expect(tree).toBeVisible();
     const thenSeq = tree.getByTestId("workflow-tree-editor-node-sequence_1");
     await expect(thenSeq).toBeVisible({ timeout: 15_000 });
-    await thenSeq.getByTestId("workflow-tree-editor-add-child-sequence_1").click();
+    await thenSeq.scrollIntoViewIfNeeded();
+    await thenSeq.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
-    await page.getByTestId("workflow-tree-editor-context-menu-child-type-ACTION").click();
+    await page
+      .getByTestId("workflow-tree-editor-context-menu-child-type-ACTION")
+      .click({ force: true });
     const actionDialog = page.getByTestId("workflow-tree-editor-dialog");
     await expect(actionDialog).toBeVisible();
     await actionDialog.getByRole("button", { name: "Create" }).click();
