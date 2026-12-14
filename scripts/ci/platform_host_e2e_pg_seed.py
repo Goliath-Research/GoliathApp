@@ -288,7 +288,7 @@ def _seed_action_catalog(env: dict[str, str]) -> None:
     """Official catalog seed (same as restore_drill_verify / database-population.md)."""
     script = REPO / "workflow_engine" / "sql_pg" / "seed_action_catalog.py"
     subprocess.run(
-        [sys.executable, "-m", "pip", "install", "-q", str(REPO / "workflow_engine"), str(REPO)],
+        [sys.executable, "-m", "pip", "install", "-q", str(REPO / "workflow_engine")],
         check=True,
     )
     subprocess.run([sys.executable, str(script), "--use-db"], env=env, check=True)
