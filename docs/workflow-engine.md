@@ -17,6 +17,8 @@ A graph is rows in `wf.workflow_def`, `wf.workflow_version`, `wf.workflow_node`,
 - `04_admin.sql` defines `wf.sp_delete_workflow_def`.
 - `wf_repo_create_workflow_graph.sql` inserts a graph from the repository API.
 
+Workflow versions can be edited with the generic **TreeEditor** on `/app/workflows/steps` and `/app/workflows/definitions` (Tree tab). Child-type menus read hierarchical `Meta.MetaLinks` on `portal/WfStep<node_type>` classes (seeded by `workflow_engine/sql_pg/seed_portal_wf_step_tree.sql` after `apply_schema.sh`). Each link carries `branch_kind` (`THEN`, `ELSE`, `CASE`, `DEFAULT`, `BODY`, `SEQUENCE`) and cardinality; the editor hides branches that already satisfy `MaxCard`. Until that seed runs, the host falls back to a read-only copy of the workflow language rules in `workflow-tree-child-rules.ts`. Runtime `wf.workflow_node.node_type` values match the contract in `workflow_engine/contract/workflow_definition_spec.py` (`ACTION`, `SEQUENCE`, `PARALLEL`, `IF`, `SWITCH`, `REPEAT`, `WHILE`, `FOREACH`, `WAIT_EVENT`, `SCHEDULE`).
+
 `wf_execution_scope.sql` and `wf_apply_validation_plan.sql` extend instance scope and validation-plan application. The gateway calls `rest.execution_scope.sync_execution_scope_action_entry_after_submit` after a successful submit and ignores errors from that call.
 
 ## Events

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { RecordDialog } from "../shell/RecordGrid.js";
 import { SchemaPropertyGrid } from "../meta/SchemaPropertyGrid.js";
 import type { HierarchyPresentationRegistry } from "../meta/metaHierarchyResolver.js";
@@ -14,6 +14,13 @@ export type TreeEditorProps<N extends TreeEditorNode = TreeEditorNode> = {
   descriptor: TreeDescriptor<N>;
   registry?: HierarchyPresentationRegistry;
   catalogResolver?: MetaCatalogResolver;
+  /** When set, diagram view uses this instead of the default TreeDiagram. */
+  renderDiagram?: (args: {
+    nodes: N[];
+    selectedKey: string | null;
+    onSelectNode: (key: string) => void;
+    testId: string;
+  }) => ReactNode;
   testId?: string;
   dialogTestId?: string;
   statusTestId?: string;
@@ -37,6 +44,7 @@ export function TreeEditor<N extends TreeEditorNode>({
   createSubmitLabel = "Create",
   editSubmitLabel = "Save changes",
   formatUpdateStatus,
+  renderDiagram,
 }: TreeEditorProps<N>) {
   const noun = descriptor.noun ?? "node";
   const [nodes, setNodes] = useState<N[]>([]);
@@ -424,15 +432,27 @@ export function TreeEditor<N extends TreeEditorNode>({
       {nodes.length === 0 ? (
         <p role="status">{loading ? "Loading…" : `No ${noun}s yet.`}</p>
       ) : view === "diagram" ? (
-        <TreeDiagram
-          nodes={descriptor.diagramData(nodes)}
-          selectedKey={selectedKey}
-          onSelectNode={(key) => {
-            setSelectedKey(key);
-            setView("tree");
-          }}
-          testId={`${testId}-diagram`}
-        />
+        renderDiagram ? (
+          renderDiagram({
+            nodes,
+            selectedKey,
+            onSelectNode: (key) => {
+              setSelectedKey(key);
+              setView("tree");
+            },
+            testId: `${testId}-diagram`,
+          })
+        ) : (
+          <TreeDiagram
+            nodes={descriptor.diagramData(nodes)}
+            selectedKey={selectedKey}
+            onSelectNode={(key) => {
+              setSelectedKey(key);
+              setView("tree");
+            }}
+            testId={`${testId}-diagram`}
+          />
+        )
       ) : (
         renderLevel(null, 0)
       )}
@@ -489,7 +509,7 @@ export function TreeEditor<N extends TreeEditorNode>({
                     setDialogError(null);
                     try {
                       if (dialog?.kind === "create") {
-                        await descriptor.add(dialog.parent, dialog.childType.typeKey, dialog.position, document);
+                        await descriptor.add(dialog.parent, dialog.childType, dialog.position, document);
                         setStatus(`Created ${dialog.childType.label}.`);
                       } else if (dialog?.kind === "edit") {
                         await descriptor.update(dialog.node, document);

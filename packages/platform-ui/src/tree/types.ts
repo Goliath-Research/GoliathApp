@@ -14,6 +14,10 @@ export type TreeNodeTypeOption = {
   typeKey: string;
   label: string;
   linkName?: string;
+  /** Workflow branch slot (THEN, ELSE, …); also surfaced for Meta tree links when set. */
+  branchKind?: string;
+  minCard?: number;
+  maxCard?: number | null;
 };
 
 export type TreeParamSchema = {
@@ -45,7 +49,7 @@ export type TreeDescriptor<N extends TreeEditorNode = TreeEditorNode> = {
   paramSchema(node: N | null, childTypeKey?: string): Promise<TreeParamSchema>;
   add(
     parent: N | null,
-    childTypeKey: string,
+    childType: TreeNodeTypeOption,
     position: number | null,
     document: Record<string, unknown>,
   ): Promise<N>;

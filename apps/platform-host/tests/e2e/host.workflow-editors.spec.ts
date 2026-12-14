@@ -38,6 +38,30 @@ test.describe("workflow graph editor and run inspector", () => {
     await expect(page.getByTestId("workflow-graph-steps")).toBeVisible();
   });
 
+  test("workflow tree editor adds IF with branch menu and diagram", async ({ page }) => {
+    const name = `pw_tree_${Date.now()}`;
+    const created = await page.request.post("/api/portal/records/workflow_version", {
+      data: { name, root_node_type: "SEQUENCE" },
+    });
+    expect(created.status()).toBe(200);
+    const { key } = (await created.json()) as { key: string };
+    await page.goto(`/app/workflows/steps?version=${key}`);
+    await expect(page.getByTestId("workflow-editor-tab-tree")).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId("workflow-tree-editor-node-root").click({ button: "right" });
+    await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
+    await page.getByTestId("workflow-tree-editor-context-menu-child-type-IF").click();
+    await page.getByRole("button", { name: "Create" }).click();
+    const ifRow = page.locator('[data-testid^="workflow-tree-editor-node-if_"]').first();
+    await expect(ifRow).toBeVisible();
+    await ifRow.click({ button: "right" });
+    await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
+    await expect(page.getByTestId("workflow-tree-editor-context-menu")).toContainText("THEN");
+    await page.getByTestId("workflow-tree-editor-view-diagram").click();
+    await expect(page.getByTestId("workflow-tree-editor-diagram")).toBeVisible();
+    await page.getByTestId("workflow-tree-save").click();
+    await expect(page.getByRole("status")).toContainText(/Saved/i);
+  });
+
   test("runs page shows the run inspector", async ({ page }) => {
     await page.goto("/app/workflows/runs");
     await expect(page.getByTestId("run-inspector")).toBeVisible();

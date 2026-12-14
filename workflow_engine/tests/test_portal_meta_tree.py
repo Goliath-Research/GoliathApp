@@ -44,6 +44,21 @@ def _tree(env: dict[str, str], token: str, name: str) -> dict[str, tuple[str, in
     return out
 
 
+def test_wf_step_child_types_include_branch_kind(editor_env: dict[str, str], author_token: str) -> None:
+    env, tok = editor_env, _lit(author_token)
+    _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
+    rows = _psql(
+        f"SELECT class_name, link_name, branch_kind, min_card, max_card "
+        f"FROM portal.sp_session_meta_tree_child_types({tok}, 'portal/WfStepIF', NULL)",
+        env,
+    )
+    assert "THEN" in rows and "ELSE" in rows
+    for line in rows.splitlines():
+        parts = line.split("|")
+        if len(parts) >= 5 and parts[2] == "ELSE":
+            assert parts[4] == "1"
+
+
 def test_child_types_from_hierarchical_link(editor_env: dict[str, str], author_token: str) -> None:
     env, tok = editor_env, _lit(author_token)
     name, (a, *_rest) = _tree_class(env, author_token)
