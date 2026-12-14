@@ -8,7 +8,7 @@ import {
 } from "./workflow-tree-child-rules";
 
 describe("workflow-tree-child-rules", () => {
-  it("maps portal/WfStep* class names to node types", () => {
+  it("maps workflow/WfStep* class names to node types", () => {
     expect(wfNodeTypeToMetaClass("IF")).toBe("workflow/WfStepIF");
     expect(wfMetaClassToNodeType("workflow/WfStepACTION")).toBe("ACTION");
   });

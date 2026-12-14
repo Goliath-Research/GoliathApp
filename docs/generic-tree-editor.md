@@ -31,7 +31,7 @@ Implementations live in the platform host (see `apps/platform-host/src/lib/meta-
 | Tree list / move / delete | `workflow_engine/sql_pg/portal_session_meta_tree_api.sql` |
 | Allowed child Meta classes | `workflow_engine/sql_pg/portal_session_meta_tree_child_types.sql` |
 | `branch_kind` on hierarchical MetaLinks | `workflow_engine/sql_pg/meta_metalink_branch_kind.sql` |
-| Workflow step child rules (`portal/WfStep*`) | `workflow_engine/sql_pg/portal_wf_step_tree_catalog.sql`, `seed_portal_wf_step_tree.sql` |
+| Workflow step child rules (`workflow/WfStep*`) | `workflow_engine/sql_pg/portal_wf_step_tree_catalog.sql`, `seed_portal_wf_step_tree.sql` |
 | ltree paths and `TreeNodes.Seq` | `workflow_engine/sql_pg/meta_model_tree_maintenance.sql` |
 | NavTree catalog (`portal/NavNode`) | `workflow_engine/sql_pg/portal_nav_meta.sql` |
 
