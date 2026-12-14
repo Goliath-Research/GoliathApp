@@ -6,7 +6,7 @@ import { expect, test, type Locator, type TestInfo } from "@playwright/test";
 const E2E_WORKFLOW_ACTION = "validation.plan_iterations";
 
 async function selectSeededAction(dialog: Locator) {
-  const actionSelect = dialog.getByLabel("action_name");
+  const actionSelect = dialog.getByTestId("pi-ref-action_name").locator("select");
   await expect(actionSelect).toBeVisible();
   await expect(actionSelect.locator(`option[value="${E2E_WORKFLOW_ACTION}"]`)).toHaveCount(1, {
     timeout: 30_000,
