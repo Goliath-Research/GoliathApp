@@ -62,7 +62,9 @@ test.describe("workflow graph editor and run inspector", () => {
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
     await expect(page.getByTestId("workflow-tree-editor-context-menu")).toContainText("ELSE");
     await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Expand all" }).click();
     const thenSeq = page.locator('[data-testid^="workflow-tree-editor-node-sequence_"]').first();
+    await expect(thenSeq).toBeVisible({ timeout: 10_000 });
     await thenSeq.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-add-child").click();
     await page.getByTestId("workflow-tree-editor-context-menu-child-type-ACTION").click();
