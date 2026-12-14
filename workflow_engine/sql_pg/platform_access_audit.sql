@@ -1212,4 +1212,50 @@ $audit_meta_classes$;
 
 SELECT portal.sp_platform_god_architect_class_acl_sync();
 
+CREATE OR REPLACE FUNCTION portal.fn_semantic_core_list_access_audit(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.core_access_audit_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+DECLARE
+  v_class_name text := NULLIF(btrim(COALESCE(p_params->>'class_name', '')), '');
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 100), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    a.audit_id::integer,
+    a.actor_user_id::integer,
+    u.email::text,
+    a.scope_id::integer,
+    a.class_name::text,
+    a.access_route::text,
+    a.method_name::text,
+    a.break_glass_grant_id::integer,
+    a.recorded_at_utc
+  FROM portal.access_audit a
+  LEFT JOIN "RBAC"."Users" u ON u."ID" = a.actor_user_id
+  WHERE EXISTS (
+      SELECT 1
+      FROM "RBAC"."UserRoleGrants" g
+      WHERE g."UserID" = p_user_id
+        AND COALESCE(g."Active", true)
+        AND g."RevokedAtUtc" IS NULL
+        AND g."ScopeID" = a.scope_id
+    )
+    AND (v_class_name IS NULL OR a.class_name = v_class_name)
+  ORDER BY a.audit_id DESC
+  LIMIT v_limit;
+END;
+$$;
+
 COMMIT;

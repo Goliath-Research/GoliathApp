@@ -51,6 +51,418 @@ END $$;
 
 DO $$
 DECLARE
+  v_typname constant text := 'core_user_row';
+  v_desired text[] := ARRAY['user_id', 'full_name', 'email', 'active'];
+  v_desired_types text[] := ARRAY['integer', 'text', 'text', 'boolean'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.core_user_row AS (
+  user_id integer,
+  full_name text,
+  email text,
+  active boolean
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.core_user_row CASCADE;
+    CREATE TYPE portal.core_user_row AS (
+  user_id integer,
+  full_name text,
+  email text,
+  active boolean
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_typname constant text := 'core_role_row';
+  v_desired text[] := ARRAY['role_id', 'name', 'bypass_scope'];
+  v_desired_types text[] := ARRAY['integer', 'text', 'boolean'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.core_role_row AS (
+  role_id integer,
+  name text,
+  bypass_scope boolean
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.core_role_row CASCADE;
+    CREATE TYPE portal.core_role_row AS (
+  role_id integer,
+  name text,
+  bypass_scope boolean
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_typname constant text := 'core_scope_row';
+  v_desired text[] := ARRAY['scope_id', 'scope_type', 'name', 'organization_id', 'active'];
+  v_desired_types text[] := ARRAY['integer', 'text', 'text', 'integer', 'boolean'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.core_scope_row AS (
+  scope_id integer,
+  scope_type text,
+  name text,
+  organization_id integer,
+  active boolean
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.core_scope_row CASCADE;
+    CREATE TYPE portal.core_scope_row AS (
+  scope_id integer,
+  scope_type text,
+  name text,
+  organization_id integer,
+  active boolean
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_typname constant text := 'core_access_audit_row';
+  v_desired text[] := ARRAY['audit_id', 'actor_user_id', 'actor_email', 'scope_id', 'class_name', 'access_route', 'method_name', 'break_glass_grant_id', 'recorded_at_utc'];
+  v_desired_types text[] := ARRAY['integer', 'integer', 'text', 'integer', 'text', 'text', 'text', 'integer', 'timestamptz'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.core_access_audit_row AS (
+  audit_id integer,
+  actor_user_id integer,
+  actor_email text,
+  scope_id integer,
+  class_name text,
+  access_route text,
+  method_name text,
+  break_glass_grant_id integer,
+  recorded_at_utc timestamptz
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.core_access_audit_row CASCADE;
+    CREATE TYPE portal.core_access_audit_row AS (
+  audit_id integer,
+  actor_user_id integer,
+  actor_email text,
+  scope_id integer,
+  class_name text,
+  access_route text,
+  method_name text,
+  break_glass_grant_id integer,
+  recorded_at_utc timestamptz
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_typname constant text := 'core_break_glass_grant_row';
+  v_desired text[] := ARRAY['grant_id', 'grantee_user_id', 'grantee_email', 'justification', 'starts_at_utc', 'expires_at_utc', 'status', 'reviewed_at_utc'];
+  v_desired_types text[] := ARRAY['integer', 'integer', 'text', 'text', 'timestamptz', 'timestamptz', 'text', 'timestamptz'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.core_break_glass_grant_row AS (
+  grant_id integer,
+  grantee_user_id integer,
+  grantee_email text,
+  justification text,
+  starts_at_utc timestamptz,
+  expires_at_utc timestamptz,
+  status text,
+  reviewed_at_utc timestamptz
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.core_break_glass_grant_row CASCADE;
+    CREATE TYPE portal.core_break_glass_grant_row AS (
+  grant_id integer,
+  grantee_user_id integer,
+  grantee_email text,
+  justification text,
+  starts_at_utc timestamptz,
+  expires_at_utc timestamptz,
+  status text,
+  reviewed_at_utc timestamptz
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_typname constant text := 'engine_workflow_run_row';
+  v_desired text[] := ARRAY['instance_id', 'workflow_def_name', 'status', 'study_name', 'started_at_utc', 'completed_at_utc'];
+  v_desired_types text[] := ARRAY['integer', 'text', 'text', 'text', 'timestamptz', 'timestamptz'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.engine_workflow_run_row AS (
+  instance_id integer,
+  workflow_def_name text,
+  status text,
+  study_name text,
+  started_at_utc timestamptz,
+  completed_at_utc timestamptz
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.engine_workflow_run_row CASCADE;
+    CREATE TYPE portal.engine_workflow_run_row AS (
+  instance_id integer,
+  workflow_def_name text,
+  status text,
+  study_name text,
+  started_at_utc timestamptz,
+  completed_at_utc timestamptz
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_typname constant text := 'engine_workflow_run_state_count_row';
+  v_desired text[] := ARRAY['status', 'run_count'];
+  v_desired_types text[] := ARRAY['text', 'integer'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.engine_workflow_run_state_count_row AS (
+  status text,
+  run_count integer
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.engine_workflow_run_state_count_row CASCADE;
+    CREATE TYPE portal.engine_workflow_run_state_count_row AS (
+  status text,
+  run_count integer
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  v_typname constant text := 'engine_worker_row';
+  v_desired text[] := ARRAY['worker_id', 'cluster_key', 'external_worker_key', 'display_name', 'hostname', 'status', 'desired_state', 'last_seen_at_utc', 'created_at_utc'];
+  v_desired_types text[] := ARRAY['integer', 'text', 'text', 'text', 'text', 'text', 'text', 'timestamptz', 'timestamptz'];
+  v_existing text[];
+  v_i int;
+BEGIN
+  SELECT array_agg(a.attname ORDER BY a.attnum)
+  INTO v_existing
+  FROM pg_type t
+  JOIN pg_namespace n ON n.oid = t.typnamespace
+  JOIN pg_class c ON c.oid = t.typrelid
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  WHERE n.nspname = 'portal' AND t.typname = v_typname AND t.typtype = 'c';
+
+  IF v_existing IS NULL THEN
+    CREATE TYPE portal.engine_worker_row AS (
+  worker_id integer,
+  cluster_key text,
+  external_worker_key text,
+  display_name text,
+  hostname text,
+  status text,
+  desired_state text,
+  last_seen_at_utc timestamptz,
+  created_at_utc timestamptz
+    );
+  ELSIF v_existing = v_desired THEN
+    NULL;
+  ELSIF coalesce(array_length(v_existing, 1), 0) < array_length(v_desired, 1)
+        AND v_existing = v_desired[1:array_length(v_existing, 1)] THEN
+    FOR v_i IN array_length(v_existing, 1) + 1 .. array_length(v_desired, 1) LOOP
+      BEGIN
+        EXECUTE format(
+          'ALTER TYPE portal.%I ADD ATTRIBUTE %I %s',
+          v_typname, v_desired[v_i], v_desired_types[v_i]
+        );
+      EXCEPTION
+        WHEN duplicate_column THEN NULL;
+      END;
+    END LOOP;
+  ELSE
+    DROP TYPE IF EXISTS portal.engine_worker_row CASCADE;
+    CREATE TYPE portal.engine_worker_row AS (
+  worker_id integer,
+  cluster_key text,
+  external_worker_key text,
+  display_name text,
+  hostname text,
+  status text,
+  desired_state text,
+  last_seen_at_utc timestamptz,
+  created_at_utc timestamptz
+    );
+  END IF;
+END $$;
+
+DO $$
+DECLARE
   v_typname constant text := 'inv_item_row';
   v_desired text[] := ARRAY['item_id', 'organization_id', 'item_number', 'description', 'base_unit', 'costing_method', 'qty_on_hand', 'avg_unit_cost', 'active'];
   v_desired_types text[] := ARRAY['integer', 'integer', 'text', 'text', 'text', 'text', 'double precision', 'double precision', 'boolean'];

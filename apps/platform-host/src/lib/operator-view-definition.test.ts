@@ -211,6 +211,127 @@ describe("operator-view-definition", () => {
         }),
         expectedParams: { limit: 100, organization_id: 1 },
       },
+      {
+        title: "Workflow Runs by State",
+        requestCode: "engine.workflow_runs_by_state",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "status", label: "Status", format: "text" },
+            { field: "run_count", label: "Runs", format: "number" },
+          ],
+          sort: [{ field: "run_count", direction: "desc" }],
+          limit: 25,
+          visualization: { type: "bar", categoryField: "status", valueField: "run_count" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 25 },
+      },
+      {
+        title: "Recent Workflow Runs",
+        requestCode: "engine.list_workflow_runs",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "instance_id", label: "Run ID", format: "number" },
+            { field: "workflow_def_name", label: "Workflow", format: "text" },
+            { field: "status", label: "Status", format: "text" },
+            { field: "started_at_utc", label: "Started (UTC)", format: "date" },
+          ],
+          limit: 50,
+          visualization: { type: "table" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 50 },
+      },
+      {
+        title: "Workers",
+        requestCode: "engine.list_workers",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "display_name", label: "Worker", format: "text" },
+            { field: "cluster_key", label: "Cluster", format: "text" },
+            { field: "status", label: "Status", format: "text" },
+          ],
+          limit: 100,
+          visualization: { type: "table" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 100 },
+      },
+      {
+        title: "Users",
+        requestCode: "core.list_users",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "full_name", label: "Name", format: "text" },
+            { field: "email", label: "Email", format: "text" },
+            { field: "active", label: "Active", format: "text" },
+          ],
+          limit: 100,
+          visualization: { type: "table" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 100 },
+      },
+      {
+        title: "Roles",
+        requestCode: "core.list_roles",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "role_id", label: "ID", format: "number" },
+            { field: "name", label: "Role", format: "text" },
+            { field: "bypass_scope", label: "Bypass scope", format: "text" },
+          ],
+          limit: 100,
+          visualization: { type: "table" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 100 },
+      },
+      {
+        title: "Scopes",
+        requestCode: "core.list_scopes",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "scope_id", label: "ID", format: "number" },
+            { field: "scope_type", label: "Type", format: "text" },
+            { field: "name", label: "Scope", format: "text" },
+          ],
+          limit: 100,
+          visualization: { type: "table" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 100 },
+      },
+      {
+        title: "Access Audit Entries",
+        requestCode: "core.list_access_audit",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "recorded_at_utc", label: "Recorded (UTC)", format: "date" },
+            { field: "actor_email", label: "Actor", format: "text" },
+            { field: "class_name", label: "Class", format: "text" },
+          ],
+          limit: 50,
+          visualization: { type: "table" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 50 },
+      },
+      {
+        title: "Break-Glass Grants",
+        requestCode: "core.list_break_glass_grants",
+        definition: parseViewDefinition({
+          columns: [
+            { field: "grant_id", label: "Grant ID", format: "number" },
+            { field: "grantee_email", label: "Grantee", format: "text" },
+            { field: "status", label: "Status", format: "text" },
+          ],
+          limit: 50,
+          visualization: { type: "table" },
+          visibility: "scope",
+        }),
+        expectedParams: { limit: 50 },
+      },
     ];
 
     for (const view of seededViews) {
@@ -242,5 +363,26 @@ describe("operator-view-definition", () => {
     );
     expect(barHtml).toContain("g-view-chart__bars");
     expect(barHtml).toContain("SKU-1");
+
+    // Empty result sets (e.g. production scope 1 with no inv.* rows) render cleanly for table and bar views.
+    const emptyTableHtml = renderToStaticMarkup(
+      createElement(ViewVisualizationPreview, {
+        definition: seededViews[2]!.definition,
+        rows: [],
+        caption: "Inventory Items",
+      }),
+    );
+    expect(emptyTableHtml).toContain("No rows");
+    expect(emptyTableHtml).not.toContain("NaN");
+
+    const emptyBarHtml = renderToStaticMarkup(
+      createElement(ViewVisualizationPreview, {
+        definition: seededViews[3]!.definition,
+        rows: [],
+        caption: "Inventory On-Hand by Item",
+      }),
+    );
+    expect(emptyBarHtml).toContain("No rows");
+    expect(emptyBarHtml).not.toContain("NaN");
   });
 });

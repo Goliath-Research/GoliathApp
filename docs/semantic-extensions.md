@@ -180,7 +180,7 @@ Once entities, attributes, relations, and action bindings are registered in Post
 
 Saved views (`platform/OperatorView`) and dashboards (`platform/Dashboard`) are stored in `portal.operator_view`, `portal.operator_dashboard`, and `portal.operator_dashboard_widget` and synchronized to `"Meta"."Objs"` and `portal."ScopedMetaObjects"`.
 
-- **GoliathApp baseline:** Apply `workflow_engine/sql_pg/seed_platform_views_dashboards.sql` after `apply_schema.sh`, `seed_semantic_catalog.py`, `seed_platform_nav_tree.sql`, and organization scope creation (idempotent; safe to re-run after adding organization scopes).
+- **GoliathApp baseline:** `workflow_engine/sql_pg/seed_platform_views_dashboards.sql` is automatically invoked by `seed_semantic_catalog.py` (when organization scopes already exist) and by `seed_platform_nav_tree.sql` via `\ir` (idempotent; safe to re-run after adding organization scopes, or standalone with `psql`).
 - **Child-app SQL interface (privileged, revoked from `goliath_portal`):**
   - `portal.sp_seed_operator_view(p_scope_id, p_title, p_description, p_semantic_request_code, p_semantic_request_version, p_meta_class_name, p_params_json, p_visibility, p_created_by_user_id)` — idempotent upsert keyed by `(scope_id, lower(btrim(title)))` with automatic `platform/OperatorView` Meta sync.
   - `portal.sp_seed_operator_dashboard(p_scope_id, p_title, p_description, p_layout_json, p_visibility, p_widgets, p_created_by_user_id)` — idempotent upsert keyed by `(scope_id, lower(btrim(title)))` with automatic `platform/Dashboard` Meta sync and widget resolution by `view_id` or `view_title`.

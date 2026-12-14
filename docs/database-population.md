@@ -27,7 +27,7 @@ flowchart TB
 | Layer | What it is | Source of truth | Typical actors |
 |-------|------------|-----------------|----------------|
 | **1. Schema** | Tables, functions, procedures, types, gateway roles | `workflow_engine/sql_pg/apply_schema.sh` → ordered `SCRIPTS` ([schema-apply.md](schema-apply.md)) | DBA / infra CI |
-| **2. Platform/reference seeds** | Core semantic registry rows, catalog `ActionSpec` rows in `wf`, **baseline administrative NavTree**, **baseline saved views & Platform Operations dashboard** | `python3 workflow_engine/sql_pg/seed_semantic_catalog.py`, `python3 workflow_engine/sql_pg/seed_action_catalog.py --use-db`, `psql … -f workflow_engine/sql_pg/seed_platform_nav_tree.sql`, `psql … -f workflow_engine/sql_pg/seed_platform_views_dashboards.sql` | Release automation |
+| **2. Platform/reference seeds** | Core semantic registry rows, catalog `ActionSpec` rows in `wf`, **baseline administrative NavTree**, **baseline saved views & Platform Operations / Inventory dashboards** | `python3 workflow_engine/sql_pg/seed_semantic_catalog.py`, `python3 workflow_engine/sql_pg/seed_action_catalog.py --use-db`, `psql … -f workflow_engine/sql_pg/seed_platform_nav_tree.sql` (invokes `seed_platform_views_dashboards.sql` automatically via `\ir`; `seed_semantic_catalog.py` also runs it when scopes exist) | Release automation |
 | **3. Org + RBAC** | Organizations, users, roles, scopes, navigation entitlements | `portal.sp_organization_*`, `portal.sp_*` RBAC procedures ([rbac.md](rbac.md)) | Tenant admin / bootstrap job |
 | **4. Descendant extension** | Domain namespaces, semantic entities/requests, NavTree nodes, workflows, Meta classes | Your SQL + Python catalogs (`goliath.action_catalogs`, etc.) | Application team |
 
@@ -39,7 +39,7 @@ flowchart TB
 | **`seed_action_catalog.py --use-db`** | **Any** workflow graph whose nodes reference **`action_name`** values (including engine actions such as `workflow.const_string`) — `wf_repo_create_workflow_graph` fails on unknown names | Platform release automation (`goliath.action_catalogs` in `workflow_engine/pyproject.toml` → `goliath_app/actions/registry.py`) |
 | **`seed_semantic_catalog.py`** | Portal semantic registry as shipped (namespaces, entities, attributes with sensitivity, relations in `portal.semantic_relation`, and requests); not required to create `wf.*` graphs alone | Platform release automation |
 | **`seed_platform_nav_tree.sql`** | **Inherited platform operator menu** (`portal."NavTree"` under `/app`, `organization_admin` Role2Node + Role_Permissions, then **`god_architect` operator superset** via `portal.sp_sync_god_architect_operator_entitlements()`); empty databases stay at NavTree count 0 without it | Platform release automation (after catalog seeds; re-run after new org scopes) |
-| **`seed_platform_views_dashboards.sql`** | **Baseline saved views and Platform Operations dashboard** (`platform/OperatorView` and `platform/Dashboard` Meta objects synced with `portal.operator_view`, `portal.operator_dashboard`, `portal.operator_dashboard_widget`) for every active organization scope | Platform release automation (after `seed_semantic_catalog.py` and organization scope creation; re-run after new org scopes) |
+| **`seed_platform_views_dashboards.sql`** | **Baseline saved views, Platform Operations dashboard, and Inventory dashboard** (`platform/OperatorView` and `platform/Dashboard` Meta objects synced with `portal.operator_view`, `portal.operator_dashboard`, `portal.operator_dashboard_widget`) for every active organization scope | Automatically invoked by `seed_semantic_catalog.py` (when org scopes exist) and `seed_platform_nav_tree.sql` (via `\ir`); can also be run standalone |
 | **Org + RBAC** (`portal.sp_organization_*`, sessions, roles) | **Interactive portal** and RBAC-gated operations | Tenant admin / bootstrap |
 | **`portal.semantic_*` + `Meta.*`** | Semantic UI, Meta validation, typed catalogs that tie to portal | Platform seeds + **descendant** registrations |
 | **`wf.workflow_*` graph rows** | Runnable workflow instances | **Product** (SQL, `portal.sp_create_workflow_graph`, gateway, or `ops` deploy tools — not DDL) |
@@ -86,8 +86,9 @@ export PGPASSWORD=…   # or PGPASSFILE
 python3 workflow_engine/sql_pg/seed_semantic_catalog.py
 python3 workflow_engine/sql_pg/seed_action_catalog.py --use-db
 psql -v ON_ERROR_STOP=1 -f workflow_engine/sql_pg/seed_platform_nav_tree.sql
-psql -v ON_ERROR_STOP=1 -f workflow_engine/sql_pg/seed_platform_views_dashboards.sql
 ```
+
+> `seed_platform_views_dashboards.sql` is folded into both `seed_semantic_catalog.py` (for existing organization scopes) and `seed_platform_nav_tree.sql` (via `\ir`, including after new organization scopes are created), so no separate ad-hoc `psql` call is required.
 
 **Important:** `seed_action_catalog.py` **defaults to dry-run** — it only prints action names unless you pass **`--use-db`** ([`seed_action_catalog.py`](https://github.com/Goliath-Research/GoliathApp/blob/main/workflow_engine/sql_pg/seed_action_catalog.py)). `seed_semantic_catalog.py` always writes when `PGHOST` is set.
 
@@ -107,10 +108,13 @@ GoliathApp ships the **inherited administrative menu** in [`seed_platform_nav_tr
 
 ### Baseline saved views and dashboards (SQL seed & child seeding API)
 
-GoliathApp ships out-of-the-box saved views (`platform/OperatorView`) and the **Platform Operations** dashboard (`platform/Dashboard`) in [`seed_platform_views_dashboards.sql`](https://github.com/Goliath-Research/GoliathApp/blob/main/workflow_engine/sql_pg/seed_platform_views_dashboards.sql). Run it after `apply_schema.sh`, `seed_semantic_catalog.py`, and organization scope bootstrap (and re-run idempotently whenever a new organization scope is created):
+GoliathApp ships out-of-the-box saved views (`platform/OperatorView`) and two baseline dashboards (`platform/Dashboard`) in [`seed_platform_views_dashboards.sql`](https://github.com/Goliath-Research/GoliathApp/blob/main/workflow_engine/sql_pg/seed_platform_views_dashboards.sql). It runs automatically at the end of `seed_semantic_catalog.py` (when organization scopes already exist) and via `\ir` at the end of `seed_platform_nav_tree.sql` (re-run idempotently whenever a new organization scope is created):
 
-- **Seeded views (over existing declared semantic requests):** `Organizations` (`core.list_organizations`, visibility `scope`), `Active Organizations` (`core.list_organizations`, visibility `organization`), `Inventory Items` (`inv.item.list`, `scope`), `Inventory On-Hand by Item` (`inv.item.list`, `bar`, `scope`), `Purchase Orders` (`inv.purchase_order.list`, `scope`), and `Supplier Catalog Items` (`inv.supplier_item.list`, `scope`).
-- **Seeded dashboard:** `Platform Operations` (`scope`) composing those views on the 12-column grid with supported visualization types (`table`, `bar`).
+- **Seeded platform operations views:** `Workflow Runs by State` (`engine.workflow_runs_by_state`, `bar`), `Recent Workflow Runs` (`engine.list_workflow_runs`, `table`), `Workers` (`engine.list_workers`, `table`), `Users` (`core.list_users`, `table`), `Roles` (`core.list_roles`, `table`), `Scopes` (`core.list_scopes`, `table`), `Organizations` (`core.list_organizations`, `scope`), `Active Organizations` (`core.list_organizations`, `organization`), `Access Audit Entries` (`core.list_access_audit`, `table`), and `Break-Glass Grants` (`core.list_break_glass_grants`, `table`).
+- **Seeded generic `inv.*` views:** `Inventory On-Hand by Item` (`inv.item.list`, `bar`), `Inventory Items` (`inv.item.list`, `table`), `Purchase Orders` (`inv.purchase_order.list`, `table`), and `Supplier Catalog Items` (`inv.supplier_item.list`, `table`). The `inv.*` requests belong to GoliathApp's generic inventory module (`goliath_app/inv/`, `inv_semantic.sql`) and render empty states cleanly when a scope has no inventory rows.
+- **Seeded dashboards:**
+  - `Platform Operations` (`scope`): workflow runs by state, workers, recent workflow runs, users, organizations, roles, scopes, access audit entries, and break-glass grants.
+  - `Inventory` (`scope`): stock on hand bar chart, purchase orders, inventory items, and supplier catalog items.
 - **Privileged seed helpers (revoked from `goliath_portal` and `goliath_gateway`):** `portal.sp_seed_operator_view(...)` and `portal.sp_seed_operator_dashboard(...)` upsert by `(scope_id, lower(btrim(title)))` and synchronize the backing `platform/OperatorView` / `platform/Dashboard` Meta objects and `portal."ScopedMetaObjects"`.
 - **Child-app seeding:** Descendant applications seed their own semantic views and dashboards either in SQL via `portal.sp_seed_operator_view` / `portal.sp_seed_operator_dashboard` or in Python via `goliath_app.portal.view_seed.seed_views_and_dashboards` ([semantic-extensions.md](semantic-extensions.md)).
 

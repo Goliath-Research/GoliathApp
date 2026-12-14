@@ -1086,3 +1086,232 @@ BEGIN
     ''::text;
 END;
 $$;
+
+CREATE OR REPLACE FUNCTION portal.fn_semantic_core_list_users(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.core_user_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+DECLARE
+  v_include_inactive boolean := COALESCE((p_params->>'include_inactive')::boolean, false);
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 100), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    lu.user_id::integer,
+    lu.full_name::text,
+    lu.email::text,
+    (COALESCE(lu.active, 0) <> 0)::boolean
+  FROM portal.sp_list_users(v_include_inactive) lu
+  WHERE lu.user_id = p_user_id
+    OR EXISTS (
+      SELECT 1
+      FROM "RBAC"."UserRoleGrants" g
+      CROSS JOIN LATERAL portal.fn_scope_directory_user_ids(g."ScopeID") d
+      WHERE g."UserID" = p_user_id
+        AND COALESCE(g."Active", true)
+        AND g."RevokedAtUtc" IS NULL
+        AND g."ScopeID" IS NOT NULL
+        AND d.user_id = lu.user_id
+    )
+  ORDER BY lu.full_name, lu.email
+  LIMIT v_limit;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_semantic_core_list_roles(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.core_role_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+DECLARE
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 100), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    r.role_id::integer,
+    r.name::text,
+    r.bypass_scope::boolean
+  FROM portal.sp_list_roles() r
+  ORDER BY r.name
+  LIMIT v_limit;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_semantic_core_list_scopes(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.core_scope_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+DECLARE
+  v_include_inactive boolean := COALESCE((p_params->>'include_inactive')::boolean, false);
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 100), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    s.scope_id::integer,
+    s.scope_type::text,
+    s.name::text,
+    s.organization_id::integer,
+    s.active::boolean
+  FROM portal.sp_list_scopes(v_include_inactive) s
+  WHERE EXISTS (
+      SELECT 1
+      FROM "RBAC"."UserRoleGrants" g
+      WHERE g."UserID" = p_user_id
+        AND COALESCE(g."Active", true)
+        AND g."RevokedAtUtc" IS NULL
+        AND g."ScopeID" = s.scope_id
+    )
+    OR (
+      s.organization_id IS NOT NULL
+      AND EXISTS (
+        SELECT 1
+        FROM portal."OrganizationMembers" m
+        WHERE m."UserID" = p_user_id
+          AND m."OrganizationID" = s.organization_id
+      )
+    )
+  ORDER BY s.name, s.scope_id
+  LIMIT v_limit;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_semantic_engine_list_workflow_runs(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.engine_workflow_run_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, wf, cfg, pg_temp
+AS $$
+DECLARE
+  v_hours_back integer := CASE
+    WHEN p_params ? 'hours_back' AND NULLIF(btrim(p_params->>'hours_back'), '') IS NOT NULL
+      THEN (p_params->>'hours_back')::integer
+    ELSE 168
+  END;
+  v_status text := NULLIF(btrim(COALESCE(p_params->>'status', '')), '');
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 100), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    r.instance_id::integer,
+    r.workflow_def_name::text,
+    r.status::text,
+    r.study_name::text,
+    r.started_at_utc,
+    r.completed_at_utc
+  FROM portal.sp_list_recent_instances(v_hours_back, v_limit) r
+  WHERE v_status IS NULL OR r.status = v_status
+  ORDER BY r.started_at_utc DESC, r.instance_id DESC
+  LIMIT v_limit;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_semantic_engine_workflow_runs_by_state(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.engine_workflow_run_state_count_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, wf, cfg, pg_temp
+AS $$
+DECLARE
+  v_hours_back integer := CASE
+    WHEN p_params ? 'hours_back' AND NULLIF(btrim(p_params->>'hours_back'), '') IS NOT NULL
+      THEN (p_params->>'hours_back')::integer
+    ELSE 168
+  END;
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 50), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    r.status::text,
+    count(*)::integer
+  FROM portal.sp_list_recent_instances(v_hours_back, 500) r
+  GROUP BY r.status
+  ORDER BY count(*) DESC, r.status ASC
+  LIMIT v_limit;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_semantic_engine_list_workers(
+  p_user_id integer,
+  p_params jsonb,
+  p_limit integer
+)
+RETURNS SETOF portal.engine_worker_row
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, wf, pg_temp
+AS $$
+DECLARE
+  v_cluster_key text := NULLIF(btrim(COALESCE(p_params->>'cluster_key', '')), '');
+  v_limit integer := GREATEST(1, LEAST(COALESCE(p_limit, 100), 500));
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    w.worker_id::integer,
+    w.cluster_key::text,
+    w.external_worker_key::text,
+    w.display_name::text,
+    w.hostname::text,
+    w.status::text,
+    w.desired_state::text,
+    w.last_seen_at_utc,
+    w.created_at_utc
+  FROM portal.sp_list_worker_health(v_cluster_key) w
+  ORDER BY w.last_seen_at_utc DESC NULLS LAST, w.worker_id DESC
+  LIMIT v_limit;
+END;
+$$;

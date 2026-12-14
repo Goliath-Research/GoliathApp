@@ -35,16 +35,35 @@ SEED_NAV = SQL_PG / "seed_platform_nav_tree.sql"
 SEED_VIEWS = SQL_PG / "seed_platform_views_dashboards.sql"
 
 EXPECTED_VIEW_TITLES = {
+    "Workflow Runs by State",
+    "Recent Workflow Runs",
+    "Workers",
+    "Users",
+    "Roles",
+    "Scopes",
     "Organizations",
     "Active Organizations",
+    "Access Audit Entries",
+    "Break-Glass Grants",
     "Inventory Items",
     "Inventory On-Hand by Item",
     "Purchase Orders",
     "Supplier Catalog Items",
 }
-EXPECTED_DASHBOARD_TITLE = "Platform Operations"
-EXPECTED_WIDGET_TITLES = [
+EXPECTED_PLATFORM_DASHBOARD_TITLE = "Platform Operations"
+EXPECTED_PLATFORM_WIDGET_TITLES = [
+    "Workflow Runs by State",
+    "Workers",
+    "Recent Workflow Runs",
+    "Users",
     "Organizations",
+    "Roles",
+    "Scopes",
+    "Access Audit Entries",
+    "Break-Glass Grants",
+]
+EXPECTED_INVENTORY_DASHBOARD_TITLE = "Inventory"
+EXPECTED_INVENTORY_WIDGET_TITLES = [
     "Inventory On-Hand by Item",
     "Purchase Orders",
     "Inventory Items",
@@ -242,21 +261,25 @@ def test_platform_views_dashboards_seed_idempotent_and_meta_synced(
     scope_id = seeded_views_env["scope_id"]
     conninfo = build_portal_conninfo()
 
-    # Pre-seed a manual "Organizations" view (like production) and verify the seed adopts it cleanly.
+    # Notice: SEED_NAV already folded seed_platform_views_dashboards.sql via \ir,
+    # so baseline views and both dashboards exist before any standalone seed call.
     with psycopg.connect(conninfo) as conn:
-        conn.execute(
-            """
-            SELECT view_id FROM portal.sp_session_upsert_operator_view(
-              %s, NULL, 'Organizations', 'Existing manual view',
-              'core.list_organizations', '1', NULL, '{"limit": 50}'::jsonb, 'scope'
-            )
-            """,
+        initial_views = conn.execute(
+            "SELECT title FROM portal.sp_session_list_operator_views(%s)",
             (token,),
-        )
-        conn.commit()
+        ).fetchall()
+        assert EXPECTED_VIEW_TITLES.issubset({str(r[0]) for r in initial_views})
 
-    # Run official seed twice to prove strict idempotency.
-    _psql_file(SEED_VIEWS, env)
+        initial_dashes = conn.execute(
+            "SELECT title FROM portal.sp_session_list_operator_dashboards(%s)",
+            (token,),
+        ).fetchall()
+        assert {EXPECTED_PLATFORM_DASHBOARD_TITLE, EXPECTED_INVENTORY_DASHBOARD_TITLE}.issubset(
+            {str(r[0]) for r in initial_dashes}
+        )
+
+    # Re-run official seed via seed_semantic_catalog.py and standalone SQL to prove strict idempotency.
+    subprocess.run(["python3", str(SEED_SEMANTIC)], env=env, check=True)
     _psql_file(SEED_VIEWS, env)
 
     with psycopg.connect(conninfo) as conn:
@@ -287,33 +310,37 @@ def test_platform_views_dashboards_seed_idempotent_and_meta_synced(
             (token,),
         ).fetchall()
 
-        platform_dashes = [d for d in dashboards if d[1] == EXPECTED_DASHBOARD_TITLE]
-        assert len(platform_dashes) == 1, f"Expected 1 {EXPECTED_DASHBOARD_TITLE} dashboard, got {len(platform_dashes)}"
-        dash_id = int(platform_dashes[0][0])
-        dash_meta_id = platform_dashes[0][5]
-        assert dash_meta_id is not None
-        assert int(platform_dashes[0][6]) == len(EXPECTED_WIDGET_TITLES)
+        for expected_title, expected_widgets in (
+            (EXPECTED_PLATFORM_DASHBOARD_TITLE, EXPECTED_PLATFORM_WIDGET_TITLES),
+            (EXPECTED_INVENTORY_DASHBOARD_TITLE, EXPECTED_INVENTORY_WIDGET_TITLES),
+        ):
+            matched = [d for d in dashboards if d[1] == expected_title]
+            assert len(matched) == 1, f"Expected 1 {expected_title} dashboard, got {len(matched)}"
+            dash_id = int(matched[0][0])
+            dash_meta_id = matched[0][5]
+            assert dash_meta_id is not None
+            assert int(matched[0][6]) == len(expected_widgets)
 
-        widgets = conn.execute(
-            """
-            SELECT view_id, title, semantic_request_code, params_json,
-                   sort_order, column_span, grid_x, grid_y, grid_w, grid_h,
-                   widget_title, viz_override_json
-            FROM portal.sp_session_list_dashboard_widgets(%s, %s)
-            """,
-            (token, dash_id),
-        ).fetchall()
+            widgets = conn.execute(
+                """
+                SELECT view_id, title, semantic_request_code, params_json,
+                       sort_order, column_span, grid_x, grid_y, grid_w, grid_h,
+                       widget_title, viz_override_json
+                FROM portal.sp_session_list_dashboard_widgets(%s, %s)
+                """,
+                (token, dash_id),
+            ).fetchall()
 
-        assert [str(w[10]) for w in widgets] == EXPECTED_WIDGET_TITLES
-        for w in widgets:
-            gx, gy, gw, gh = int(w[6]), int(w[7]), int(w[8]), int(w[9])
-            assert 0 <= gx <= 11
-            assert gy >= 0
-            assert 2 <= gw <= 12
-            assert gx + gw <= 12
-            assert gh >= 1
-            viz_type = (w[11] or {}).get("type") or ((w[3] or {}).get("visualization") or {}).get("type", "table")
-            assert viz_type in SUPPORTED_VIZ_TYPES
+            assert [str(w[10]) for w in widgets] == expected_widgets
+            for w in widgets:
+                gx, gy, gw, gh = int(w[6]), int(w[7]), int(w[8]), int(w[9])
+                assert 0 <= gx <= 11
+                assert gy >= 0
+                assert 2 <= gw <= 12
+                assert gx + gw <= 12
+                assert gh >= 1
+                viz_type = (w[11] or {}).get("type") or ((w[3] or {}).get("visualization") or {}).get("type", "table")
+                assert viz_type in SUPPORTED_VIZ_TYPES
 
     # Verify Meta objects exist with the right platform/* classes and scope mapping.
     meta_view_count = int(
@@ -343,13 +370,13 @@ def test_platform_views_dashboards_seed_idempotent_and_meta_synced(
             JOIN "Meta"."Classes" c ON c."ID" = o."ClassID"
             JOIN portal."ScopedMetaObjects" sm ON sm."ObjID" = o."ID" AND sm."ScopeID" = d.scope_id
             WHERE d.scope_id = {scope_id}
-              AND d.title = '{EXPECTED_DASHBOARD_TITLE}'
+              AND d.title IN ('{EXPECTED_PLATFORM_DASHBOARD_TITLE}', '{EXPECTED_INVENTORY_DASHBOARD_TITLE}')
               AND c."Name" = 'platform/Dashboard'
             """,
             env,
         )
     )
-    assert meta_dash_count == 1
+    assert meta_dash_count == 2
 
 
 def test_every_seeded_view_preview_succeeds_with_declared_params(
