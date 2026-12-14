@@ -39,7 +39,7 @@ DECLARE
   v record;
   v_parent_class_id integer;
 BEGIN
-  SELECT * INTO v FROM portal.fn_meta_tree_require(p_session_token, p_class_name, true) LIMIT 1;
+  SELECT * INTO v FROM portal.fn_meta_tree_require(p_session_token, p_class_name, false) LIMIT 1;
 
   IF p_parent_obj_id IS NULL THEN
     v_parent_class_id := v.class_id;

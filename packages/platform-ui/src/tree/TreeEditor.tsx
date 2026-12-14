@@ -111,15 +111,17 @@ export function TreeEditor<N extends TreeEditorNode>({
   };
 
   const openCreate = async (parent: N | null, childType: TreeNodeTypeOption, position: number | null) => {
+    setDialog({ kind: "create", parent, childType, position });
+    setDialogError(null);
+    setParamSchema(null);
+    setEditorDocument(null);
+    setFormSession((s) => s + 1);
     try {
       const schema = await descriptor.paramSchema(parent, childType.typeKey);
       setParamSchema(schema);
       setEditorDocument(schema.initialDocument ?? {});
-      setDialogError(null);
-      setFormSession((s) => s + 1);
-      setDialog({ kind: "create", parent, childType, position });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "failed to load form");
+      setDialogError(e instanceof Error ? e.message : "failed to load form");
     }
   };
 

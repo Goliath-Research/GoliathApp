@@ -51,12 +51,12 @@ def test_child_types_from_hierarchical_link(editor_env: dict[str, str], author_t
         f"SELECT class_name, link_name FROM portal.sp_session_meta_tree_child_types({tok}, {_lit(name)}, {a})",
         env,
     )
-    assert name in rows.splitlines()
+    assert any(line.split("|", 1)[0] == name for line in rows.splitlines() if line)
     root_rows = _psql(
-        f"SELECT class_name FROM portal.sp_session_meta_tree_child_types({tok}, {_lit(name)}, NULL)",
+        f"SELECT class_name, link_name FROM portal.sp_session_meta_tree_child_types({tok}, {_lit(name)}, NULL)",
         env,
     )
-    assert name in root_rows.splitlines()
+    assert any(line.split("|", 1)[0] == name for line in root_rows.splitlines() if line)
 
 
 def test_tree_functions_executable_by_portal(editor_env: dict[str, str]) -> None:

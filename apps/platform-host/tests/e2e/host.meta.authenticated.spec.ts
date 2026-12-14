@@ -133,6 +133,7 @@ test.describe("authenticated meta (CI postgres)", () => {
   test("SchemaPropertyGrid renders required NavNode fields", async ({ page, request }) => {
     await page.goto("/app/meta?class=portal%2FNavNode");
     await page.getByTestId("meta-tree-add").click(); // NavNode is tree-shaped
+    await expect(page.getByTestId("meta-instance-dialog")).toBeVisible();
     await expect(page.locator(".g-schema-property-grid")).toBeVisible();
     const fieldsRes = await request.get("/api/meta/classes/portal%2FNavNode/fields");
     const { fields } = (await fieldsRes.json()) as {
@@ -169,6 +170,7 @@ test.describe("authenticated meta (CI postgres)", () => {
     await page.goto("/app/meta?class=portal%2FNavNode");
     await expect(page.getByTestId(`meta-tree-node-${objId}`)).toBeVisible({ timeout: 15_000 });
     await page.getByTestId(`meta-tree-menu-${objId}`).click();
+    await expect(page.getByTestId("meta-tree-context-menu")).toBeVisible();
     await page.getByTestId("meta-tree-context-menu-edit").click();
     const caption = page.getByTestId("pi-row-Caption").locator("input");
     await expect(caption).toHaveValue(pick, { timeout: 15_000 });
