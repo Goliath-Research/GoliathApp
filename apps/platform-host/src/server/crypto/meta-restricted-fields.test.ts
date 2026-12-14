@@ -81,8 +81,11 @@ describe("G1 live Meta restricted field encryption/decryption", () => {
       const provider = new LocalKeyProvider(file);
       const keys = new Map<string, DataKeyRecord>();
 
+      const secretIdSentinel = "sentinel-secret-id_999-00-4242 !restricted!";
+      const privateNoteSentinel = "sentinel-private-note_X1 !restricted!";
+
       const { document: encrypted, dataKeyRegistered } = await encryptMetaDocumentRestrictedFields(
-        { Label: "Subject A", SecretId: "999-00-4242", PrivateNotes: { code: "X1" } },
+        { Label: "Subject A", SecretId: secretIdSentinel, PrivateNotes: { code: privateNoteSentinel } },
         {
           className: "domain/Subject",
           restrictedFields: new Set(["SecretId", "PrivateNotes"]),
@@ -106,8 +109,8 @@ describe("G1 live Meta restricted field encryption/decryption", () => {
       expect(encRec.Label).toBe("Subject A");
       expect(isEncryptedEnvelope(encRec.SecretId)).toBe(true);
       expect(isEncryptedEnvelope(encRec.PrivateNotes)).toBe(true);
-      expect(JSON.stringify(encRec)).not.toContain("999-00-4242");
-      expect(JSON.stringify(encRec)).not.toContain("X1");
+      expect(JSON.stringify(encRec)).not.toContain(secretIdSentinel);
+      expect(JSON.stringify(encRec)).not.toContain(privateNoteSentinel);
 
       let keyFetches = 0;
       const decrypted = (await decryptMetaDocumentRestrictedFields(encRec, {
@@ -124,8 +127,8 @@ describe("G1 live Meta restricted field encryption/decryption", () => {
       // Both restricted fields shared one dataKeyId, so only one DB/unwrap lookup is needed.
       expect(keyFetches).toBe(1);
       expect(decrypted.Label).toBe("Subject A");
-      expect(decrypted.SecretId).toBe("999-00-4242");
-      expect(decrypted.PrivateNotes).toEqual({ code: "X1" });
+      expect(decrypted.SecretId).toBe(secretIdSentinel);
+      expect(decrypted.PrivateNotes).toEqual({ code: privateNoteSentinel });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

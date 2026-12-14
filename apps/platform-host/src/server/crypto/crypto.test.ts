@@ -59,8 +59,9 @@ describe("Phase 2 crypto (W11, W12, W14)", () => {
       const wrapped1 = await provider.wrapKey(dek);
       expect(wrapped1.kekVersion).toBe("v1");
 
+      const nationalIdSentinel = "sentinel-national-id_999-00-1111 !restricted!";
       const doc = encryptRestrictedFields(
-        { Label: "Subject 1", NationalId: "999-00-1111" },
+        { Label: "Subject 1", NationalId: nationalIdSentinel },
         {
           restrictedFields: new Set(["NationalId"]),
           dataKey: dek,
@@ -69,7 +70,7 @@ describe("Phase 2 crypto (W11, W12, W14)", () => {
         },
       );
       expect(isEncryptedEnvelope(doc.NationalId)).toBe(true);
-      expect(JSON.stringify(doc)).not.toContain("999-00-1111");
+      expect(JSON.stringify(doc)).not.toContain(nationalIdSentinel);
 
       const v2 = await provider.rotateKek();
       expect(v2).toBe("v2");
@@ -100,7 +101,7 @@ describe("Phase 2 crypto (W11, W12, W14)", () => {
         authorized: true,
         resolveDataKey: async () => unwrappedNew,
       });
-      expect(authorized.NationalId).toBe("999-00-1111");
+      expect(authorized.NationalId).toBe(nationalIdSentinel);
 
       // Crypto-shred destroys the key and causes reads to yield [SHREDDED].
       await provider.destroyKey("dk-subj-1");
