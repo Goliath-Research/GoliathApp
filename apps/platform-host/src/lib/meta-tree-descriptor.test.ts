@@ -43,6 +43,20 @@ describe("createMetaTreeDescriptor", () => {
     vi.unstubAllGlobals();
   });
 
+  it("falls back to anchor class at root when child-types is empty", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("child-types")) {
+        return { ok: true, json: async () => ({ types: [] }) };
+      }
+      return { ok: true, json: async () => ({ rows: [] }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const d = createMetaTreeDescriptor("portal/NavNode", {} as never);
+    const allowed = await d.allowedChildren(null);
+    expect(allowed).toEqual([{ typeKey: "portal/NavNode", label: "portal/NavNode" }]);
+    vi.unstubAllGlobals();
+  });
+
   it("builds diagram data from editor nodes", async () => {
     const d = createMetaTreeDescriptor("portal/NavNode", { } as never);
     const diagram = d.diagramData([

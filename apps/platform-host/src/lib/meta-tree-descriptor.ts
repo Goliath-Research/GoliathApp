@@ -68,7 +68,7 @@ export function createMetaTreeDescriptor(
     async allowedChildren(parent) {
       const parentObjId = parent ? Number(parent.key) : null;
       const types = await fetchChildTypes(treeClassName, parentObjId);
-      if (types.length === 0) {
+      if (types.length === 0 && parentObjId == null) {
         return [{ typeKey: treeClassName, label: treeClassName }];
       }
       return types;

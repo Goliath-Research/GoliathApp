@@ -132,6 +132,8 @@ test.describe("authenticated meta (CI postgres)", () => {
 
   test("SchemaPropertyGrid renders required NavNode fields", async ({ page, request }) => {
     await page.goto("/app/meta?class=portal%2FNavNode");
+    await expect(page.getByTestId("meta-instance-workbench")).toBeVisible();
+    await expect(page.getByTestId("meta-tree-add")).toBeEnabled();
     await page.getByTestId("meta-tree-add").click(); // NavNode is tree-shaped
     await expect(page.getByTestId("meta-instance-dialog")).toBeVisible();
     await expect(page.locator(".g-schema-property-grid")).toBeVisible();
