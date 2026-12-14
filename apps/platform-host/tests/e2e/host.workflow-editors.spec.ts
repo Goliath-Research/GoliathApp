@@ -80,6 +80,10 @@ test.describe("workflow graph editor and run inspector", () => {
     const actionRow = page.locator('[data-testid^="workflow-tree-editor-node-action_"]').first();
     await actionRow.click({ button: "right" });
     await page.getByTestId("workflow-tree-editor-context-menu-edit").click();
+    const editDialog = page.getByTestId("workflow-tree-editor-dialog");
+    await expect(editDialog).toBeVisible();
+    await editDialog.getByRole("button", { name: "Close" }).click();
+    await expect(editDialog).toBeHidden();
     await page.getByTestId("workflow-tree-editor-view-diagram").click();
     await expect(page.getByTestId("workflow-tree-editor-diagram")).toBeVisible();
     await page.getByTestId("workflow-tree-save").click();
