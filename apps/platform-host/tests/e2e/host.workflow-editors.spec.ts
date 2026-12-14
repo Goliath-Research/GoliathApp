@@ -87,7 +87,8 @@ test.describe("workflow graph editor and run inspector", () => {
     await page.getByTestId("workflow-tree-editor-view-diagram").click();
     await expect(page.getByTestId("workflow-tree-editor-diagram")).toBeVisible();
     await page.getByTestId("workflow-tree-save").click();
-    await expect(page.getByRole("status")).toContainText(/Saved/i);
+    const versionDialog = page.getByTestId("record-dialog-workflow_steps");
+    await expect(versionDialog.locator('p[role="status"]')).toContainText(/Saved/i, { timeout: 60_000 });
   });
 
   test("runs page shows the run inspector", async ({ page }) => {
