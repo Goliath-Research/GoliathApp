@@ -190,6 +190,14 @@ as a breadcrumb, and Escape or **Back to …** closes only the innermost inspect
 
 Platform-shipped semantic requests (for example `core.list_organizations`, `inv.item.list`) appear in the view catalog; your application adds more via the semantic registry ([Semantic extensions](semantic-extensions.md)).
 
+### Out-of-the-box seeded views and dashboards
+
+Running the official platform seed `workflow_engine/sql_pg/seed_platform_views_dashboards.sql` (after `apply_schema.sh`, `seed_semantic_catalog.py`, and organization scope bootstrap) populates each active organization scope with baseline `platform/OperatorView` and `platform/Dashboard` Meta objects:
+
+- **Saved views (`/app/views/list`):** **Organizations** (`core.list_organizations`, `scope`), **Active Organizations** (`core.list_organizations`, `organization`), **Inventory Items** (`inv.item.list`, `scope`), **Inventory On-Hand by Item** (`inv.item.list`, `bar`, `scope`), **Purchase Orders** (`inv.purchase_order.list`, `scope`), and **Supplier Catalog Items** (`inv.supplier_item.list`, `scope`).
+- **Dashboard (`/app/views/dashboards`):** **Platform Operations** (`scope`), composing those seeded views on the 12-column grid with `table` and `bar` widgets.
+- **Re-running and child apps:** The seed is idempotent and can be re-run safely whenever a new organization scope is created. Child applications seed their own semantic views and dashboards through the same `portal.sp_seed_operator_view` / `portal.sp_seed_operator_dashboard` procedures (or `goliath_app.portal.view_seed.seed_views_and_dashboards`) — see [Database population](database-population.md) and [Semantic extensions](semantic-extensions.md).
+
 ## Administration and platform surfaces
 
 Under **Administration**, **Workflows**, **Configuration**, **Operations**, and **Inventory**, the portal opens **read/list** surfaces backed by existing `portal.sp_session_*` wrappers where implemented. These are the same PostgreSQL APIs operators have always had through stored procedures; the host does not bypass RBAC.

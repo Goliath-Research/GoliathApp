@@ -208,3 +208,11 @@ GRANT EXECUTE ON FUNCTION inv.sp_stock_issue_stub(integer, integer, integer, num
 GRANT SELECT ON portal.mv_security_effective_grants TO goliath_portal;
 -- portal.external_identity_link_audit is an audit ledger: no direct portal reads
 -- (the REVOKE ALL ON ALL TABLES above also clears grants from earlier releases).
+
+-- Privileged view/dashboard seed helpers: schema owner / DBA release automation only.
+REVOKE EXECUTE ON FUNCTION portal.sp_seed_operator_view(
+  integer, text, text, text, text, text, jsonb, text, integer
+) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.sp_seed_operator_dashboard(
+  integer, text, text, jsonb, text, jsonb, integer
+) FROM PUBLIC, goliath_portal, goliath_gateway;

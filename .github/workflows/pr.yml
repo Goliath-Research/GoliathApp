@@ -160,6 +160,8 @@ jobs:
             workflow_engine/tests/test_meta_catalog_projection.py \
             workflow_engine/tests/test_wf_cfg_catalog_meta.py \
             workflow_engine/tests/test_platform_nav_seed.py \
+            workflow_engine/tests/test_portal_operator_views.py \
+            workflow_engine/tests/test_platform_views_dashboards_seed.py \
             workflow_engine/tests/test_portal_session_model_authoring.py \
             workflow_engine/tests/test_portal_layered_security.py \
             workflow_engine/tests/test_portal_invitations.py \

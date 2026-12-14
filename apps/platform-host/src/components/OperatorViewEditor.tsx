@@ -148,9 +148,11 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
         return;
       }
       const body = (await res.json()) as {
-        objects: Array<{ document: Record<string, unknown> }>;
+        objects: Array<{ document?: Record<string, unknown> } & Record<string, unknown>>;
       };
-      const docs = body.objects.map((o) => flattenDocument(o.document));
+      const docs = body.objects.map((o) =>
+        flattenDocument(o.document && typeof o.document === "object" ? o.document : o),
+      );
       setPreviewRows(applyViewDefinitionToRows(docs, definition));
     }
   }, [catalog, sourceKind, requestCode, metaClass, definition]);
