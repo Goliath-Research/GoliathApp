@@ -1,5 +1,5 @@
 /*
-  Workflow step node types for the generic tree editor (workflow/* Meta classes, not portal/*).
+  Workflow step node types for the generic tree editor (workflow/… Meta classes, not portal/).
   Each engine node_type maps to workflow/WfStep<node_type>. Child rules are hierarchical MetaLinks
   with branch_kind and cardinality; the same child-types API as NavTree serves the workflow editor.
 
