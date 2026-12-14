@@ -2,6 +2,10 @@
 
 Platform navigation is modeled as **Meta `portal/NavNode`** objects connected by the hierarchical **`Parent`** meta link (`IsHierarchical = true`). Tree paths live in `"Meta"."TreeNodes"` (ltree, maintained by `meta_model_tree_maintenance.sql`). Legacy **`portal."NavTree"`** and **`portal."Role2Node"`** remain the compatibility surface for RBAC and descendant applications: each shell row stores **`MetaObjID`** after registration or backfill.
 
+## Generic tree editor
+
+Navigation nodes are edited with the shared **TreeEditor** (`packages/platform-ui`) backed by the Meta tree descriptor and `portal.sp_session_meta_tree_child_types`. See [generic-tree-editor.md](generic-tree-editor.md) for the `TreeDescriptor` contract, UI entry points, and how `apply_schema.sh` applies the portal meta-tree SQL in GoliathApp and child environments.
+
 ## Contract (do not duplicate)
 
 | Piece | Source |

@@ -2,7 +2,7 @@
 
 import type { MetaClassField, MetaClassLineageNode, MetaObjectListRow } from "@goliath/client";
 import { createPlatformBffClient } from "@goliath/client";
-import { RecordDialog, RecordGrid, RecordTree, SchemaPropertyGrid, type RecordTreeNode } from "@goliath/platform-ui";
+import { RecordDialog, RecordGrid, SchemaPropertyGrid, TreeEditor } from "@goliath/platform-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EXAMPLE_CHILD_EXTENSION } from "@/lib/child-extension";
 import { hierarchyRegistryFromManifest } from "@/lib/hierarchy-registry";
@@ -11,6 +11,7 @@ import {
   type MetaCatalogClassFixture,
 } from "@/lib/meta-catalog-resolver";
 import { MetaObjectSecurityPanel } from "./MetaObjectSecurityPanel";
+import { createMetaTreeDescriptor } from "@/lib/meta-tree-descriptor";
 
 const INSTANCE_COLUMNS = [
   { key: "objId", label: "ID" },
@@ -30,21 +31,6 @@ export type MetaInstanceWorkbenchProps = {
   /** Class has a hierarchical self relation: show the generic tree editor instead of the grid. */
   tree?: boolean;
 };
-
-type TreeRow = { objId: number; parentObjId: number | null; className: string; displayLabel: string; childCount: number };
-
-async function treeRequest(body: Record<string, unknown>): Promise<void> {
-  const res = await fetch("/api/portal/meta-tree", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const payload = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(payload.error ?? `Tree update failed (${res.status})`);
-  }
-}
 
 export function MetaInstanceWorkbench({
   className,
@@ -79,23 +65,11 @@ export function MetaInstanceWorkbench({
   const [session, setSession] = useState(0);
   const openSeq = useRef(0);
 
-  const [treeRows, setTreeRows] = useState<TreeRow[]>([]);
-  /** Where a node created from the tree goes (parent object, sibling position). */
-  const placement = useRef<{ parent: number | null; position: number | null } | null>(null);
-
   const refreshList = useCallback(async () => {
+    if (tree) return;
     setListLoading(true);
     setError(null);
     try {
-      if (tree) {
-        const res = await fetch(`/api/portal/meta-tree?class=${encodeURIComponent(className)}`, {
-          credentials: "same-origin",
-        });
-        const body = (await res.json().catch(() => ({}))) as { rows?: TreeRow[]; error?: string };
-        if (!res.ok) throw new Error(body.error ?? `failed to load tree (${res.status})`);
-        setTreeRows(body.rows ?? []);
-        return;
-      }
       setListRows(await client.listMetaObjects(className, { includeSubclasses, limit: 100 }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed to load instances");
@@ -132,8 +106,7 @@ export function MetaInstanceWorkbench({
     }
   }
 
-  function handleNew(where: { parent: number | null; position: number | null } | null = null) {
-    placement.current = where;
+  function handleNew() {
     openSeq.current++;
     setSelectedObjId(null);
     setMode("create");
@@ -155,10 +128,6 @@ export function MetaInstanceWorkbench({
       } else {
         const { objId } = await client.createMetaObject(className, document);
         setSelectedObjId(objId);
-        if (tree) {
-          const where = placement.current ?? { parent: null, position: null };
-          await treeRequest({ action: "move", className, objId, parentObjId: where.parent, position: where.position });
-        }
         setStatus(`Created object #${objId}.`);
       }
       if (seq === openSeq.current) close();
@@ -168,27 +137,10 @@ export function MetaInstanceWorkbench({
     }
   }
 
-  const treeNodes = useMemo(
-    (): RecordTreeNode[] =>
-      treeRows.map((r) => ({
-        key: String(r.objId),
-        parentKey: r.parentObjId == null ? null : String(r.parentObjId),
-        label: r.displayLabel || `#${r.objId}`,
-        detail: r.className !== className ? r.className : undefined,
-      })),
-    [treeRows, className],
+  const metaTreeDescriptor = useMemo(
+    () => (tree ? createMetaTreeDescriptor(className, client) : null),
+    [tree, className, client],
   );
-
-  async function treeAction(body: Record<string, unknown>, done: string) {
-    setError(null);
-    try {
-      await treeRequest({ className, ...body });
-      setStatus(done);
-      await refreshList();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "tree update failed");
-    }
-  }
 
   const gridRows = useMemo(
     () =>
@@ -215,41 +167,12 @@ export function MetaInstanceWorkbench({
           {status}
         </p>
       ) : null}
-      {tree ? (
-        <RecordTree
-          title="Tree"
-          noun="node"
-          nodes={treeNodes}
-          loading={listLoading}
-          selectedKey={mode && selectedObjId != null ? String(selectedObjId) : null}
+      {tree && metaTreeDescriptor ? (
+        <TreeEditor
+          descriptor={metaTreeDescriptor}
+          registry={registry}
+          catalogResolver={catalogResolver}
           testId="meta-tree"
-          onRefresh={() => void refreshList()}
-          onView={(n) => void openObject(Number(n.key), "view")}
-          onEdit={(n) => void openObject(Number(n.key), "edit")}
-          onAddChild={(parent) => handleNew({ parent: parent ? Number(parent.key) : null, position: null })}
-          onAddSibling={(sib) => {
-            const siblings = treeNodes.filter((n) => n.parentKey === sib.parentKey);
-            handleNew({
-              parent: sib.parentKey == null ? null : Number(sib.parentKey),
-              position: siblings.findIndex((n) => n.key === sib.key) + 1,
-            });
-          }}
-          onMove={(n, parentKey, position) =>
-            void treeAction(
-              {
-                action: "move",
-                objId: Number(n.key),
-                parentObjId: parentKey == null ? null : Number(parentKey),
-                position,
-              },
-              `Moved ${n.label}.`,
-            )
-          }
-          canDelete={(_n, kids) => kids === 0}
-          onDelete={(n) => {
-            if (!window.confirm(`Delete ${n.label}?`)) return;
-            void treeAction({ action: "delete", objId: Number(n.key) }, `Deleted ${n.label}.`);
-          }}
         />
       ) : (
         <RecordGrid
