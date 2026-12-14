@@ -413,8 +413,8 @@ def test_every_seeded_view_preview_succeeds_with_declared_params(
             assert 1 <= preview_params["limit"] <= 500
             rows = conn.execute(
                 """
-                SELECT row_data
-                FROM portal.sp_run_semantic_request(%s, %s, %s, %s::jsonb)
+                SELECT row_json
+                FROM portal.sp_run_semantic_request(%s, %s, %s, %s::jsonb) AS row_json
                 """,
                 (token, req_code, req_ver, json.dumps(preview_params)),
             ).fetchall()
