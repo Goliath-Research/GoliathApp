@@ -21,10 +21,20 @@ export type WfChildRuleRow = {
   maxCard: number | null;
 };
 
+function containerStepRules(branchKind: string): WfChildRuleRow[] {
+  return NODE_TYPES.map((typeKey) => ({
+    typeKey,
+    label: typeKey,
+    branchKind,
+    minCard: 0,
+    maxCard: null,
+  }));
+}
+
 /** Read-only language rules when workflow/WfStep* MetaLinks are not seeded yet. */
 export const WORKFLOW_CHILD_RULES_FALLBACK: Record<string, WfChildRuleRow[]> = {
-  SEQUENCE: [{ typeKey: "SEQUENCE", label: "Step", branchKind: "SEQUENCE", minCard: 0, maxCard: null }],
-  PARALLEL: [{ typeKey: "SEQUENCE", label: "Step", branchKind: "SEQUENCE", minCard: 0, maxCard: null }],
+  SEQUENCE: containerStepRules("SEQUENCE"),
+  PARALLEL: containerStepRules("SEQUENCE"),
   IF: [
     { typeKey: "SEQUENCE", label: "Then branch", branchKind: "THEN", minCard: 1, maxCard: 1 },
     { typeKey: "SEQUENCE", label: "Else branch", branchKind: "ELSE", minCard: 0, maxCard: 1 },

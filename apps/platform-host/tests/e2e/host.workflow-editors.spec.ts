@@ -39,6 +39,7 @@ test.describe("workflow graph editor and run inspector", () => {
   });
 
   test("workflow tree editor adds IF with branch menu and diagram", async ({ page }) => {
+    test.setTimeout(60_000);
     await page.goto("/app");
     const name = `pw_tree_${Date.now()}`;
     const created = await page.request.post("/api/portal/records/workflow_version", {

@@ -287,6 +287,7 @@ def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
 def main() -> int:
     env = _env()
     subprocess.run(["bash", str(APPLY_SH)], env=env, check=True)
+    _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
     escaped = PORTAL_TEST_PASSWORD.replace("'", "''")
     _psql(f"ALTER ROLE goliath_portal WITH LOGIN PASSWORD '{escaped}'", env)
     _psql("SELECT portal.sp_nav_ensure_meta_catalog()", env)

@@ -4,6 +4,7 @@ import {
   expandMetaChildTypes,
   fallbackChildTypes,
   filterChildTypesByCardinality,
+  wfMetaClassToNodeType,
   wfNodeTypeToMetaClass,
 } from "./workflow-tree-child-rules.js";
 import { WORKFLOW_NODE_SCHEMA } from "./workflow-graph-schemas.js";
@@ -43,7 +44,8 @@ async function fetchMetaChildTypes(metaClass: string): Promise<TreeNodeTypeOptio
   };
   if (!res.ok) throw new Error(body.error ?? `child types failed (${res.status})`);
   const expanded = expandMetaChildTypes(body.types ?? []);
-  return expanded.length > 0 ? expanded : fallbackChildTypes(metaClass.replace(/^portal\/WfStep/, ""));
+  const parentType = wfMetaClassToNodeType(metaClass);
+  return expanded.length > 0 ? expanded : fallbackChildTypes(parentType ?? "");
 }
 
 function nodeParamSchema(node: TreeEditorNode | null, nodeType: string): TreeParamSchema {
