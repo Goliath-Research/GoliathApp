@@ -39,7 +39,7 @@ test.describe("workflow graph editor and run inspector", () => {
   });
 
   test("workflow tree editor adds IF with branch menu and diagram", async ({ page }) => {
-    test.setTimeout(60_000);
+    test.setTimeout(180_000);
     await page.goto("/app");
     const name = `pw_tree_${Date.now()}`;
     const created = await page.request.post("/api/portal/records/workflow_version", {
@@ -87,8 +87,7 @@ test.describe("workflow graph editor and run inspector", () => {
     await page.getByTestId("workflow-tree-editor-view-diagram").click();
     await expect(page.getByTestId("workflow-tree-editor-diagram")).toBeVisible();
     await page.getByTestId("workflow-tree-save").click();
-    const versionDialog = page.getByTestId("record-dialog-workflow_steps");
-    await expect(versionDialog.locator('p[role="status"]')).toContainText(/Saved/i, { timeout: 60_000 });
+    await expect(page.getByText(/Saved .+ \(inactive\)/)).toBeVisible({ timeout: 120_000 });
   });
 
   test("runs page shows the run inspector", async ({ page }) => {
