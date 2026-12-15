@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import {
   isPortalBridgeConfigured,
   portalSessionCall,
+  portalSessionSemanticRelations,
   PortalSessionDeniedError,
 } from "@/server/portal/bridge";
 import { jsonError, mapPortalError } from "@/server/http/errors";
@@ -22,26 +23,28 @@ export async function GET(request: Request) {
     const [namespace, code] = entityCode.split(".", 2);
     const entityRows = await portalSessionCall(
       token,
-      `SELECT e.id AS entity_id FROM portal.semantic_entity e WHERE e.namespace = $2 AND e.code = $3 LIMIT 1`,
+      `SELECT e.id AS entity_id
+       FROM portal.semantic_entity e
+       WHERE ($1::text IS NOT NULL)
+         AND e.namespace = $2::text
+         AND e.code = $3::text
+       LIMIT 1`,
       [namespace, code],
     );
-    const entityId = entityRows[0]?.entity_id;
-    if (!entityId) {
+    const rawEntityId = entityRows[0]?.entity_id;
+    const entityId = rawEntityId == null ? null : Number(rawEntityId);
+    if (!entityId || !Number.isInteger(entityId)) {
       return withSessionCookie(NextResponse.json({ relations: [] }), token);
     }
-    const relRows = await portalSessionCall(
-      token,
-      `SELECT code, display_name, cardinality, target_namespace, target_entity_code
-       FROM portal.sp_session_list_semantic_relations($1, $2::int)
-       WHERE source_entity_id = $2::int`,
-      [entityId],
-    );
-    const relations = relRows.map((r) => ({
-      code: String(r.code),
-      displayName: String(r.display_name ?? r.code),
-      cardinality: String(r.cardinality),
-      targetEntityCode: `${r.target_namespace}.${r.target_entity_code}`,
-    }));
+    const relRows = await portalSessionSemanticRelations(token, entityId);
+    const relations = relRows
+      .filter((r) => r.sourceEntityId === entityId)
+      .map((r) => ({
+        code: r.code,
+        displayName: r.displayName,
+        cardinality: r.cardinality,
+        targetEntityCode: `${r.targetNamespace}.${r.targetEntityCode}`,
+      }));
     return withSessionCookie(NextResponse.json({ relations }), token);
   } catch (err) {
     if (err instanceof PortalSessionDeniedError) {

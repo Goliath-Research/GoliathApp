@@ -48,20 +48,60 @@ async function fetchMetaChildTypes(metaClass: string): Promise<TreeNodeTypeOptio
   return expanded.length > 0 ? expanded : fallbackChildTypes(parentType ?? "");
 }
 
-function nodeParamSchema(node: TreeEditorNode | null, nodeType: string): TreeParamSchema {
+function specNodeRow(spec: Doc, nodeKey: string): Record<string, unknown> | undefined {
+  return (Array.isArray(spec.nodes) ? spec.nodes : []).find(
+    (n) => n && typeof n === "object" && String((n as Record<string, unknown>).node_key) === nodeKey,
+  ) as Record<string, unknown> | undefined;
+}
+
+function nodeParamSchema(node: TreeEditorNode | null, nodeType: string, spec?: Doc): TreeParamSchema {
   const props = (WORKFLOW_NODE_SCHEMA.properties ?? {}) as Record<string, unknown>;
   const subset: Record<string, unknown> = { type: "object", properties: { ...props } };
-  const initial = node
-    ? {
-        node_key: node.key,
-        node_type: node.typeKey,
+  const initial: Record<string, unknown> = { node_type: nodeType };
+  if (node) {
+    initial.node_key = node.key;
+    const row = spec ? specNodeRow(spec, node.key) : undefined;
+    if (row) {
+      for (const [key, value] of Object.entries(row)) {
+        if (key === "node_key" || key === "node_type" || value === undefined) continue;
+        initial[key] = value;
       }
-    : { node_type: nodeType };
+    }
+  }
   return {
     typeKey: nodeType,
     fields: [],
     flattenedSchema: subset,
     initialDocument: initial,
+  };
+}
+
+async function wfStepMetaParamSchema(
+  catalogResolver: MetaCatalogResolver,
+  nodeType: string,
+  node: TreeEditorNode | null,
+  spec: Doc,
+): Promise<TreeParamSchema> {
+  const metaClass = wfNodeTypeToMetaClass(nodeType);
+  const ctx = await catalogResolver.loadMetaClass(metaClass);
+  const initialDocument: Record<string, unknown> = { node_type: nodeType };
+  if (node) {
+    initialDocument.node_key = node.key;
+    const row = specNodeRow(spec, node.key);
+    if (row) {
+      for (const [key, value] of Object.entries(row)) {
+        if (key === "node_key" || key === "node_type" || value === undefined) continue;
+        initialDocument[key] = value;
+      }
+    }
+  }
+  return {
+    typeKey: nodeType,
+    fields: ctx.fields,
+    flattenedSchema: ctx.flattenedSchema,
+    bundledSchema: ctx.bundledSchema,
+    lineage: ctx.lineage,
+    initialDocument,
   };
 }
 
@@ -89,20 +129,16 @@ export function createWorkflowTreeDescriptor(opts: WorkflowTreeDescriptorOptions
       return filterChildTypesByCardinality(types, edgeRows, parent.key);
     },
     async paramSchema(node, childTypeKey) {
+      const spec = opts.getSpec();
       const typeKey = childTypeKey ?? node?.typeKey ?? "SEQUENCE";
-      if (childTypeKey && childTypeKey !== "ACTION") {
-        return {
-          typeKey: childTypeKey,
-          fields: [],
-          flattenedSchema: { type: "object", properties: {} },
-          initialDocument: {},
-        };
+      if (childTypeKey && opts.catalogResolver) {
+        return wfStepMetaParamSchema(opts.catalogResolver, childTypeKey, null, spec);
       }
-      if (node?.typeKey === "ACTION" && !childTypeKey) {
-        const actionName = opts.getSpec();
-        const row = (Array.isArray(actionName.nodes) ? actionName.nodes : []).find(
-          (n) => n && typeof n === "object" && String((n as Record<string, unknown>).node_key) === node.key,
-        ) as Record<string, unknown> | undefined;
+      if (childTypeKey) {
+        return nodeParamSchema(null, childTypeKey, spec);
+      }
+      if (node?.typeKey === "ACTION") {
+        const row = specNodeRow(spec, node.key);
         const action = typeof row?.action_name === "string" ? row.action_name : "";
         let paramSchema: Record<string, unknown> = { type: "object", properties: {} };
         if (action) {
@@ -124,7 +160,10 @@ export function createWorkflowTreeDescriptor(opts: WorkflowTreeDescriptorOptions
           },
         };
       }
-      return nodeParamSchema(node, typeKey);
+      if (opts.catalogResolver) {
+        return wfStepMetaParamSchema(opts.catalogResolver, typeKey, node, spec);
+      }
+      return nodeParamSchema(node, typeKey, spec);
     },
     async add(parent, childType, _position, document) {
       const parentKey = parent?.key ?? null;

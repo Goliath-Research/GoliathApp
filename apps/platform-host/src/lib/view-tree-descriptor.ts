@@ -121,7 +121,6 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
           });
         }
       }
-      types.push({ typeKey: "edit_params", label: "Edit parameters", linkName: "__params__" });
       return types;
     },
     async paramSchema(node, childTypeKey) {
@@ -154,9 +153,6 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
       const doc = opts.getDocument();
       if (!parent) throw new Error("Cannot add without parent");
       const typeKey = childType.typeKey;
-      if (typeKey === "edit_params") {
-        throw new Error("Use edit parameters on the selected node");
-      }
       const depth = maxViewTreeStructuralDepth(doc.tree.nodes);
       if (depth >= VIEW_TREE_MAX_DEPTH) {
         throw new Error(`View tree depth limit (${VIEW_TREE_MAX_DEPTH}) reached`);

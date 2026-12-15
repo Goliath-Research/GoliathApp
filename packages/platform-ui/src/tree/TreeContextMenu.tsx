@@ -1,11 +1,29 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { TreeEditorNode, TreeNodeTypeOption } from "./types.js";
 
 export type TreeContextMenuItem =
   | { kind: "action"; id: string; label: string; disabled?: boolean; onSelect: () => void }
   | { kind: "submenu"; id: string; label: string; disabled?: boolean; options: TreeNodeTypeOption[]; onSelect: (opt: TreeNodeTypeOption) => void };
+
+const MENU_MARGIN = 8;
+
+function clampMenuPosition(
+  el: HTMLElement,
+  preferredLeft: number,
+  preferredTop: number,
+): { left: number; top: number } {
+  const rect = el.getBoundingClientRect();
+  const width = rect.width || el.offsetWidth;
+  const height = rect.height || el.offsetHeight;
+  const maxLeft = Math.max(MENU_MARGIN, window.innerWidth - width - MENU_MARGIN);
+  const maxTop = Math.max(MENU_MARGIN, window.innerHeight - height - MENU_MARGIN);
+  return {
+    left: Math.min(Math.max(MENU_MARGIN, preferredLeft), maxLeft),
+    top: Math.min(Math.max(MENU_MARGIN, preferredTop), maxTop),
+  };
+}
 
 export type TreeContextMenuProps = {
   open: boolean;
@@ -81,8 +99,11 @@ export function TreeContextMenu({
 }: TreeContextMenuProps) {
   const menuId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
+  const submenuRef = useRef<HTMLDivElement>(null);
   const [submenuOpen, setSubmenuOpen] = useState<string | null>(null);
   const [focusIndex, setFocusIndex] = useState(0);
+  const [menuPos, setMenuPos] = useState({ left: x, top: y });
+  const [submenuFlipLeft, setSubmenuFlipLeft] = useState(false);
 
   const flatFocusables = useCallback((): HTMLElement[] => {
     if (!menuRef.current) return [];
@@ -93,11 +114,32 @@ export function TreeContextMenu({
     if (!open) {
       setSubmenuOpen(null);
       setFocusIndex(0);
+      setSubmenuFlipLeft(false);
       return;
     }
+    setMenuPos({ left: x, top: y });
     const t = window.setTimeout(() => flatFocusables()[0]?.focus(), 0);
     return () => window.clearTimeout(t);
-  }, [open, flatFocusables]);
+  }, [open, x, y, flatFocusables]);
+
+  useLayoutEffect(() => {
+    if (!open || !menuRef.current) return;
+    const next = clampMenuPosition(menuRef.current, x, y);
+    setMenuPos(next);
+  }, [open, x, y, items, submenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!open || !submenuOpen || !menuRef.current || !submenuRef.current) {
+      setSubmenuFlipLeft(false);
+      return;
+    }
+    const menuRect = menuRef.current.getBoundingClientRect();
+    const subRect = submenuRef.current.getBoundingClientRect();
+    const width = subRect.width || submenuRef.current.offsetWidth;
+    const overflowRight = menuRect.right + width + MENU_MARGIN > window.innerWidth;
+    const roomLeft = menuRect.left - width - MENU_MARGIN >= 0;
+    setSubmenuFlipLeft(overflowRight && roomLeft);
+  }, [open, submenuOpen, items]);
 
   useEffect(() => {
     if (!open) return;
@@ -145,7 +187,7 @@ export function TreeContextMenu({
       role="menu"
       aria-label="Tree node actions"
       data-testid={testId}
-      style={{ position: "fixed", left: x, top: y, zIndex: 80 }}
+      style={{ position: "fixed", left: menuPos.left, top: menuPos.top, zIndex: 80 }}
     >
       {items.map((item, idx) => {
         if (item.kind === "action") {
@@ -195,7 +237,13 @@ export function TreeContextMenu({
               {item.label} ▸
             </button>
             {openSub ? (
-              <div id={subId} className="g-tree-menu__submenu" role="menu" aria-label={`${item.label} types`}>
+              <div
+                id={subId}
+                ref={submenuRef}
+                className={`g-tree-menu__submenu${submenuFlipLeft ? " g-tree-menu__submenu--flip-left" : ""}`}
+                role="menu"
+                aria-label={`${item.label} types`}
+              >
                 {item.options.map((opt) => (
                   <button
                     key={`${opt.typeKey}:${opt.linkName ?? ""}`}
