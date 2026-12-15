@@ -1,10 +1,18 @@
 import { resolve } from "node:path";
 
-import { expect, test, type TestInfo } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 function artifactScreenshotPath(testInfo: TestInfo, filename: string): string {
   const artifactDir = process.env.PLAYWRIGHT_SCREENSHOT_DIR;
   return artifactDir ? resolve(artifactDir, filename) : testInfo.outputPath(filename);
+}
+
+async function selectSemanticRequest(page: Page, requestCode: string) {
+  const select = page.locator("select").filter({
+    has: page.locator(`option[value="${requestCode}"]`),
+  });
+  await expect(select).toHaveCount(1, { timeout: 30_000 });
+  await select.selectOption(requestCode);
 }
 
 test.describe("operator view tree editor", () => {
@@ -24,14 +32,13 @@ test.describe("operator view tree editor", () => {
 
     await page.getByLabel("Title").fill(childTitle);
     await page.getByLabel("Description").fill("Child view for 1:N aggregates");
-    const semanticSelect = page.getByLabel("Semantic request");
-    await semanticSelect.selectOption({ label: /Item/ });
-    await page.getByTestId("view-editor-tab-advanced").click();
+    await selectSemanticRequest(page, "inv.item.list");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("View saved")).toBeVisible({ timeout: 15_000 });
 
     await page.getByRole("button", { name: "Add view" }).click();
     await page.getByLabel("Title").fill(title);
+    await selectSemanticRequest(page, "inv.item.list");
     await page.getByTestId("view-editor-tab-tree").click();
     await expect(page.getByTestId("operator-view-tree")).toBeVisible();
 
