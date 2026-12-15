@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { resolveRecordPrimaryKey } from "@goliath/platform-ui";
 import {
   isPortalBridgeConfigured,
+  portalSessionListOperatorViews,
   portalSessionSearchReferences,
   PortalSessionDeniedError,
 } from "@/server/portal/bridge";
@@ -56,6 +57,20 @@ export async function GET(request: Request) {
           };
         })
         .filter((item): item is { value: string; label: string; detail: string } => item !== null);
+      return withSessionCookie(NextResponse.json({ kind, rows }), token);
+    }
+
+    if (kind === "operator_view") {
+      const views = await portalSessionListOperatorViews(token);
+      const needle = query.trim().toLowerCase();
+      const rows = views
+        .filter((v) => !needle || v.title.toLowerCase().includes(needle))
+        .slice(0, limit)
+        .map((v) => ({
+          value: String(v.viewId),
+          label: v.title,
+          detail: v.semanticRequestCode ?? v.metaClassName ?? null,
+        }));
       return withSessionCookie(NextResponse.json({ kind, rows }), token);
     }
 

@@ -19,6 +19,7 @@ export const PLATFORM_REFERENCE_KINDS = [
   "semantic_target_function",
   "semantic_template_target",
   "permission",
+  "operator_view",
 ] as const;
 
 export function referenceSearchUrl(kind: string, query: string, limit = 50): string {

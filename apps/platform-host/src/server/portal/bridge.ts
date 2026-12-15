@@ -1444,6 +1444,27 @@ export async function portalSessionRunSemanticRequest(
   });
 }
 
+export async function portalSessionRunOperatorViewTree(
+  sessionToken: string,
+  viewId: number,
+  paramsJson: Record<string, unknown> = {},
+): Promise<Record<string, unknown>[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT * FROM portal.sp_session_run_operator_view_tree($1, $2, $3::jsonb)`,
+        [sessionToken, viewId, JSON.stringify(paramsJson)],
+      );
+      return result.rows.map((row) => {
+        const value = Object.values(row)[0];
+        return (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+      });
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
 export async function portalSessionListOperatorViews(sessionToken: string): Promise<OperatorViewRow[]> {
   return withClient(async (client) => {
     try {
