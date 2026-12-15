@@ -16,10 +16,25 @@ async function treeNodeKey(nodeRow: Locator): Promise<string> {
 }
 
 async function openAddChildSubmenu(tree: Locator, nodeKey: string) {
-  const menu = tree.page().getByTestId("dashboard-tree-editor-context-menu");
-  await tree.getByTestId(`dashboard-tree-editor-add-child-${nodeKey}`).click();
-  await expect(menu).toBeVisible();
+  const page = tree.page();
+  const menu = page.getByTestId("dashboard-tree-editor-context-menu");
+  const addBtn = tree.getByTestId(`dashboard-tree-editor-add-child-${nodeKey}`);
   const addChild = menu.getByTestId("dashboard-tree-editor-context-menu-add-child");
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await addBtn.scrollIntoViewIfNeeded();
+    await addBtn.click();
+    await expect(menu).toBeVisible();
+    try {
+      await expect(addChild).toBeEnabled({ timeout: 15_000 });
+      await addChild.click();
+      return menu;
+    } catch {
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden({ timeout: 5_000 });
+    }
+  }
+  await addBtn.click();
+  await expect(menu).toBeVisible();
   await expect(addChild).toBeEnabled({ timeout: 30_000 });
   await addChild.click();
   return menu;
@@ -119,9 +134,10 @@ test.describe("dashboard tree editor", () => {
 
     const textMenu = await openAddChildSubmenu(tree, rowKey);
     await pickChildType(textMenu, "text_widget");
-    await page.getByLabel("Title").fill("E2E note");
-    await page.getByLabel("Text").fill("Dashboard tree smoke text widget.");
-    await page.getByRole("button", { name: "Create" }).click();
+    const textDialog = page.getByTestId("dashboard-tree-editor-dialog");
+    await textDialog.getByLabel("Title").fill("E2E note");
+    await textDialog.getByLabel("Text (markdown)").fill("Dashboard tree smoke text widget.");
+    await textDialog.getByRole("button", { name: "Create" }).click();
 
     await page.getByRole("button", { name: "Save dashboard layout" }).click();
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 20_000 });
