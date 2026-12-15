@@ -525,6 +525,6 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION portal.sp_session_run_operator_view_tree(text, bigint, jsonb) TO goliath_portal;
+-- EXECUTE granted via database_gateway_roles.sql (GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA portal).
 
 COMMIT;
