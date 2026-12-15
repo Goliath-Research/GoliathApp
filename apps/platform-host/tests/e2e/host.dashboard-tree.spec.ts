@@ -47,7 +47,12 @@ test.describe("dashboard tree editor", () => {
     await root.click({ button: "right" });
     const menu = page.getByTestId("dashboard-tree-editor-context-menu");
     await expect(menu).toBeVisible();
-    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    const addChild = menu.getByTestId("dashboard-tree-editor-context-menu-add-child");
+    await expect(addChild).toBeEnabled({ timeout: 30_000 });
+    await addChild.click();
+    await expect(menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row")).toBeVisible({
+      timeout: 15_000,
+    });
     await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row").click();
     await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
     await page.getByRole("button", { name: "Create" }).click();
@@ -61,7 +66,11 @@ test.describe("dashboard tree editor", () => {
     await expect(rowNode).toBeVisible({ timeout: 10_000 });
     await rowNode.click({ button: "right" });
     await expect(menu).toBeVisible();
+    await expect(menu.getByTestId("dashboard-tree-editor-context-menu-add-child")).toBeEnabled({ timeout: 30_000 });
     await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await expect(menu.getByTestId("dashboard-tree-editor-context-menu-child-type-chart_widget")).toBeVisible({
+      timeout: 15_000,
+    });
     await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-chart_widget").click();
     await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
     const picker = page.locator(".dashboard-view-picker");

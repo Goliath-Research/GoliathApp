@@ -132,13 +132,17 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       if (parent == null) return [];
       const layout = opts.getLayout();
       const metaClass = dashboardKindToMetaClass(parent.typeKey as DashboardNodeKind);
-      let types: TreeNodeTypeOption[];
+      let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parent.typeKey);
       try {
-        types = await fetchMetaChildTypes(metaClass);
+        const metaTypes = await fetchMetaChildTypes(metaClass);
+        if (metaTypes.length > 0) {
+          const byKey = new Map<string, TreeNodeTypeOption>();
+          for (const t of [...types, ...metaTypes]) byKey.set(t.typeKey, t);
+          types = [...byKey.values()];
+        }
       } catch {
-        types = fallbackDashboardChildTypes(parent.typeKey);
+        /* keep fallback */
       }
-      if (types.length === 0) types = fallbackDashboardChildTypes(parent.typeKey);
       const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
       let filtered = filterDashboardChildTypesByCardinality(types, nodeRows, parent.key);
       if (filtered.length === 0) {

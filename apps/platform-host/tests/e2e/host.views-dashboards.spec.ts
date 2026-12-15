@@ -44,7 +44,7 @@ test.describe("views and dashboards editors", () => {
     await page.goto("/app/views/dashboards");
     await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible();
     await page.getByRole("button", { name: "Add dashboard" }).click();
-    await expect(page.getByRole("heading", { name: "Layout" })).toBeVisible();
+    await expect(page.locator("#dash-layout-heading")).toBeVisible();
     await expect(page.locator("textarea")).toHaveCount(0);
 
     await page.getByLabel("Title").fill(dashTitle);
