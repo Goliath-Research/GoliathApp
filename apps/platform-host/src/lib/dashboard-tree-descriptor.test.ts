@@ -1,11 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDashboardTreeDescriptor } from "./dashboard-tree-descriptor";
-import { fallbackDashboardChildTypes, resolveDashboardParentKind } from "./dashboard-tree-child-rules";
+import {
+  fallbackDashboardChildTypes,
+  filterDashboardChildTypesByCardinality,
+  resolveDashboardParentKind,
+} from "./dashboard-tree-child-rules";
 import { newDashboardTreeLayout } from "./operator-dashboard-tree";
 import { addDashboardTreeNode } from "./operator-dashboard-tree-graph";
 import { rowWidgetWidthSum } from "./operator-dashboard-tree";
 
 describe("dashboard-tree-descriptor", () => {
+  it("ignores maxCard 0 when filtering child types", () => {
+    const opts = [{ typeKey: "row", label: "Row", minCard: 0, maxCard: 0 }];
+    const filtered = filterDashboardChildTypesByCardinality(
+      opts,
+      [{ parentKey: "root", kind: "row" }],
+      "root",
+    );
+    expect(filtered).toHaveLength(1);
+  });
+
   it("resolves Meta class names to child-rule keys", () => {
     expect(resolveDashboardParentKind("dashboard/Root", "root")).toBe("root");
     expect(resolveDashboardParentKind("dashboard/Row", "row_1")).toBe("row");

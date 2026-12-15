@@ -119,7 +119,7 @@ export function filterDashboardChildTypesByCardinality(
   return options.filter((opt) => {
     const count = countDashboardChildren(nodes, parentKey, opt.typeKey);
     const max = opt.maxCard;
-    if (max != null && count >= max) return false;
+    if (max != null && max > 0 && count >= max) return false;
     return true;
   });
 }
