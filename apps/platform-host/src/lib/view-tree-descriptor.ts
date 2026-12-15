@@ -150,10 +150,11 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
         referencedViewId: raw?.referencedViewId ?? null,
       });
     },
-    async add(parent, childTypeKey, position, document) {
+    async add(parent, childType, position, document) {
       const doc = opts.getDocument();
       if (!parent) throw new Error("Cannot add without parent");
-      if (childTypeKey === "edit_params") {
+      const typeKey = childType.typeKey;
+      if (typeKey === "edit_params") {
         throw new Error("Use edit parameters on the selected node");
       }
       const depth = maxViewTreeStructuralDepth(doc.tree.nodes);
@@ -162,14 +163,14 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
       }
       let next = doc;
       const entityCode = entityForParent(doc, parent);
-      if (childTypeKey.startsWith("field:")) {
-        const field = childTypeKey.slice("field:".length);
+      if (typeKey.startsWith("field:")) {
+        const field = typeKey.slice("field:".length);
         next = addViewTreeNode(next, parent.key, "field", {
           attributeCode: field,
           params: { label: String(document.label ?? field) },
         });
-      } else if (childTypeKey.startsWith("relation_n1:")) {
-        const code = childTypeKey.slice("relation_n1:".length);
+      } else if (typeKey.startsWith("relation_n1:")) {
+        const code = typeKey.slice("relation_n1:".length);
         const rels = await opts.fetchRelations(entityCode);
         const rel = rels.find((r) => r.code === code);
         next = addViewTreeNode(next, parent.key, "relation_n1", {
@@ -178,8 +179,8 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
           cardinality: "many_to_one",
           params: { label: rel?.displayName ?? code },
         });
-      } else if (childTypeKey.startsWith("relation_1n:")) {
-        const code = childTypeKey.slice("relation_1n:".length);
+      } else if (typeKey.startsWith("relation_1n:")) {
+        const code = typeKey.slice("relation_1n:".length);
         const rels = await opts.fetchRelations(entityCode);
         const rel = rels.find((r) => r.code === code);
         const refId = document.referencedViewId;
@@ -191,7 +192,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
           params: { label: rel?.displayName ?? code },
         });
       } else {
-        throw new Error(`Unknown child type ${childTypeKey}`);
+        throw new Error(`Unknown child type ${typeKey}`);
       }
       if (position != null && next.tree.nodes.length > 0) {
         const added = next.tree.nodes[next.tree.nodes.length - 1];

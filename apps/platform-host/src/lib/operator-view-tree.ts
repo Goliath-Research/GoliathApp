@@ -157,7 +157,8 @@ function normalizeOutputAggs(value: unknown): ViewOutputAggregation[] | undefine
       label: typeof row.label === "string" ? row.label : undefined,
       rowFilter: row.rowFilter as ViewFilter | undefined,
       sortField: typeof row.sortField === "string" ? row.sortField : undefined,
-      sortDirection: row.sortDirection === "desc" ? "desc" : row.sortDirection === "asc" ? "asc" : undefined,
+      sortDirection:
+        row.sortDirection === "desc" ? ("desc" as const) : row.sortDirection === "asc" ? ("asc" as const) : undefined,
     }))
     .filter((a) => a.key.length > 0);
 }

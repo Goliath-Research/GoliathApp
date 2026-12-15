@@ -102,7 +102,6 @@ export function OperatorViewTreePanel({
         descriptor={descriptor}
         catalogResolver={catalogResolver}
         testId="operator-view-tree"
-        title="View relationship tree"
       />
     </div>
   );
