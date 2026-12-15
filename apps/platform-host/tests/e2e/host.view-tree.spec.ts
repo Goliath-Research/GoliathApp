@@ -16,12 +16,18 @@ async function selectSemanticRequest(page: Page, requestCode: string) {
 }
 
 test.describe("operator view tree editor", () => {
+  test.skip(
+    () => process.env.PLAYWRIGHT_AUTH_E2E !== "1",
+    "requires PG seed + dev login (CI frontend job)",
+  );
+
   test("shows every relation returned for an anchor (incl. many_to_many)", async ({ page }, testInfo) => {
-    test.skip(
-      () => process.env.PLAYWRIGHT_AUTH_E2E !== "1",
-      "requires PG seed + dev login (CI frontend job)",
-    );
-    await page.route("**/api/portal/views/relations?entityCode=inv.bundle*", async (route) => {
+    await page.route("**/api/portal/views/relations**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("entityCode") !== "inv.item") {
+        await route.continue();
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -75,10 +81,6 @@ test.describe("operator view tree editor", () => {
       fullPage: true,
     });
   });
-  test.skip(
-    () => process.env.PLAYWRIGHT_AUTH_E2E !== "1",
-    "requires PG seed + dev login (CI frontend job)",
-  );
 
   test("tree menu, 1:N aggregates, diagram, save round-trip", async ({ page }, testInfo) => {
     test.setTimeout(180_000);
@@ -92,7 +94,7 @@ test.describe("operator view tree editor", () => {
 
     await page.getByLabel("Title").fill(childTitle);
     await page.getByLabel("Description").fill("Child view for 1:N aggregates");
-    await selectSemanticRequest(page, "inv.item.list");
+    await selectSemanticRequest(page, "inv.stock_lot.by_item");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("View saved")).toBeVisible({ timeout: 15_000 });
     await page
@@ -133,22 +135,20 @@ test.describe("operator view tree editor", () => {
         path: artifactScreenshotPath(testInfo, "operator-view-tree-1n-view-picker.png"),
         fullPage: true,
       });
-      const viewRadios = picker.locator('input[type="radio"]');
-      const radioCount = await viewRadios.count();
-      if (radioCount > 1) {
-        await viewRadios.nth(1).check();
-      } else if (radioCount === 1) {
-        await viewRadios.first().check();
-      }
-      const childViewOption = picker.locator('input[type="radio"]').filter({ hasNot: page.locator('[value="default"]') }).first();
-      if (await childViewOption.count()) {
-        await childViewOption.check();
+      const childViewRadio = picker.getByRole("radio", { name: new RegExp(childTitle, "i") }).first();
+      if (await childViewRadio.count()) {
+        await childViewRadio.check();
+      } else {
+        const concreteView = picker.locator('input[type="radio"]').and(page.locator(':not([value="default"])')).first();
+        if (await concreteView.count()) {
+          await concreteView.check();
+        }
       }
       await dialog.getByTestId("view-tree-relation-1n-label").fill("Stock lots branch");
       const submit = dialog.getByTestId("view-tree-relation-1n-submit");
-      if (await submit.isEnabled()) {
-        await submit.click();
-      }
+      await expect(submit).toBeEnabled({ timeout: 30_000 });
+      await submit.click();
+      await expect(dialog).toBeHidden({ timeout: 15_000 });
     }
 
     const lotsRow = page.locator('[data-testid^="operator-view-tree-node-"]').filter({ hasText: /stock_lots|Stock lots/i }).first();
@@ -167,6 +167,12 @@ test.describe("operator view tree editor", () => {
         path: artifactScreenshotPath(testInfo, "operator-view-tree-1n-aggregates.png"),
         fullPage: true,
       });
+    }
+
+    const leftoverDialog = page.getByTestId("operator-view-tree-dialog");
+    if (await leftoverDialog.isVisible()) {
+      await leftoverDialog.getByRole("button", { name: /^Close/ }).click();
+      await expect(leftoverDialog).toBeHidden({ timeout: 15_000 });
     }
 
     await page.getByTestId("operator-view-tree-view-diagram").click();
