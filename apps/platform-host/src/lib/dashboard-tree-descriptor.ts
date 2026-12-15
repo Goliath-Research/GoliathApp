@@ -157,6 +157,9 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
         const used = rowWidgetWidthSum(layout.tree.nodes, parent.key);
         if (used >= 12) return [];
       }
+      if (filtered.length === 0 && parent.key === "root") {
+        return fallbackDashboardChildTypes("root");
+      }
       return filtered;
     },
     async paramSchema(node, childTypeKey) {

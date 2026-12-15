@@ -33,6 +33,13 @@ BEGIN
     UPDATE "Meta"."Classes" SET "IsAbstract" = true WHERE "ID" = v_base_id AND NOT "IsAbstract";
   END IF;
 
+  INSERT INTO "Meta"."MetaLinks" ("ClassID", "Name", "TargetClassID", "MinCard", "MaxCard", "IsHierarchical", branch_kind)
+  SELECT v_base_id, 'Parent', v_base_id, 0, NULL, true, NULL
+  WHERE NOT EXISTS (
+    SELECT 1 FROM "Meta"."MetaLinks" ml
+    WHERE ml."ClassID" = v_base_id AND ml."Name" = 'Parent' AND ml."IsHierarchical"
+  );
+
   FOREACH v_type IN ARRAY v_types LOOP
     v_name := 'dashboard/' || v_type;
     SELECT c."ID" INTO v_class_id FROM "Meta"."Classes" c WHERE c."Name" = v_name;
