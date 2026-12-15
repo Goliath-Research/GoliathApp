@@ -1,7 +1,9 @@
 "use client";
 
+import { createPlatformBffClient } from "@goliath/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RecordDialog, RecordGrid } from "@goliath/platform-ui";
+import { createHostMetaCatalogResolver } from "@/lib/meta-catalog-resolver";
 import {
   DEFAULT_VIEW_DEFINITION,
   mergeVizOverride,
