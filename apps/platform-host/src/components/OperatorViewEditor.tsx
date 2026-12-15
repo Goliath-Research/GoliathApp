@@ -17,7 +17,16 @@ import {
   type ViewVisibility,
   type VisualizationType,
 } from "@/lib/operator-view-definition";
+import {
+  VIEW_DEFINITION_VERSION_TREE,
+  flatDefinitionToTreeDocument,
+  newViewTreeDocument,
+  parseViewTreeDocument,
+  treeDocumentToFlatDefinition,
+  type ViewTreeDocument,
+} from "@/lib/operator-view-tree";
 import { ViewVisualizationPreview } from "@/components/ViewVisualizationPreview";
+import { OperatorViewTreePanel } from "@/components/OperatorViewTreePanel";
 
 type CatalogEntry = {
   requestCode: string;
@@ -82,10 +91,30 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
   const [previewRows, setPreviewRows] = useState<Record<string, unknown>[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [editTab, setEditTab] = useState<"tree" | "advanced">("tree");
+  const [treeDoc, setTreeDoc] = useState<ViewTreeDocument | null>(null);
+  const [persistAsTree, setPersistAsTree] = useState(false);
   /** Drawer over the views grid: "view" shows the live preview, "edit" the editor + preview. */
   const [drawer, setDrawer] = useState<"view" | "edit" | null>(initialViewId != null ? "view" : null);
 
   const hierarchyClasses = useMemo(() => metaClasses, [metaClasses]);
+
+  const anchorEntityCode = useMemo(() => {
+    if (sourceKind === "semantic" && requestCode) {
+      const entry = catalog.find((c) => c.requestCode === requestCode);
+      if (entry) return `${entry.namespace}.${entry.entityCode}`;
+    }
+    if (sourceKind === "meta" && metaClass) {
+      const short = metaClass.includes("/") ? metaClass.split("/").pop() : metaClass;
+      return short ? `platform.${short}` : "platform.entity";
+    }
+    return "core.organization";
+  }, [sourceKind, requestCode, catalog, metaClass]);
+
+  const viewPickerOptions = useMemo(
+    () => views.map((v) => ({ viewId: v.viewId, title: v.title })),
+    [views],
+  );
 
   const refreshViews = useCallback(async () => {
     const res = await fetch("/api/portal/views", { credentials: "same-origin" });
@@ -115,6 +144,36 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
 
   const runPreview = useCallback(async () => {
     setStatus(null);
+    const useTreeRunner =
+      persistAsTree &&
+      typeof selectedId === "number" &&
+      treeDoc != null &&
+      treeDoc.definitionVersion === VIEW_DEFINITION_VERSION_TREE;
+    if (useTreeRunner) {
+      const catalogEntry = catalog.find((c) => c.requestCode === requestCode);
+      const params = buildSemanticRunParams(treeDocumentToFlatDefinition(treeDoc), catalogEntry?.paramsSchema);
+      const res = await fetch("/api/portal/views/run-tree", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ viewId: selectedId, params }),
+      });
+      if (!res.ok) {
+        let errDetail = "";
+        try {
+          const errBody = (await res.json()) as { error?: string };
+          if (errBody.error) errDetail = `: ${errBody.error}`;
+        } catch {
+          // ignore
+        }
+        setStatus(`Preview failed${errDetail}`);
+        setPreviewRows([]);
+        return;
+      }
+      const body = (await res.json()) as { rows: Record<string, unknown>[] };
+      setPreviewRows(body.rows ?? []);
+      return;
+    }
     if (sourceKind === "semantic" && requestCode) {
       const catalogEntry = catalog.find((c) => c.requestCode === requestCode);
       const params = buildSemanticRunParams(definition, catalogEntry?.paramsSchema);
@@ -155,7 +214,7 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
       );
       setPreviewRows(applyViewDefinitionToRows(docs, definition));
     }
-  }, [catalog, sourceKind, requestCode, metaClass, definition]);
+  }, [catalog, sourceKind, requestCode, metaClass, definition, persistAsTree, selectedId, treeDoc]);
 
   const loadView = useCallback(
     async (viewId: number) => {
@@ -184,13 +243,30 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
         setSourceKind("meta");
         setMetaClass(v.metaClassName);
       }
-      setDefinition(parseViewDefinition(v.paramsJson));
+      const treeParsed = parseViewTreeDocument(v.paramsJson);
+      if (treeParsed) {
+        setTreeDoc(treeParsed);
+        setPersistAsTree(true);
+        setDefinition(treeDocumentToFlatDefinition(treeParsed));
+      } else {
+        const flat = parseViewDefinition(v.paramsJson);
+        setDefinition(flat);
+        const anchor =
+          v.semanticRequestCode != null
+            ? (() => {
+                const entry = catalog.find((c) => c.requestCode === v.semanticRequestCode);
+                return entry ? `${entry.namespace}.${entry.entityCode}` : "core.entity";
+              })()
+            : "platform.entity";
+        setTreeDoc(flatDefinitionToTreeDocument(flat, anchor));
+        setPersistAsTree(false);
+      }
       setVisibility(
         v.visibility === "organization" || v.visibility === "private" ? v.visibility : "scope",
       );
       setDirty(false);
     },
-    [],
+    [catalog],
   );
 
   useEffect(() => {
@@ -202,6 +278,9 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
       setTitle("");
       setDescription("");
       setDefinition({ ...DEFAULT_VIEW_DEFINITION });
+      const anchor = anchorEntityCode ?? "core.organization";
+      setTreeDoc(newViewTreeDocument(anchor));
+      setPersistAsTree(false);
       setVisibility("scope");
       setDirty(false);
       return;
@@ -248,13 +327,25 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
 
   async function persist(saveAs: boolean) {
     setStatus(null);
+    const paramsJson =
+      editTab === "tree" && treeDoc
+        ? {
+            ...treeDoc,
+            limit: definition.limit,
+            sort: definition.sort,
+            filters: definition.filters,
+            visualization: definition.visualization,
+            visibility,
+            isDefaultView: treeDoc.isDefaultView,
+          }
+        : definition;
     const payload = {
       viewId: saveAs || selectedId === "new" ? undefined : selectedId,
       title: title.trim(),
       description: description.trim(),
       semanticRequestCode: sourceKind === "semantic" ? requestCode : null,
       metaClassName: sourceKind === "meta" ? metaClass : null,
-      paramsJson: definition,
+      paramsJson,
       visibility,
     };
     const res = await fetch("/api/portal/views", {
@@ -270,6 +361,9 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
     const body = (await res.json()) as { viewId: number };
     setStatus(saveAs ? "Saved as new view" : "View saved");
     setSelectedId(body.viewId);
+    if (editTab === "tree") {
+      setPersistAsTree(true);
+    }
     setDirty(false);
     await refreshViews();
   }
@@ -333,11 +427,52 @@ export function OperatorViewEditor({ catalog, metaClasses, initialViews, initial
         {drawer === "edit" ? (
           <section aria-labelledby="view-editor-heading" className="g-portal-view-editor__main">
             <h3 id="view-editor-heading">View editor</h3>
+            <div className="g-portal-view-editor__tabs" role="tablist" aria-label="View editor mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editTab === "tree"}
+                className={editTab === "tree" ? "g-host-button g-host-button--primary" : "g-host-button"}
+                onClick={() => setEditTab("tree")}
+                data-testid="view-editor-tab-tree"
+              >
+                Tree
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editTab === "advanced"}
+                className={editTab === "advanced" ? "g-host-button g-host-button--primary" : "g-host-button"}
+                onClick={() => setEditTab("advanced")}
+                data-testid="view-editor-tab-advanced"
+              >
+                Advanced
+              </button>
+            </div>
             <p className="g-host-home__lead">
-              Configure columns, filters, sort, and visualization with typed controls. Changes preview live below.
+              {editTab === "tree"
+                ? "Grow the view along semantic relationships. Aggregations on 1:N branches come from referenced views."
+                : "Configure columns, filters, sort, and visualization with typed controls. Changes preview live below."}
             </p>
 
-            <div className="g-portal-view-form g-portal-view-editor__form">
+            {editTab === "tree" && treeDoc ? (
+              <OperatorViewTreePanel
+                treeDoc={treeDoc}
+                anchorEntityCode={anchorEntityCode}
+                catalog={catalog}
+                viewOptions={viewPickerOptions}
+                onChange={(next) => {
+                  setTreeDoc(next);
+                  setDefinition(treeDocumentToFlatDefinition(next));
+                  markDirty();
+                }}
+              />
+            ) : null}
+
+            <div
+              className="g-portal-view-form g-portal-view-editor__form"
+              hidden={editTab !== "advanced"}
+            >
               <label>
                 Title
                 <input

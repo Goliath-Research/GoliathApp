@@ -134,6 +134,7 @@ SCRIPTS=(
   platform_god_architect.sql
   meta_model_semantic.sql
   portal_session_semantic_editors_api.sql
+  portal_operator_view_tree_compiler.sql
   portal_session_meta_tree_api.sql
   meta_metalink_branch_kind.sql
   portal_session_meta_tree_child_types.sql
