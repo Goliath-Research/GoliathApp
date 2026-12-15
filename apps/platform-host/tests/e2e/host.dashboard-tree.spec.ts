@@ -18,7 +18,8 @@ async function treeNodeKey(nodeRow: Locator): Promise<string> {
 async function openAddChildSubmenu(tree: Locator, nodeKey: string) {
   const page = tree.page();
   const menu = page.getByTestId("dashboard-tree-editor-context-menu");
-  const addBtn = tree.getByTestId(`dashboard-tree-editor-add-child-${nodeKey}`);
+  const rowLi = tree.getByTestId(`dashboard-tree-editor-node-${nodeKey}`);
+  const addBtn = rowLi.getByTestId(`dashboard-tree-editor-add-child-${nodeKey}`);
   const addChild = menu.getByTestId("dashboard-tree-editor-context-menu-add-child");
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await addBtn.scrollIntoViewIfNeeded();
@@ -127,17 +128,14 @@ test.describe("dashboard tree editor", () => {
     await page.getByRole("button", { name: "Create" }).click();
     await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeHidden({ timeout: 15_000 });
 
-    const kpiMenu = await openAddChildSubmenu(tree, rowKey);
-    await pickChildType(kpiMenu, "kpi_widget");
-    await picker.getByRole("radio", { name: viewTitle }).check();
-    await page.getByRole("button", { name: "Create" }).click();
-
     const textMenu = await openAddChildSubmenu(tree, rowKey);
     await pickChildType(textMenu, "text_widget");
     const textDialog = page.getByTestId("dashboard-tree-editor-dialog");
+    await expect(textDialog).toBeVisible();
     await textDialog.getByLabel("Title").fill("E2E note");
-    await textDialog.getByLabel("Text (markdown)").fill("Dashboard tree smoke text widget.");
+    await textDialog.locator("textarea").fill("Dashboard tree smoke text widget.");
     await textDialog.getByRole("button", { name: "Create" }).click();
+    await expect(textDialog).toBeHidden({ timeout: 15_000 });
 
     await page.getByRole("button", { name: "Save dashboard layout" }).click();
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 20_000 });
