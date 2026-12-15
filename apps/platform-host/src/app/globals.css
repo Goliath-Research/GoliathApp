@@ -1145,6 +1145,13 @@
 }
 .g-tree-menu__item:hover:not(:disabled) { background: var(--g-hover, rgba(80, 120, 220, 0.08)); }
 .g-tree-menu__item:disabled { opacity: 0.45; cursor: not-allowed; }
+.g-tree-menu__item--stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  white-space: normal;
+  max-width: 16rem;
+}
 .g-tree-menu__submenu-wrap { position: relative; }
 .g-tree-menu__submenu {
   position: absolute;

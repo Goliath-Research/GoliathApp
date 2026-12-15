@@ -20,6 +20,20 @@ export type TreeNodeTypeOption = {
   maxCard?: number | null;
 };
 
+/** Result of evaluating which child types may be added under a parent. */
+export type AllowedChildrenResult = {
+  types: TreeNodeTypeOption[];
+  /** When `types` is empty, human-readable reason (shown on disabled Add child). */
+  emptyReason?: string;
+};
+
+export function normalizeAllowedChildren(
+  result: TreeNodeTypeOption[] | AllowedChildrenResult,
+): AllowedChildrenResult {
+  if (Array.isArray(result)) return { types: result };
+  return result;
+}
+
 export type TreeParamSchema = {
   typeKey: string;
   fields: MetaClassField[];
@@ -49,7 +63,7 @@ export type TreeDescriptor<N extends TreeEditorNode = TreeEditorNode> = {
   title: string;
   noun?: string;
   load(): Promise<N[]>;
-  allowedChildren(parent: N | null): Promise<TreeNodeTypeOption[]>;
+  allowedChildren(parent: N | null): Promise<TreeNodeTypeOption[] | AllowedChildrenResult>;
   paramSchema(node: N | null, childTypeKey?: string): Promise<TreeParamSchema>;
   add(
     parent: N | null,
