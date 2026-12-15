@@ -602,3 +602,42 @@ def test_list_users_admin_cross_scope_isolation_for_zero_grant_members(
             conn.execute("SELECT user_id FROM portal.sp_session_list_users_admin(%s)", (token_non_admin,)).fetchall()
         assert "GS403" in str(exc.value)
 
+
+def test_org_scope_default_contract_allows_org_admin_invitation_and_rejects_break_glass(
+    invitation_env: dict[str, str],
+) -> None:
+    env = invitation_env
+    os.environ["GOLIATH_PORTAL_PASSWORD"] = PORTAL_TEST_PASSWORD
+    _org_id, scope_id, _admin_id, token = _admin_session(env, f"DefaultContractOrg-{uuid.uuid4().hex[:6]}")
+    issuer = f"https://login.default-contract.example/{uuid.uuid4().hex[:6]}/"
+    _seed_scope_provider(env, scope_id, issuer)
+    org_admin_role_id = _default_contract_role_id(env)
+
+    # Fresh org scope from sp_organization_create has an active default contract permitting organization_admin
+    # without any manual _seed_scope_contract call.
+    email = f"org-admin-invite-{uuid.uuid4().hex[:8]}@test.example"
+    conninfo = build_portal_conninfo()
+    with psycopg.connect(conninfo) as conn:
+        inv = conn.execute(
+            "SELECT invitation_id FROM portal.sp_session_create_invitation_scoped(%s, %s, %s, NULL)",
+            (token, email, org_admin_role_id),
+        ).fetchone()
+        assert inv is not None
+        assert int(inv[0]) > 0
+
+        # break_glass and god_architect are never invitable (GS400), even if a contract policy existed.
+        for forbidden_name in ("break_glass", "god_architect"):
+            forbidden_id = int(
+                _psql(
+                    f"""SELECT "ID" FROM "RBAC"."Roles" WHERE "Name" = '{forbidden_name}' LIMIT 1""",
+                    env,
+                )
+            )
+            with pytest.raises(psycopg.Error) as exc:
+                conn.execute(
+                    "SELECT invitation_id FROM portal.sp_session_create_invitation_scoped(%s, %s, %s, NULL)",
+                    (token, f"no-{forbidden_name}-{uuid.uuid4().hex[:6]}@test.example", forbidden_id),
+                )
+            assert "GS400" in str(exc.value)
+
+

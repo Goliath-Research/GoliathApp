@@ -23,6 +23,89 @@ WHERE NOT EXISTS (
   SELECT 1 FROM "RBAC"."Roles" r WHERE r."Name" = 'organization_admin'
 );
 
+CREATE OR REPLACE FUNCTION portal.sp_ensure_org_scope_default_contract(
+  p_organization_id integer,
+  p_scope_id integer
+)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_now timestamptz := now();
+  v_contract_id integer;
+  v_org_name text;
+  v_org_admin_role_id integer;
+BEGIN
+  IF p_organization_id IS NULL OR p_organization_id <= 0
+     OR p_scope_id IS NULL OR p_scope_id <= 0 THEN
+    RETURN;
+  END IF;
+
+  SELECT c."ContractID"
+  INTO v_contract_id
+  FROM "Contract"."ContractScopes" cs
+  INNER JOIN "Contract"."Contracts" c ON c."ContractID" = cs."ContractID"
+  WHERE cs."ScopeID" = p_scope_id
+    AND cs."Status" = 'ACTIVE'
+    AND cs."EffectiveFromUtc" <= v_now
+    AND (cs."EffectiveToUtc" IS NULL OR cs."EffectiveToUtc" >= v_now)
+    AND c."Status" = 'ACTIVE'
+    AND c."StartDateUtc" <= v_now
+    AND (c."EndDateUtc" IS NULL OR c."EndDateUtc" >= v_now)
+  ORDER BY cs."EffectiveFromUtc" DESC, c."ContractID" DESC
+  LIMIT 1;
+
+  IF v_contract_id IS NULL THEN
+    SELECT o."Name" INTO v_org_name
+    FROM portal."Organizations" o
+    WHERE o."ID" = p_organization_id;
+
+    INSERT INTO "Contract"."Contracts" (
+      "OrganizationID", "Name", "Status", "StartDateUtc", "EndDateUtc",
+      "PlanCode", "BillingCycle", "AutoRenew", "TermsVersion",
+      "CreatedAtUtc", "UpdatedAtUtc"
+    )
+    VALUES (
+      p_organization_id,
+      left(COALESCE(NULLIF(btrim(v_org_name), ''), 'Organization') || ' Default Contract', 200),
+      'ACTIVE',
+      v_now,
+      NULL,
+      NULL,
+      NULL,
+      true,
+      NULL,
+      v_now,
+      v_now
+    )
+    RETURNING "ContractID" INTO v_contract_id;
+
+    INSERT INTO "Contract"."ContractScopes" (
+      "ContractID", "ScopeID", "Status", "ActivatedAtUtc", "EffectiveFromUtc", "EffectiveToUtc"
+    )
+    VALUES (
+      v_contract_id, p_scope_id, 'ACTIVE', v_now, v_now, NULL
+    )
+    ON CONFLICT ("ContractID", "ScopeID") DO NOTHING;
+  END IF;
+
+  SELECT r."ID" INTO v_org_admin_role_id
+  FROM "RBAC"."Roles" r
+  WHERE r."Name" = 'organization_admin'
+  LIMIT 1;
+
+  IF v_org_admin_role_id IS NOT NULL THEN
+    INSERT INTO "Contract"."ContractRolePolicies" (
+      "ContractID", "RoleID", "GrantTypeAllowed", "RequiresApproval", "CreatedAtUtc"
+    )
+    VALUES (
+      v_contract_id, v_org_admin_role_id, 'SCOPED', false, v_now
+    )
+    ON CONFLICT ("ContractID", "RoleID") DO NOTHING;
+  END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION portal.sp_organization_create(
   p_name text,
   OUT organization_id integer,
@@ -51,6 +134,8 @@ BEGIN
     now()
   )
   RETURNING "ScopeID" INTO scope_id;
+
+  PERFORM portal.sp_ensure_org_scope_default_contract(organization_id, scope_id);
 END;
 $$;
 
@@ -168,3 +253,19 @@ AS $$
   WHERE m."OrganizationID" = p_organization_id
   ORDER BY u."FullName", u.email;
 $$;
+
+DO $seed_org_scope_default_contracts$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN
+    SELECT s."OrganizationID", s."ScopeID"
+    FROM "RBAC"."Scopes" s
+    WHERE s."ScopeType" = 'organization'
+      AND s."Active" = true
+      AND s."OrganizationID" IS NOT NULL
+  LOOP
+    PERFORM portal.sp_ensure_org_scope_default_contract(r."OrganizationID", r."ScopeID");
+  END LOOP;
+END
+$seed_org_scope_default_contracts$;

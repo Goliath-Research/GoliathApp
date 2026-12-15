@@ -503,6 +503,8 @@ DECLARE
   v_provider_id int;
   v_id bigint;
   v_role_ok boolean;
+  v_role_name text;
+  v_bypass_scope boolean;
 BEGIN
   SELECT * INTO v_ctx FROM portal.fn_session_security_admin_require(p_session_token, '/app/admin/users') LIMIT 1;
 
@@ -512,8 +514,20 @@ BEGIN
     PERFORM portal.fn_semantic_raise('GS400', 'default_role_id is required');
   END IF;
 
-  IF NOT EXISTS (SELECT 1 FROM "RBAC"."Roles" r WHERE r."ID" = p_default_role_id) THEN
+  SELECT r."Name"::text, COALESCE(r."BypassScope", false)
+  INTO v_role_name, v_bypass_scope
+  FROM "RBAC"."Roles" r
+  WHERE r."ID" = p_default_role_id;
+
+  IF v_role_name IS NULL THEN
     PERFORM portal.fn_semantic_raise('GS404', 'role not found');
+  END IF;
+
+  IF v_bypass_scope OR lower(btrim(v_role_name)) IN ('break_glass', 'god_architect') THEN
+    PERFORM portal.fn_semantic_raise(
+      'GS400',
+      'break_glass and global/bypass-scope roles cannot be assigned via invitations'
+    );
   END IF;
 
   SELECT a.is_allowed INTO v_role_ok
