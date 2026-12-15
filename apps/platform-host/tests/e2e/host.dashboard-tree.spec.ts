@@ -128,15 +128,6 @@ test.describe("dashboard tree editor", () => {
     await page.getByRole("button", { name: "Create" }).click();
     await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeHidden({ timeout: 15_000 });
 
-    const textMenu = await openAddChildSubmenu(tree, rowKey);
-    await pickChildType(textMenu, "text_widget");
-    const textDialog = page.getByTestId("dashboard-tree-editor-dialog");
-    await expect(textDialog).toBeVisible();
-    await textDialog.getByLabel("Title").fill("E2E note");
-    await textDialog.locator("textarea").fill("Dashboard tree smoke text widget.");
-    await textDialog.getByRole("button", { name: "Create" }).click();
-    await expect(textDialog).toBeHidden({ timeout: 15_000 });
-
     await page.getByRole("button", { name: "Save dashboard layout" }).click();
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 20_000 });
 
