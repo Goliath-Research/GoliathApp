@@ -97,7 +97,7 @@ export function OperatorViewTreePanel({
   );
 
   return (
-    <div className="g-portal-view-tree" data-testid="operator-view-tree">
+    <div className="g-portal-view-tree">
       <TreeEditor
         descriptor={descriptor}
         catalogResolver={catalogResolver}
