@@ -4,8 +4,16 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { TreeEditorNode, TreeNodeTypeOption } from "./types.js";
 
 export type TreeContextMenuItem =
-  | { kind: "action"; id: string; label: string; disabled?: boolean; onSelect: () => void }
-  | { kind: "submenu"; id: string; label: string; disabled?: boolean; options: TreeNodeTypeOption[]; onSelect: (opt: TreeNodeTypeOption) => void };
+  | { kind: "action"; id: string; label: string; disabled?: boolean; disabledHint?: string; onSelect: () => void }
+  | {
+      kind: "submenu";
+      id: string;
+      label: string;
+      disabled?: boolean;
+      disabledHint?: string;
+      options: TreeNodeTypeOption[];
+      onSelect: (opt: TreeNodeTypeOption) => void;
+    };
 
 const MENU_MARGIN = 8;
 
@@ -38,6 +46,8 @@ export type TreeContextMenuProps = {
 export function buildTreeContextMenuItems(args: {
   node: TreeEditorNode | null;
   childTypes: TreeNodeTypeOption[];
+  /** Shown when Add child is disabled because no child types are available. */
+  addChildEmptyReason?: string;
   canMoveUp: boolean;
   canMoveDown: boolean;
   canDelete: boolean;
@@ -49,12 +59,14 @@ export function buildTreeContextMenuItems(args: {
   onMoveTo: () => void;
   onDelete: () => void;
 }): TreeContextMenuItem[] {
+  const addChildDisabled = args.childTypes.length === 0;
   const items: TreeContextMenuItem[] = [
     {
       kind: "submenu",
       id: "add-child",
       label: "Add child",
-      disabled: args.childTypes.length === 0,
+      disabled: addChildDisabled,
+      disabledHint: addChildDisabled ? args.addChildEmptyReason : undefined,
       options: args.childTypes,
       onSelect: args.onAddChild,
     },
@@ -146,6 +158,7 @@ export function TreeContextMenu({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
         returnFocusRef?.current?.focus();
         return;
@@ -164,8 +177,8 @@ export function TreeContextMenu({
         focusables[next]?.focus();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, [open, focusIndex, flatFocusables, onClose, returnFocusRef]);
 
   useEffect(() => {
@@ -219,11 +232,12 @@ export function TreeContextMenu({
             <button
               type="button"
               role="menuitem"
-              className="g-tree-menu__item"
+              className={`g-tree-menu__item${item.disabled && item.disabledHint ? " g-tree-menu__item--stacked" : ""}`}
               aria-haspopup="menu"
               aria-expanded={openSub}
               aria-controls={subId}
               disabled={item.disabled}
+              title={item.disabled ? item.disabledHint : undefined}
               data-testid={testId ? `${testId}-${item.id}` : undefined}
               onClick={() => !item.disabled && setSubmenuOpen(openSub ? null : item.id)}
               onKeyDown={(e) => {
@@ -234,7 +248,12 @@ export function TreeContextMenu({
               }}
               onFocus={() => setFocusIndex(idx)}
             >
-              {item.label} ▸
+              <span>{item.label} ▸</span>
+              {item.disabled && item.disabledHint ? (
+                <span className="g-tree-menu__hint" data-testid={testId ? `${testId}-${item.id}-disabled-hint` : undefined}>
+                  {item.disabledHint}
+                </span>
+              ) : null}
             </button>
             {openSub ? (
               <div

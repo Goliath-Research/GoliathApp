@@ -263,6 +263,7 @@ export function RecordDialog({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (typeof document !== "undefined" && document.querySelector(".g-property-inspector-modal")) return;
+      if (typeof document !== "undefined" && document.querySelector(".g-tree-menu")) return;
       e.preventDefault();
       onClose();
     };

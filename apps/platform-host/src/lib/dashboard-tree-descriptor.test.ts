@@ -66,8 +66,34 @@ describe("dashboard-tree-descriptor", () => {
       typeKey: "dashboard/Root",
     };
     const children = await descriptor.allowedChildren(parent);
-    expect(children.some((c) => c.typeKey === "row")).toBe(true);
+    const types = Array.isArray(children) ? children : children.types;
+    expect(types.some((c) => c.typeKey === "row")).toBe(true);
     vi.unstubAllGlobals();
+  });
+
+  it("explains when a row has no remaining column width", async () => {
+    let layout = newDashboardTreeLayout({});
+    layout = addDashboardTreeNode(layout, "root", "row", { height: 2 });
+    const row = layout.tree.nodes.find((n) => n.kind === "row")!;
+    layout = addDashboardTreeNode(layout, row.key, "view_widget", { viewId: 1, width: 6 });
+    layout = addDashboardTreeNode(layout, row.key, "chart_widget", { viewId: 2, width: 6 });
+    const descriptor = createDashboardTreeDescriptor({
+      getLayout: () => layout,
+      setLayout: (next) => {
+        layout = next;
+      },
+      viewOptions: [
+        { viewId: 1, title: "A" },
+        { viewId: 2, title: "B" },
+      ],
+      fetchViewOutputFields: vi.fn(async () => []),
+    });
+    const rowNode = (await descriptor.load()).find((n) => n.typeKey === "row")!;
+    const allowed = await descriptor.allowedChildren(rowNode);
+    expect(allowed).toEqual({
+      types: [],
+      emptyReason: "Row is full (12/12 columns)",
+    });
   });
 
   it("rejects row widgets exceeding width 12", async () => {

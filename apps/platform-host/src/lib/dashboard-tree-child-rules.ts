@@ -143,3 +143,38 @@ export function fallbackDashboardChildTypes(parentKind: string): TreeNodeTypeOpt
     maxCard: r.maxCard,
   }));
 }
+
+/** Explain why no child types remain after rule evaluation (for disabled Add child). */
+export function explainDashboardEmptyAllowedChildren(args: {
+  parentKind: string;
+  parentKey: string;
+  nodes: Array<{ parentKey: string | null; kind: string }>;
+  candidateTypes: TreeNodeTypeOption[];
+  rowWidthUsed?: number;
+  rowWidthMax?: number;
+}): string {
+  const { parentKind, parentKey, nodes, candidateTypes } = args;
+  const rowMax = args.rowWidthMax ?? 12;
+
+  if (parentKind === "row") {
+    const used = args.rowWidthUsed;
+    if (used != null && used >= rowMax) {
+      return `Row is full (${used}/${rowMax} columns)`;
+    }
+  }
+
+  const stillAllowed = candidateTypes.filter((opt) => {
+    const max = opt.maxCard;
+    if (max == null || max <= 0) return true;
+    return countDashboardChildren(nodes, parentKey, opt.typeKey) < max;
+  });
+  if (candidateTypes.length > 0 && stillAllowed.length === 0) {
+    const capped = candidateTypes.filter((o) => o.maxCard != null && o.maxCard > 0);
+    if (capped.length === 1) {
+      return `Maximum children reached (${capped[0]!.maxCard})`;
+    }
+    return "Maximum children reached for allowed child types";
+  }
+
+  return "No child types available";
+}

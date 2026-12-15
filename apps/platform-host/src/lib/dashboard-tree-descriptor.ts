@@ -3,6 +3,7 @@ import {
   dashboardKindToMetaClass,
   dashboardMetaClassToKind,
   expandDashboardMetaChildTypes,
+  explainDashboardEmptyAllowedChildren,
   fallbackDashboardChildTypes,
   filterDashboardChildTypesByCardinality,
   resolveDashboardParentKind,
@@ -130,7 +131,7 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       return dashboardTreeToEditorNodes(opts.getLayout());
     },
     async allowedChildren(parent) {
-      if (parent == null) return [];
+      if (parent == null) return { types: [] };
       const layout = opts.getLayout();
       const parentKind = resolveDashboardParentKind(parent.typeKey, parent.key);
       const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
@@ -146,6 +147,7 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
         /* keep fallback */
       }
       const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
+      const rowWidthUsed = parentKind === "row" ? rowWidgetWidthSum(layout.tree.nodes, parent.key) : undefined;
       let filtered = filterDashboardChildTypesByCardinality(types, nodeRows, parent.key);
       if (filtered.length === 0 && types.length > 0) {
         filtered = types;
@@ -153,14 +155,34 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       if (filtered.length === 0) {
         filtered = fallbackDashboardChildTypes(parentKind);
       }
-      if (parentKind === "row") {
-        const used = rowWidgetWidthSum(layout.tree.nodes, parent.key);
-        if (used >= 12) return [];
+      if (parentKind === "row" && rowWidthUsed != null && rowWidthUsed >= 12) {
+        return {
+          types: [],
+          emptyReason: explainDashboardEmptyAllowedChildren({
+            parentKind,
+            parentKey: parent.key,
+            nodes: nodeRows,
+            candidateTypes: types,
+            rowWidthUsed,
+          }),
+        };
       }
       if (filtered.length === 0 && parent.key === "root") {
-        return fallbackDashboardChildTypes("root");
+        filtered = fallbackDashboardChildTypes("root");
       }
-      return filtered;
+      if (filtered.length === 0) {
+        return {
+          types: [],
+          emptyReason: explainDashboardEmptyAllowedChildren({
+            parentKind,
+            parentKey: parent.key,
+            nodes: nodeRows,
+            candidateTypes: types,
+            rowWidthUsed,
+          }),
+        };
+      }
+      return { types: filtered };
     },
     async paramSchema(node, childTypeKey) {
       const layout = opts.getLayout();

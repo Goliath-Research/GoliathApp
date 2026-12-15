@@ -9,6 +9,7 @@ import { buildTreeIndex, subtreeKeys } from "../shell/RecordTree.js";
 import { TreeContextMenu, buildTreeContextMenuItems, openTreeContextMenuFromKeyboard } from "./TreeContextMenu.js";
 import { TreeDiagram } from "./TreeDiagram.js";
 import type { TreeDescriptor, TreeEditorNode, TreeNodeTypeOption, TreeParamSchema } from "./types.js";
+import { normalizeAllowedChildren } from "./types.js";
 
 export type TreeEditorProps<N extends TreeEditorNode = TreeEditorNode> = {
   descriptor: TreeDescriptor<N>;
@@ -69,6 +70,7 @@ export function TreeEditor<N extends TreeEditorNode>({
   const [moveTarget, setMoveTarget] = useState("");
   const [menu, setMenu] = useState<{ node: N | null; x: number; y: number } | null>(null);
   const [menuChildTypes, setMenuChildTypes] = useState<TreeNodeTypeOption[]>([]);
+  const [menuAddChildEmptyReason, setMenuAddChildEmptyReason] = useState<string | undefined>(undefined);
   const [dialog, setDialog] = useState<DialogMode<N> | null>(null);
   const [paramSchema, setParamSchema] = useState<TreeParamSchema | null>(null);
   const [editorDocument, setEditorDocument] = useState<Record<string, unknown> | null>(null);
@@ -112,8 +114,9 @@ export function TreeEditor<N extends TreeEditorNode>({
 
   const openMenu = useCallback(async (node: N | null, coords: { x: number; y: number }) => {
     try {
-      const types = await descriptor.allowedChildren(node);
-      setMenuChildTypes(types);
+      const allowed = normalizeAllowedChildren(await descriptor.allowedChildren(node));
+      setMenuChildTypes(allowed.types);
+      setMenuAddChildEmptyReason(allowed.emptyReason);
       setMenu({ node, ...coords });
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed to load child types");
@@ -144,12 +147,13 @@ export function TreeEditor<N extends TreeEditorNode>({
 
   const startRootAdd = async () => {
     try {
-      const types = await descriptor.allowedChildren(null);
-      if (types.length === 1) {
-        void openCreate(null, types[0]!, null);
+      const allowed = normalizeAllowedChildren(await descriptor.allowedChildren(null));
+      if (allowed.types.length === 1) {
+        void openCreate(null, allowed.types[0]!, null);
         return;
       }
-      setMenuChildTypes(types);
+      setMenuChildTypes(allowed.types);
+      setMenuAddChildEmptyReason(allowed.emptyReason);
       setMenu({ node: null, x: 240, y: 160 });
     } catch (e) {
       setError(e instanceof Error ? e.message : "failed to load child types");
@@ -341,6 +345,7 @@ export function TreeEditor<N extends TreeEditorNode>({
   const menuItems = buildTreeContextMenuItems({
     node: menuNode,
     childTypes: menuChildTypes,
+    addChildEmptyReason: menuAddChildEmptyReason,
     canMoveUp: sibIndex > 0,
     canMoveDown: sibIndex >= 0 && sibIndex < siblings.length - 1,
     canDelete: menuNode ? (descriptor.canDelete ? descriptor.canDelete(menuNode, (index.children.get(menuNode.key) ?? []).length) : (index.children.get(menuNode.key) ?? []).length === 0) : false,

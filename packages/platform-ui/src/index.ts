@@ -58,12 +58,14 @@ export { TreeDiagram, type TreeDiagramProps } from "./tree/TreeDiagram.js";
 export { TreeContextMenu, buildTreeContextMenuItems, openTreeContextMenuFromKeyboard } from "./tree/TreeContextMenu.js";
 export { layoutTreeDiagram, TREE_NODE_WIDTH, TREE_NODE_HEIGHT } from "./tree/tree-graph-layout.js";
 export type {
+  AllowedChildrenResult,
   TreeDescriptor,
   TreeEditorNode,
   TreeNodeTypeOption,
   TreeParamSchema,
   TreeDiagramNode,
 } from "./tree/types.js";
+export { normalizeAllowedChildren } from "./tree/types.js";
 export {
   PLATFORM_SEMANTIC_NAMESPACES,
   isPlatformSemanticNamespace,
