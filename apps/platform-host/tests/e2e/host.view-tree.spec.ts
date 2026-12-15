@@ -28,15 +28,21 @@ test.describe("operator view tree editor", () => {
     const title = `E2E View Tree ${suffix}`;
 
     await page.goto("/app/views/list");
-    await page.getByRole("button", { name: "Add view" }).click();
+    await expect(page.getByTestId("record-grid-operator_view")).toBeVisible();
+    await page.getByTestId("record-grid-operator_view-add").click();
 
     await page.getByLabel("Title").fill(childTitle);
     await page.getByLabel("Description").fill("Child view for 1:N aggregates");
     await selectSemanticRequest(page, "inv.item.list");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("View saved")).toBeVisible({ timeout: 15_000 });
+    await page
+      .getByTestId("record-dialog-operator_view")
+      .getByRole("button", { name: /^Close/ })
+      .click();
+    await expect(page.getByTestId("record-grid-operator_view")).toBeVisible();
 
-    await page.getByRole("button", { name: "Add view" }).click();
+    await page.getByTestId("record-grid-operator_view-add").click();
     await page.getByLabel("Title").fill(title);
     await selectSemanticRequest(page, "inv.item.list");
     await page.getByTestId("view-editor-tab-tree").click();
