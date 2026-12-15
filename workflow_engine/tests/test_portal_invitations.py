@@ -634,10 +634,12 @@ def test_org_scope_default_contract_allows_org_admin_invitation_and_rejects_brea
                 )
             )
             with pytest.raises(psycopg.Error) as exc:
-                conn.execute(
-                    "SELECT invitation_id FROM portal.sp_session_create_invitation_scoped(%s, %s, %s, NULL)",
-                    (token, f"no-{forbidden_name}-{uuid.uuid4().hex[:6]}@test.example", forbidden_id),
-                )
+                with conn.transaction():
+                    conn.execute(
+                        "SELECT invitation_id FROM portal.sp_session_create_invitation_scoped(%s, %s, %s, NULL)",
+                        (token, f"no-{forbidden_name}-{uuid.uuid4().hex[:6]}@test.example", forbidden_id),
+                    )
             assert "GS400" in str(exc.value)
+            assert "cannot be assigned via invitations" in str(exc.value)
 
 
