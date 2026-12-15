@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TreeEditor, type MetaCatalogResolver, type TreeParamSchema } from "@goliath/platform-ui";
 import {
   createDashboardTreeDescriptor,
@@ -26,6 +26,8 @@ export function OperatorDashboardTreePanel({
   catalogResolver,
 }: Props) {
   const [revision, setRevision] = useState(0);
+  const layoutRef = useRef(treeLayout);
+  layoutRef.current = treeLayout;
   const [fieldOptions, setFieldOptions] = useState<Array<{ field: string; label: string }>>([]);
 
   useEffect(() => {
@@ -49,8 +51,9 @@ export function OperatorDashboardTreePanel({
   const descriptor = useMemo(
     () =>
       createDashboardTreeDescriptor({
-        getLayout: () => treeLayout,
+        getLayout: () => layoutRef.current,
         setLayout: (next) => {
+          layoutRef.current = next;
           onChange(next);
           setRevision((r) => r + 1);
         },

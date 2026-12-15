@@ -57,17 +57,21 @@ test.describe("dashboard tree editor", () => {
     await expect(menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row")).toBeVisible({
       timeout: 15_000,
     });
-    await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row").click();
-    await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
-    await page.getByRole("button", { name: "Create" }).click();
-
     await page.screenshot({
       path: artifactScreenshotPath(testInfo, "operator-dashboard-tree-menu.png"),
       fullPage: true,
     });
+    await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row").click();
+    await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
+    const rowHeight = page.getByLabel("Row height");
+    if (await rowHeight.count()) {
+      await rowHeight.fill("2");
+    }
+    await page.getByRole("button", { name: "Create" }).click();
+    await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeHidden({ timeout: 15_000 });
 
     const rowNode = tree.locator('[data-testid^="dashboard-tree-editor-node-row_"]').first();
-    await expect(rowNode).toBeVisible({ timeout: 10_000 });
+    await expect(rowNode).toBeVisible({ timeout: 15_000 });
     await rowNode.click({ button: "right" });
     await expect(menu).toBeVisible();
     await expect(menu.getByTestId("dashboard-tree-editor-context-menu-add-child")).toBeEnabled({ timeout: 30_000 });
