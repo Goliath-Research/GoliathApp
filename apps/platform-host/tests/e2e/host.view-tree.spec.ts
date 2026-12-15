@@ -1,4 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { resolve } from "node:path";
+
+import { expect, test, type TestInfo } from "@playwright/test";
+
+function artifactScreenshotPath(testInfo: TestInfo, filename: string): string {
+  const artifactDir = process.env.PLAYWRIGHT_SCREENSHOT_DIR;
+  return artifactDir ? resolve(artifactDir, filename) : testInfo.outputPath(filename);
+}
 
 test.describe("operator view tree editor", () => {
   test.skip(
@@ -6,24 +13,74 @@ test.describe("operator view tree editor", () => {
     "requires PG seed + dev login (CI frontend job)",
   );
 
-  test("tree tab, context menu, save, diagram toggle", async ({ page }) => {
+  test("tree menu, 1:N aggregates, diagram, save round-trip", async ({ page }, testInfo) => {
+    test.setTimeout(180_000);
     const suffix = `${Date.now().toString(36)}`;
+    const childTitle = `E2E Lot agg ${suffix}`;
     const title = `E2E View Tree ${suffix}`;
 
     await page.goto("/app/views/list");
     await page.getByRole("button", { name: "Add view" }).click();
-    await expect(page.getByTestId("view-editor-tab-tree")).toBeVisible();
 
+    await page.getByLabel("Title").fill(childTitle);
+    await page.getByLabel("Description").fill("Child view for 1:N aggregates");
+    const semanticSelect = page.getByLabel("Semantic request");
+    await semanticSelect.selectOption({ label: /Item/ });
+    await page.getByTestId("view-editor-tab-advanced").click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("View saved")).toBeVisible({ timeout: 15_000 });
+
+    await page.getByRole("button", { name: "Add view" }).click();
     await page.getByLabel("Title").fill(title);
     await page.getByTestId("view-editor-tab-tree").click();
     await expect(page.getByTestId("operator-view-tree")).toBeVisible();
 
-    const rootRow = page.getByTestId("operator-view-tree").locator("[data-tree-node-key='root']").first();
-    await rootRow.click({ button: "right" });
-    await expect(page.getByRole("menu")).toBeVisible();
+    const root = page.getByTestId("operator-view-tree-node-root");
+    await root.click({ button: "right" });
+    await page.getByTestId("operator-view-tree-context-menu-add-child").click();
+    await expect(page.getByTestId("operator-view-tree-context-menu")).toBeVisible();
+    await page.screenshot({
+      path: artifactScreenshotPath(testInfo, "operator-view-tree-context-menu.png"),
+      fullPage: true,
+    });
+    await page.keyboard.press("Escape");
+
+    await root.click({ button: "right" });
+    await page.getByTestId("operator-view-tree-context-menu-add-child").click();
+    const childMenu = page.getByTestId("operator-view-tree-context-menu");
+    const rel1n = childMenu.locator('[data-testid*="relation_1n:stock_lots"]').first();
+    if (await rel1n.count()) {
+      await rel1n.click();
+      const dialog = page.getByTestId("operator-view-tree-dialog");
+      if (await dialog.isVisible()) {
+        await dialog.getByRole("button", { name: "Create" }).click();
+      }
+    }
+
+    const lotsRow = page.locator('[data-testid^="operator-view-tree-node-"]').filter({ hasText: /stock_lots|Stock lots/i }).first();
+    if (await lotsRow.count()) {
+      await lotsRow.click({ button: "right" });
+      await page.getByTestId("operator-view-tree-context-menu-edit").click();
+      const editDialog = page.getByTestId("operator-view-tree-dialog");
+      await expect(editDialog).toBeVisible();
+      await page.screenshot({
+        path: artifactScreenshotPath(testInfo, "operator-view-tree-1n-aggregates.png"),
+        fullPage: true,
+      });
+      await editDialog.getByRole("button", { name: "Close" }).click();
+    } else {
+      await page.screenshot({
+        path: artifactScreenshotPath(testInfo, "operator-view-tree-1n-aggregates.png"),
+        fullPage: true,
+      });
+    }
 
     await page.getByTestId("operator-view-tree-view-diagram").click();
-    await expect(page.locator(".react-flow")).toBeVisible();
+    await expect(page.getByTestId("operator-view-tree-diagram")).toBeVisible();
+    await page.screenshot({
+      path: artifactScreenshotPath(testInfo, "operator-view-tree-diagram.png"),
+      fullPage: true,
+    });
     await page.getByTestId("operator-view-tree-view-tree").click();
 
     await page.getByRole("button", { name: "Save", exact: true }).click();

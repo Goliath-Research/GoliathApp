@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -20,6 +21,17 @@ from workflow_engine.tests.test_portal_operator_views import (  # noqa: F401
 )
 
 SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
+COMPILER_SQL = SQL_PG / "portal_operator_view_tree_compiler.sql"
+
+
+def test_operator_view_tree_compiler_sql_applies_twice(portal_views_env: dict[str, str]) -> None:
+    env = portal_views_env
+    for _ in range(2):
+        subprocess.run(
+            ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(COMPILER_SQL)],
+            env=env,
+            check=True,
+        )
 
 
 def _session(env: dict[str, str]) -> str:
@@ -198,6 +210,77 @@ def test_view_tree_n1_join_and_1n_subquery_no_fanout(portal_views_env: dict[str,
     )
     row = json.loads(row_text)
     assert "lot_count" in row
+
+
+def test_view_tree_rejects_injected_field_and_relation(portal_views_env: dict[str, str]) -> None:
+    env = portal_views_env
+    token = _session(env)
+    bad_field = _tree_params(
+        [
+            {
+                "key": "f1",
+                "parentKey": "root",
+                "kind": "field",
+                "attributeCode": "item_id);drop table portal.operator_view--",
+            }
+        ]
+    )
+    view_id = int(
+        _psql(
+            f"""
+            SELECT view_id FROM portal.sp_session_upsert_operator_view(
+              {_lit(token)}, NULL, 'Inject field', '', 'inv.item.list', '1', NULL,
+              {_lit(bad_field)}::jsonb, 'scope'
+            )
+            """,
+            env,
+        )
+    )
+    org_id = int(
+        _psql('SELECT "ID" FROM portal."Organizations" ORDER BY "ID" LIMIT 1', env)
+    )
+    with pytest.raises(RuntimeError, match="GS400|attribute"):
+        _psql(
+            f"""
+            SELECT count(*) FROM portal.sp_session_run_operator_view_tree(
+              {_lit(token)}, {view_id},
+              {_lit(json.dumps({"organization_id": org_id}))}::jsonb
+            )
+            """,
+            env,
+        )
+
+    bad_rel = _tree_params(
+        [
+            {
+                "key": "r1",
+                "parentKey": "root",
+                "kind": "relation_1n",
+                "relationCode": "not_a_real_relation",
+            }
+        ]
+    )
+    view_id2 = int(
+        _psql(
+            f"""
+            SELECT view_id FROM portal.sp_session_upsert_operator_view(
+              {_lit(token)}, NULL, 'Inject rel', '', 'inv.item.list', '1', NULL,
+              {_lit(bad_rel)}::jsonb, 'scope'
+            )
+            """,
+            env,
+        )
+    )
+    with pytest.raises(RuntimeError, match="GS400|relation"):
+        _psql(
+            f"""
+            SELECT count(*) FROM portal.sp_session_run_operator_view_tree(
+              {_lit(token)}, {view_id2},
+              {_lit(json.dumps({"organization_id": org_id}))}::jsonb
+            )
+            """,
+            env,
+        )
 
 
 def _lit(token: str) -> str:

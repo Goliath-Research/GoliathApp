@@ -11,6 +11,10 @@ DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_detect_cycle(bigint, bigint
 DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_resolve_default_view(integer, text);
 DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_entity_code(integer);
 DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_agg_sql(jsonb, text);
+DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_agg_expr(text, text, text, text);
+DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_resolve_column(integer, text);
+DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_regclass_sql(text);
+DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_require_relation(integer, text);
 DROP FUNCTION IF EXISTS portal.fn_operator_view_tree_compile_row(integer, integer, bigint, jsonb, bigint[]);
 
 CREATE OR REPLACE FUNCTION portal.fn_operator_view_tree_entity_code(p_entity_id integer)
@@ -95,36 +99,111 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION portal.fn_operator_view_tree_agg_sql(
-  p_agg jsonb,
-  p_alias text
-)
+CREATE OR REPLACE FUNCTION portal.fn_operator_view_tree_regclass_sql(p_storage text)
 RETURNS text
 LANGUAGE plpgsql
-IMMUTABLE
+STABLE
 SET search_path = portal, pg_temp
 AS $$
 DECLARE
-  v_fn text := lower(COALESCE(p_agg->>'fn', 'count'));
-  v_field text := NULLIF(btrim(COALESCE(p_agg->>'field', '')), '');
-  v_key text := COALESCE(NULLIF(btrim(p_agg->>'key'), ''), 'agg');
+  v_oid oid;
+BEGIN
+  IF p_storage IS NULL OR btrim(p_storage) = '' THEN
+    PERFORM portal.fn_semantic_raise('GS400', 'missing storage relation');
+  END IF;
+  v_oid := to_regclass(p_storage);
+  IF v_oid IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS400', format('storage relation %s does not exist', p_storage));
+  END IF;
+  RETURN v_oid::regclass::text;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_operator_view_tree_resolve_column(
+  p_entity_id integer,
+  p_attribute_code text
+)
+RETURNS text
+LANGUAGE plpgsql
+STABLE
+SET search_path = portal, pg_temp
+AS $$
+DECLARE
+  v_code text := portal.fn_semantic_ident(p_attribute_code, 'attribute code');
+  v_col text;
+  v_sens text;
+BEGIN
+  SELECT a.column_name, a.sensitivity
+  INTO v_col, v_sens
+  FROM portal.semantic_attribute a
+  WHERE a.entity_id = p_entity_id
+    AND a.code = v_code;
+  IF v_col IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS400', format('unknown attribute %s', v_code));
+  END IF;
+  IF v_sens = 'restricted' THEN
+    PERFORM portal.fn_semantic_raise('GS403', format('restricted attribute %s not allowed in view tree', v_code));
+  END IF;
+  RETURN v_col;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_operator_view_tree_require_relation(
+  p_source_entity_id integer,
+  p_relation_code text
+)
+RETURNS portal.semantic_relation
+LANGUAGE plpgsql
+STABLE
+SET search_path = portal, pg_temp
+AS $$
+DECLARE
+  v_code text := portal.fn_semantic_ident(p_relation_code, 'relation code');
+  v_rel portal.semantic_relation%ROWTYPE;
+BEGIN
+  SELECT * INTO v_rel
+  FROM portal.semantic_relation rel
+  WHERE rel.source_entity_id = p_source_entity_id
+    AND rel.code = v_code
+  LIMIT 1;
+  IF v_rel.id IS NULL THEN
+    PERFORM portal.fn_semantic_raise('GS400', format('unknown relation %s', v_code));
+  END IF;
+  RETURN v_rel;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION portal.fn_operator_view_tree_agg_expr(
+  p_fn text,
+  p_alias text,
+  p_column_name text,
+  p_output_key text
+)
+RETURNS text
+LANGUAGE plpgsql
+STABLE
+SET search_path = portal, pg_temp
+AS $$
+DECLARE
+  v_fn text := lower(COALESCE(p_fn, 'count'));
+  v_key text := portal.fn_semantic_ident(p_output_key, 'aggregation key');
 BEGIN
   CASE v_fn
     WHEN 'count' THEN
       RETURN format('count(*)::bigint AS %I', v_key);
     WHEN 'count_distinct' THEN
-      IF v_field IS NULL THEN
+      IF p_column_name IS NULL THEN
         RAISE EXCEPTION 'count_distinct requires field' USING ERRCODE = 'GS400';
       END IF;
-      RETURN format('count(DISTINCT %s.%I)::bigint AS %I', p_alias, v_field, v_key);
+      RETURN format('count(DISTINCT %I.%I)::bigint AS %I', p_alias, p_column_name, v_key);
     WHEN 'sum' THEN
-      RETURN format('sum(%s.%I)::numeric AS %I', p_alias, v_field, v_key);
+      RETURN format('sum(%I.%I)::numeric AS %I', p_alias, p_column_name, v_key);
     WHEN 'avg' THEN
-      RETURN format('avg(%s.%I)::numeric AS %I', p_alias, v_field, v_key);
+      RETURN format('avg(%I.%I)::numeric AS %I', p_alias, p_column_name, v_key);
     WHEN 'min' THEN
-      RETURN format('min(%s.%I) AS %I', p_alias, v_field, v_key);
+      RETURN format('min(%I.%I) AS %I', p_alias, p_column_name, v_key);
     WHEN 'max' THEN
-      RETURN format('max(%s.%I) AS %I', p_alias, v_field, v_key);
+      RETURN format('max(%I.%I) AS %I', p_alias, p_column_name, v_key);
     ELSE
       RETURN format('count(*)::bigint AS %I', v_key);
   END CASE;
@@ -174,6 +253,10 @@ DECLARE
   v_meta_class_name text;
   v_agg_row jsonb;
   v_parent_key text;
+  v_col text;
+  v_out_key text;
+  v_field_col text;
+  v_fn_target text;
 BEGIN
   SELECT * INTO v_view FROM portal.operator_view v WHERE v.id = p_view_id;
   IF NOT FOUND THEN
@@ -219,13 +302,23 @@ BEGIN
   );
 
   IF v_has_req AND v_req.target_kind = 'function' THEN
+    v_fn_target := v_req.target_name;
+    IF v_fn_target IS NULL OR position('.' IN v_fn_target) = 0 THEN
+      PERFORM portal.fn_semantic_raise('GS400', 'invalid semantic function target');
+    END IF;
+    IF to_regprocedure(format('%s(integer, jsonb, integer)', v_fn_target)) IS NULL THEN
+      PERFORM portal.fn_semantic_raise('GS501', format('semantic function %s not registered', v_fn_target));
+    END IF;
     v_base_from := format(
       '(SELECT r.* FROM %s($1::integer, $2::jsonb, %s::integer) r) base',
-      v_req.target_name,
+      v_fn_target,
       v_limit
     );
   ELSIF v_entity.storage_relation IS NOT NULL AND btrim(v_entity.storage_relation) <> '' THEN
-    v_base_from := format('(SELECT * FROM %s) base', v_entity.storage_relation);
+    v_base_from := format(
+      '(SELECT * FROM %s) base',
+      portal.fn_operator_view_tree_regclass_sql(v_entity.storage_relation)
+    );
   ELSE
     PERFORM portal.fn_semantic_raise('GS501', 'unsupported anchor storage for view tree compile');
   END IF;
@@ -236,12 +329,14 @@ BEGIN
     SELECT n
     FROM jsonb_array_elements(COALESCE(v_params->'tree'->'nodes', '[]'::jsonb)) AS n
     WHERE n->>'kind' = 'field'
+      AND n->>'parentKey' = 'root'
       AND NULLIF(n->>'attributeCode', '') IS NOT NULL
   LOOP
+    v_col := portal.fn_operator_view_tree_resolve_column(v_anchor_entity_id, v_node->>'attributeCode');
     v_idx := v_idx + 1;
     v_select_parts := array_append(
       v_select_parts,
-      format('base.%I AS %I', v_node->>'attributeCode', format('f_%s', v_idx))
+      format('base.%I AS %I', v_col, format('f_%s', v_idx))
     );
   END LOOP;
 
@@ -251,14 +346,9 @@ BEGIN
     WHERE n->>'kind' = 'relation_n1'
       AND NULLIF(n->>'relationCode', '') IS NOT NULL
   LOOP
-    SELECT * INTO v_rel
-    FROM portal.semantic_relation rel
-    WHERE rel.source_entity_id = v_anchor_entity_id
-      AND rel.code = v_node->>'relationCode'
-    LIMIT 1;
-    IF v_rel.id IS NULL THEN
-      CONTINUE;
-    END IF;
+    v_rel := portal.fn_operator_view_tree_require_relation(v_anchor_entity_id, v_node->>'relationCode');
+    v_col := portal.fn_operator_view_tree_resolve_column(v_rel.source_entity_id, v_rel.source_attribute_code);
+    v_field_col := portal.fn_operator_view_tree_resolve_column(v_rel.target_entity_id, v_rel.target_attribute_code);
 
     SELECT e.storage_relation INTO v_storage
     FROM portal.semantic_entity e
@@ -270,11 +360,11 @@ BEGIN
       v_joins,
       format(
         'LEFT JOIN %s %I ON %I.%I = base.%I',
-        v_storage,
+        portal.fn_operator_view_tree_regclass_sql(v_storage),
         v_alias,
         v_alias,
-        v_rel.target_attribute_code,
-        v_rel.source_attribute_code
+        v_field_col,
+        v_col
       )
     );
 
@@ -286,9 +376,11 @@ BEGIN
         AND child->>'kind' = 'field'
         AND NULLIF(child->>'attributeCode', '') IS NOT NULL
     LOOP
+      v_col := portal.fn_operator_view_tree_resolve_column(v_rel.target_entity_id, v_child->>'attributeCode');
+      v_out_key := portal.fn_semantic_ident(v_child->>'attributeCode', 'attribute code');
       v_select_parts := array_append(
         v_select_parts,
-        format('%I.%I AS %I', v_alias, v_child->>'attributeCode', format('n%s_%s', v_idx, v_child->>'attributeCode'))
+        format('%I.%I AS %I', v_alias, v_col, format('n%s_%s', v_idx, v_out_key))
       );
     END LOOP;
   END LOOP;
@@ -299,14 +391,7 @@ BEGIN
     WHERE n->>'kind' = 'relation_1n'
       AND NULLIF(n->>'relationCode', '') IS NOT NULL
   LOOP
-    SELECT * INTO v_rel
-    FROM portal.semantic_relation rel
-    WHERE rel.source_entity_id = v_anchor_entity_id
-      AND rel.code = v_node->>'relationCode'
-    LIMIT 1;
-    IF v_rel.id IS NULL THEN
-      CONTINUE;
-    END IF;
+    v_rel := portal.fn_operator_view_tree_require_relation(v_anchor_entity_id, v_node->>'relationCode');
 
     v_ref_view_id := NULLIF(v_node->>'referencedViewId', '')::bigint;
     IF v_ref_view_id IS NULL THEN
@@ -328,25 +413,47 @@ BEGIN
     FOR v_agg_row IN
       SELECT a FROM jsonb_array_elements(COALESCE(v_ref_params->'outputAggregations', '[]'::jsonb)) a
     LOOP
-      v_aggs := array_append(v_aggs, portal.fn_operator_view_tree_agg_sql(v_agg_row, 'lat'));
+      v_out_key := portal.fn_semantic_ident(COALESCE(v_agg_row->>'key', 'lot_count'), 'aggregation key');
+      v_field_col := NULL;
+      IF NULLIF(btrim(COALESCE(v_agg_row->>'field', '')), '') IS NOT NULL THEN
+        v_field_col := portal.fn_operator_view_tree_resolve_column(v_rel.target_entity_id, v_agg_row->>'field');
+      END IF;
+      v_aggs := array_append(
+        v_aggs,
+        portal.fn_operator_view_tree_agg_expr(v_agg_row->>'fn', 'lat', v_field_col, v_out_key)
+      );
     END LOOP;
     IF array_length(v_aggs, 1) IS NULL THEN
-      v_aggs := ARRAY['count(*)::bigint AS lot_count'];
+      v_aggs := ARRAY[portal.fn_operator_view_tree_agg_expr('count', 'lat', NULL, 'lot_count')];
     END IF;
 
     SELECT e.storage_relation INTO v_storage
     FROM portal.semantic_entity e
     WHERE e.id = v_rel.target_entity_id;
 
-    v_parent_col := v_rel.source_attribute_code;
-    v_child_col := v_rel.target_attribute_code;
+    v_parent_col := portal.fn_operator_view_tree_resolve_column(v_rel.source_entity_id, v_rel.source_attribute_code);
+    v_child_col := portal.fn_operator_view_tree_resolve_column(v_rel.target_entity_id, v_rel.target_attribute_code);
     v_idx := v_idx + 1;
     v_alias := format('lat%s', v_idx);
 
     v_lateral_sql := format(
-      'LEFT JOIN LATERAL (SELECT %s FROM %s lat WHERE lat.%I = base.%I AND lat.organization_id = base.organization_id GROUP BY lat.%I) %I ON true',
+      $lat$
+      LEFT JOIN LATERAL (
+        SELECT %s
+        FROM %s lat
+        WHERE lat.%I = base.%I
+          AND lat.organization_id = base.organization_id
+          AND EXISTS (
+            SELECT 1
+            FROM portal."OrganizationMembers" om
+            WHERE om."UserID" = $1::integer
+              AND om."OrganizationID" = lat.organization_id
+          )
+        GROUP BY lat.%I
+      ) %I ON true
+      $lat$,
       array_to_string(v_aggs, ', '),
-      v_storage,
+      portal.fn_operator_view_tree_regclass_sql(v_storage),
       v_child_col,
       v_parent_col,
       v_child_col,
@@ -356,13 +463,11 @@ BEGIN
     FOR v_agg_row IN
       SELECT a FROM jsonb_array_elements(COALESCE(v_ref_params->'outputAggregations', '[]'::jsonb)) a
     LOOP
-      v_select_parts := array_append(
-        v_select_parts,
-        format('%I.%I', v_alias, COALESCE(NULLIF(btrim(v_agg_row->>'key'), ''), 'lot_count'))
-      );
+      v_out_key := portal.fn_semantic_ident(COALESCE(v_agg_row->>'key', 'lot_count'), 'aggregation key');
+      v_select_parts := array_append(v_select_parts, format('%I.%I', v_alias, v_out_key));
     END LOOP;
     IF COALESCE(jsonb_array_length(COALESCE(v_ref_params->'outputAggregations', '[]'::jsonb)), 0) = 0 THEN
-      v_select_parts := array_append(v_select_parts, format('%I.lot_count', v_alias));
+      v_select_parts := array_append(v_select_parts, format('%I.%I', v_alias, 'lot_count'));
     END IF;
   END LOOP;
 
