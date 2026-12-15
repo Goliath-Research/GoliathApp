@@ -19,5 +19,36 @@ describe("view-tree-descriptor", () => {
     expect(nodes[0]?.typeKey).toBe("anchor");
     const children = await descriptor.allowedChildren(nodes[0]!);
     expect(children.some((c) => c.typeKey.startsWith("field:"))).toBe(true);
+    expect(children.some((c) => c.linkName === "__params__" || c.typeKey === "edit_params")).toBe(false);
+  });
+
+  it("surfaces relation types when fetchRelations returns both cardinalities", async () => {
+    let doc = newViewTreeDocument("inv.item");
+    const descriptor = createViewTreeDescriptor({
+      getDocument: () => doc,
+      setDocument: (next) => {
+        doc = next;
+      },
+      fetchRelations: vi.fn(async () => [
+        {
+          code: "organization",
+          displayName: "Organization",
+          cardinality: "many_to_one",
+          targetEntityCode: "inv.organization",
+        },
+        {
+          code: "stock_lots",
+          displayName: "Stock lots",
+          cardinality: "one_to_many",
+          targetEntityCode: "inv.stock_lot",
+        },
+      ]),
+      fetchFields: vi.fn(async () => []),
+      fetchViewsForEntity: vi.fn(async () => []),
+    });
+    const nodes = await descriptor.load();
+    const children = await descriptor.allowedChildren(nodes[0]!);
+    expect(children.some((c) => c.typeKey.startsWith("relation_n1:"))).toBe(true);
+    expect(children.some((c) => c.typeKey.startsWith("relation_1n:"))).toBe(true);
   });
 });

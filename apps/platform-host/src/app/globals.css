@@ -1151,12 +1151,20 @@
   left: 100%;
   top: 0;
   min-width: 12rem;
+  max-height: min(70vh, 24rem);
+  overflow-y: auto;
   margin-left: 0.15rem;
   padding: 0.35rem 0;
   border: 1px solid var(--g-host-border);
   border-radius: 6px;
   background: var(--g-host-bg);
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+}
+.g-tree-menu__submenu--flip-left {
+  left: auto;
+  right: 100%;
+  margin-left: 0;
+  margin-right: 0.15rem;
 }
 .g-tree-menu__hint { font-size: 0.75rem; opacity: 0.65; }
 .g-tree-diagram { height: min(70vh, 640px); margin: 0.75rem 0; border: 1px solid var(--g-host-border); border-radius: 6px; }

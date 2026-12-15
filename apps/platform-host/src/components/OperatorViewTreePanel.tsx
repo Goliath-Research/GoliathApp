@@ -33,23 +33,23 @@ export function OperatorViewTreePanel({
 }: Props) {
   const [revision, setRevision] = useState(0);
 
-  const fetchRelations = useCallback(
-    async (entityCode: string) => {
-      const params = new URLSearchParams({ entityCode });
-      const res = await fetch(`/api/portal/views/relations?${params}`, { credentials: "same-origin" });
-      if (!res.ok) return [];
-      const body = (await res.json()) as {
-        relations: Array<{
-          code: string;
-          displayName: string;
-          targetEntityCode: string;
-          cardinality: string;
-        }>;
-      };
-      return body.relations ?? [];
-    },
-    [],
-  );
+  const fetchRelations = useCallback(async (entityCode: string) => {
+    const params = new URLSearchParams({ entityCode });
+    const res = await fetch(`/api/portal/views/relations?${params}`, { credentials: "same-origin" });
+    const body = (await res.json().catch(() => ({}))) as {
+      relations?: Array<{
+        code: string;
+        displayName: string;
+        targetEntityCode: string;
+        cardinality: string;
+      }>;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(body.error ?? `Relations request failed (${res.status})`);
+    }
+    return body.relations ?? [];
+  }, []);
 
   const fetchFields = useCallback(async (entityCode: string) => {
     const [namespace, code] = entityCode.split(".", 2);

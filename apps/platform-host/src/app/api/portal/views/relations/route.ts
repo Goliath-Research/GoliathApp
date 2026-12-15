@@ -1,9 +1,6 @@
 import { NextResponse } from "next/server";
-import {
-  isPortalBridgeConfigured,
-  portalSessionCall,
-  PortalSessionDeniedError,
-} from "@/server/portal/bridge";
+import { isPortalBridgeConfigured, PortalSessionDeniedError } from "@/server/portal/bridge";
+import { semanticListEntities, semanticListRelations } from "@/server/portal/exograph";
 import { jsonError, mapPortalError } from "@/server/http/errors";
 import { readSessionTokenOrThrow, withSessionCookie } from "@/server/session/meta-route";
 
@@ -20,28 +17,20 @@ export async function GET(request: Request) {
       return jsonError(400, "entityCode must be namespace.code");
     }
     const [namespace, code] = entityCode.split(".", 2);
-    const entityRows = await portalSessionCall(
-      token,
-      `SELECT e.id AS entity_id FROM portal.semantic_entity e WHERE e.namespace = $2 AND e.code = $3 LIMIT 1`,
-      [namespace, code],
-    );
-    const entityId = entityRows[0]?.entity_id;
-    if (!entityId) {
+    const { entities } = await semanticListEntities(token);
+    const entity = entities.find((e) => e.namespace === namespace && e.code === code);
+    if (!entity) {
       return withSessionCookie(NextResponse.json({ relations: [] }), token);
     }
-    const relRows = await portalSessionCall(
-      token,
-      `SELECT code, display_name, cardinality, target_namespace, target_entity_code
-       FROM portal.sp_session_list_semantic_relations($1, $2::int)
-       WHERE source_entity_id = $2::int`,
-      [entityId],
-    );
-    const relations = relRows.map((r) => ({
-      code: String(r.code),
-      displayName: String(r.display_name ?? r.code),
-      cardinality: String(r.cardinality),
-      targetEntityCode: `${r.target_namespace}.${r.target_entity_code}`,
-    }));
+    const { relations: relRows } = await semanticListRelations(token, entity.id);
+    const relations = relRows
+      .filter((r) => r.sourceEntityId === entity.id)
+      .map((r) => ({
+        code: r.code,
+        displayName: r.displayName,
+        cardinality: r.cardinality,
+        targetEntityCode: `${r.targetNamespace}.${r.targetEntityCode}`,
+      }));
     return withSessionCookie(NextResponse.json({ relations }), token);
   } catch (err) {
     if (err instanceof PortalSessionDeniedError) {
