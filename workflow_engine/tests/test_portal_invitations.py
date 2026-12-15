@@ -467,3 +467,138 @@ def test_list_users_admin_roles_summary_and_revoke_grant(invitation_env: dict[st
                 (token, admin_grant[0]),
             )
         assert "GS403" in str(exc.value)
+
+
+def test_upsert_user_zero_grant_member_visible_in_directory_and_role_assignable(
+    invitation_env: dict[str, str],
+) -> None:
+    env = invitation_env
+    os.environ["GOLIATH_PORTAL_PASSWORD"] = PORTAL_TEST_PASSWORD
+    org_id, scope_id, _admin_id, token = _admin_session(env, f"ZeroGrantOrg-{uuid.uuid4().hex[:6]}")
+    issuer = f"https://login.zero-grant.example/{uuid.uuid4().hex[:6]}/"
+    _seed_scope_provider(env, scope_id, issuer)
+    role_id = _default_contract_role_id(env)
+    _seed_scope_contract(env, org_id, scope_id, role_id)
+
+    new_email = f"zero-grant-{uuid.uuid4().hex[:8]}@test.example"
+    conninfo = build_portal_conninfo()
+    with psycopg.connect(conninfo) as conn:
+        upserted = conn.execute(
+            "SELECT user_id FROM portal.sp_session_upsert_user(%s, %s, %s, %s)",
+            (token, new_email, "Zero Grant Member", 1),
+        ).fetchone()
+        assert upserted is not None
+        new_uid = int(upserted[0])
+
+        # Visible immediately without any manual meta-migrate step or role grants.
+        row = conn.execute(
+            """SELECT user_id, full_name, email, active, scoped_role_count,
+                      active_roles_summary, sign_in_status
+               FROM portal.sp_session_list_users_admin(%s)
+               WHERE user_id = %s""",
+            (token, new_uid),
+        ).fetchone()
+        assert row is not None
+        assert row[0] == new_uid
+        assert row[1] == "Zero Grant Member"
+        assert row[2] == new_email
+        assert row[3] == 1
+        assert row[4] == 0
+        assert row[5] is None
+        assert row[6] == "awaiting_first_sign_in"
+
+        # Renaming via upsert_user syncs to platform/User immediately.
+        conn.execute(
+            "SELECT user_id FROM portal.sp_session_upsert_user(%s, %s, %s, %s)",
+            (token, new_email, "Renamed Zero Grant Member", 1),
+        )
+        renamed = conn.execute(
+            """SELECT full_name FROM portal.sp_session_list_users_admin(%s)
+               WHERE user_id = %s""",
+            (token, new_uid),
+        ).fetchone()
+        assert renamed is not None
+        assert renamed[0] == "Renamed Zero Grant Member"
+
+        # Roles > Assign role works on the zero-grant member and updates the directory.
+        granted = conn.execute(
+            "SELECT inserted, grant_id FROM portal.sp_session_grant_user_role_admin(%s, %s, %s)",
+            (token, new_uid, role_id),
+        ).fetchone()
+        assert granted is not None
+        assert granted[0] is True
+
+        after_grant = conn.execute(
+            """SELECT scoped_role_count, active_roles_summary
+               FROM portal.sp_session_list_users_admin(%s)
+               WHERE user_id = %s""",
+            (token, new_uid),
+        ).fetchone()
+        assert after_grant is not None
+        assert after_grant[0] == 1
+        assert after_grant[1] is not None
+        assert "organization_admin" in after_grant[1]
+
+        grants = conn.execute(
+            "SELECT grant_id, role_name FROM portal.sp_session_list_user_role_grants_scoped(%s, %s)",
+            (token, new_uid),
+        ).fetchall()
+        assert len(grants) == 1
+        assert grants[0][1] == "organization_admin"
+
+
+def test_list_users_admin_cross_scope_isolation_for_zero_grant_members(
+    invitation_env: dict[str, str],
+) -> None:
+    env = invitation_env
+    os.environ["GOLIATH_PORTAL_PASSWORD"] = PORTAL_TEST_PASSWORD
+    _org_a, scope_a, _admin_a, token_a = _admin_session(env, f"IsoOrgA-{uuid.uuid4().hex[:6]}")
+    _org_b, _scope_b, _admin_b, token_b = _admin_session(env, f"IsoOrgB-{uuid.uuid4().hex[:6]}")
+
+    email_a = f"iso-a-{uuid.uuid4().hex[:8]}@test.example"
+    email_b = f"iso-b-{uuid.uuid4().hex[:8]}@test.example"
+    conninfo = build_portal_conninfo()
+    with psycopg.connect(conninfo) as conn:
+        row_a = conn.execute(
+            "SELECT user_id FROM portal.sp_session_upsert_user(%s, %s, %s, %s)",
+            (token_a, email_a, "Org A Member", 1),
+        ).fetchone()
+        row_b = conn.execute(
+            "SELECT user_id FROM portal.sp_session_upsert_user(%s, %s, %s, %s)",
+            (token_b, email_b, "Org B Member", 1),
+        ).fetchone()
+        assert row_a is not None and row_b is not None
+        uid_a, uid_b = int(row_a[0]), int(row_b[0])
+
+        ids_a = {
+            int(r[0])
+            for r in conn.execute("SELECT user_id FROM portal.sp_session_list_users_admin(%s)", (token_a,)).fetchall()
+        }
+        ids_b = {
+            int(r[0])
+            for r in conn.execute("SELECT user_id FROM portal.sp_session_list_users_admin(%s)", (token_b,)).fetchall()
+        }
+        assert uid_a in ids_a
+        assert uid_b not in ids_a
+        assert uid_b in ids_b
+        assert uid_a not in ids_b
+
+    # Non-security-admin caller in Org A is still denied (platform.security.admin required).
+    non_admin_role_id = int(
+        _psql(
+            f"""INSERT INTO "RBAC"."Roles" ("Name", "BypassScope")
+                VALUES ('viewer-{uuid.uuid4().hex[:6]}', false) RETURNING "ID" """,
+            env,
+        )
+    )
+    _psql(
+        f"""INSERT INTO "RBAC"."UserRoleGrants" ("UserID","RoleID","GrantType","ScopeID","Active","GrantedAtUtc")
+            VALUES ({uid_a}, {non_admin_role_id}, 'SCOPED', {scope_a}, true, now())""",
+        env,
+    )
+    token_non_admin = open_session_token(_bound_psql(env), uid_a, scope_id=scope_a, role_id=non_admin_role_id)
+    with psycopg.connect(conninfo) as conn:
+        with pytest.raises(psycopg.Error) as exc:
+            conn.execute("SELECT user_id FROM portal.sp_session_list_users_admin(%s)", (token_non_admin,)).fetchall()
+        assert "GS403" in str(exc.value)
+

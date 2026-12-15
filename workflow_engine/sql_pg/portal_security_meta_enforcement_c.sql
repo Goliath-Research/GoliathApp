@@ -771,6 +771,59 @@ AS $$
     );
 $$;
 
+CREATE OR REPLACE FUNCTION portal.sp_security_meta_upsert_user_from_rbac(p_user_id integer)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, "Meta", "RBAC", pg_temp
+AS $$
+DECLARE
+  v_class_user int;
+  v_obj int;
+  v_doc jsonb;
+  u record;
+BEGIN
+  SELECT c."ID" INTO v_class_user FROM "Meta"."Classes" c WHERE c."Name" = 'platform/User';
+  IF v_class_user IS NULL THEN
+    RETURN;
+  END IF;
+
+  SELECT * INTO u FROM "RBAC"."Users" WHERE "ID" = p_user_id;
+  IF u."ID" IS NULL THEN
+    RETURN;
+  END IF;
+
+  v_obj := portal.sp_security_meta_mapped_obj('user', u."ID", v_class_user);
+  IF v_obj IS NULL THEN
+    SELECT ov."ObjID" INTO v_obj
+    FROM "Meta"."ObjValues" ov
+    WHERE ov."ClassID" = v_class_user
+      AND (ov."Data"->>'LegacyUserId')::int = u."ID"
+    ORDER BY ov."ObjID"
+    LIMIT 1;
+  END IF;
+
+  v_doc := jsonb_build_object(
+    'Label', COALESCE(NULLIF(btrim(u."FullName"), ''), u.email),
+    'Email', u.email,
+    'FullName', u."FullName",
+    'Active', (u."Active" = 1),
+    'LegacyUserId', u."ID"
+  );
+
+  IF v_obj IS NULL THEN
+    v_obj := "Meta".sp_obj_insert(v_class_user, v_doc);
+    PERFORM portal.sp_security_meta_upsert_map('user', u."ID", v_obj);
+  ELSE
+    INSERT INTO "Meta"."ObjValues" ("ObjID", "ClassID", "Data")
+    VALUES (v_obj, v_class_user, v_doc)
+    ON CONFLICT ("ObjID", "ClassID") DO UPDATE
+      SET "Data" = COALESCE("Meta"."ObjValues"."Data", '{}'::jsonb) || EXCLUDED."Data";
+    PERFORM portal.sp_security_meta_upsert_map('user', u."ID", v_obj);
+  END IF;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION portal.sp_security_meta_upsert_external_identity_from_rbac(p_external_identity_id integer)
 RETURNS void
 LANGUAGE plpgsql
@@ -842,6 +895,18 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION portal.trg_rbac_user_sync_meta()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = portal, "Meta", "RBAC", pg_temp
+AS $$
+BEGIN
+  PERFORM portal.sp_security_meta_upsert_user_from_rbac(NEW."ID");
+  RETURN NEW;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION portal.trg_rbac_external_identity_sync_meta()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -867,6 +932,24 @@ CREATE TRIGGER "TR_Role_Permissions_SecurityMeta"
   ON "RBAC"."Role_Permissions"
   FOR EACH ROW
   EXECUTE FUNCTION portal.trg_rbac_role_permission_sync_meta();
+
+DROP TRIGGER IF EXISTS "TR_Users_SecurityMeta" ON "RBAC"."Users";
+CREATE TRIGGER "TR_Users_SecurityMeta"
+  AFTER INSERT OR UPDATE OF "FullName", email, "Active"
+  ON "RBAC"."Users"
+  FOR EACH ROW
+  EXECUTE FUNCTION portal.trg_rbac_user_sync_meta();
+
+DO $backfill_users_meta$
+DECLARE
+  r record;
+BEGIN
+  FOR r IN SELECT u."ID" FROM "RBAC"."Users" u
+  LOOP
+    PERFORM portal.sp_security_meta_upsert_user_from_rbac(r."ID");
+  END LOOP;
+END
+$backfill_users_meta$;
 
 DROP TRIGGER IF EXISTS "TR_ExternalIdentities_SecurityMeta" ON "RBAC"."ExternalIdentities";
 CREATE TRIGGER "TR_ExternalIdentities_SecurityMeta"
