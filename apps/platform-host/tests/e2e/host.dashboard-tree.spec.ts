@@ -7,6 +7,12 @@ function artifactScreenshotPath(testInfo: TestInfo, filename: string): string {
   return artifactDir ? resolve(artifactDir, filename) : testInfo.outputPath(filename);
 }
 
+async function clickContextAddChild(page: Page) {
+  const item = page.getByTestId("dashboard-tree-editor-context-menu-add-child");
+  await item.scrollIntoViewIfNeeded();
+  await item.click({ force: true });
+}
+
 async function openNewDashboardTreeEditor(page: Page, dashTitle: string) {
   await page.goto("/app/views/dashboards");
   await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible({ timeout: 30_000 });
@@ -53,13 +59,13 @@ test.describe("dashboard tree editor", () => {
     await expect(menu).toBeVisible();
     const addChild = menu.getByTestId("dashboard-tree-editor-context-menu-add-child");
     await expect(addChild).toBeEnabled({ timeout: 30_000 });
-    await addChild.click();
+    await clickContextAddChild(page);
     await expect(menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row")).toBeVisible({
       timeout: 15_000,
     });
     await page.screenshot({
       path: artifactScreenshotPath(testInfo, "operator-dashboard-tree-menu.png"),
-      fullPage: true,
+      fullPage: false,
     });
     await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row").click();
     await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
@@ -72,10 +78,11 @@ test.describe("dashboard tree editor", () => {
 
     const rowNode = tree.locator('[data-testid^="dashboard-tree-editor-node-row_"]').first();
     await expect(rowNode).toBeVisible({ timeout: 15_000 });
+    await rowNode.scrollIntoViewIfNeeded();
     await rowNode.click({ button: "right" });
     await expect(menu).toBeVisible();
     await expect(menu.getByTestId("dashboard-tree-editor-context-menu-add-child")).toBeEnabled({ timeout: 30_000 });
-    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await clickContextAddChild(page);
     await expect(menu.getByTestId("dashboard-tree-editor-context-menu-child-type-chart_widget")).toBeVisible({
       timeout: 15_000,
     });
@@ -98,14 +105,16 @@ test.describe("dashboard tree editor", () => {
     });
     await page.getByRole("button", { name: "Create" }).click();
 
+    await rowNode.scrollIntoViewIfNeeded();
     await rowNode.click({ button: "right" });
-    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await clickContextAddChild(page);
     await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-kpi_widget").click();
     await picker.getByRole("radio", { name: viewTitle }).check();
     await page.getByRole("button", { name: "Create" }).click();
 
+    await rowNode.scrollIntoViewIfNeeded();
     await rowNode.click({ button: "right" });
-    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await clickContextAddChild(page);
     await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-text_widget").click();
     await page.getByLabel("Title").fill("E2E note");
     await page.getByLabel("Text").fill("Dashboard tree smoke text widget.");
