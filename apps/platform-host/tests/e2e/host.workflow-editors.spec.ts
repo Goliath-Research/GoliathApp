@@ -73,10 +73,9 @@ test.describe("workflow graph editor and run inspector", () => {
     await page.getByTestId("workflow-tree-editor-context-menu-child-type-IF").click();
     const dialog = page.getByTestId("workflow-tree-editor-dialog");
     await expect(dialog).toBeVisible();
-    const conditionVar = dialog.getByTestId("pi-row-condition_var").locator("input, textarea").first();
-    if (await conditionVar.isVisible()) {
-      await conditionVar.fill("result");
-    }
+    const conditionRow = dialog.getByTestId("pi-row-condition_var");
+    await expect(conditionRow).toBeVisible({ timeout: 30_000 });
+    await conditionRow.locator("input, textarea").first().fill("result");
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     const ifRow = page.locator('[data-testid^="workflow-tree-editor-node-if_"]').first();

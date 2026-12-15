@@ -99,24 +99,27 @@ function mergeWorkflowStepParamSchema(
   const wfProps = (WORKFLOW_NODE_SCHEMA.properties ?? {}) as Record<string, unknown>;
   const flat = workflowNodeSchemaRecord(ctx.flattenedSchema);
   const metaProps = workflowNodeSchemaRecord(flat.properties);
-  const properties: Record<string, unknown> = { ...wfProps, ...metaProps };
+  const properties: Record<string, unknown> = { ...metaProps, ...wfProps };
   if (creating) {
     delete properties.node_key;
     delete properties.node_type;
   }
-  const required = Array.isArray(flat.required)
-    ? flat.required.filter(
-        (key): key is string =>
-          typeof key === "string"
-          && key !== "node_key"
-          && (!creating || key !== "node_type"),
-      )
-    : [];
+  const required = new Set<string>();
+  for (const field of ctx.fields) {
+    if (field.required && field.fieldName) required.add(field.fieldName);
+  }
+  if (Array.isArray(flat.required)) {
+    for (const key of flat.required) {
+      if (typeof key !== "string") continue;
+      if (key === "node_key" || (creating && key === "node_type")) continue;
+      required.add(key);
+    }
+  }
   const flattenedSchema: Record<string, unknown> = {
     ...flat,
     type: "object",
     properties,
-    required,
+    required: [...required],
     additionalProperties: false,
   };
   const initialDocument: Record<string, unknown> = {};
@@ -135,7 +138,7 @@ function mergeWorkflowStepParamSchema(
     typeKey: metaClass,
     fields: ctx.fields,
     flattenedSchema,
-    bundledSchema: ctx.bundledSchema,
+    bundledSchema: flattenedSchema,
     lineage: ctx.lineage,
     initialDocument,
   };

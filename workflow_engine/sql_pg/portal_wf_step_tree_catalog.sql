@@ -187,6 +187,8 @@ BEGIN
       );
     END IF;
   END IF;
+
+  PERFORM "Meta".sp_backfill_all_class_hierarchies();
 END;
 $$;
 
