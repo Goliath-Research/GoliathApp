@@ -13,6 +13,41 @@ test.describe("layered security (CI postgres)", () => {
     await expect(page.getByRole("heading", { name: "Create / update user" })).toBeVisible();
   });
 
+  test("adding a zero-grant user shows them immediately and allows assigning a role", async ({ page }) => {
+    test.setTimeout(90_000);
+    const suffix = `${Date.now()}`;
+    const email = `zero-grant-${suffix}@test.example`;
+    const fullName = `Zero Grant ${suffix}`;
+
+    await page.goto("/app/admin/users");
+    await page.getByTestId("record-grid-user-add").click();
+    const userDialog = page.getByTestId("record-dialog-user");
+    await expect(userDialog.getByRole("heading", { name: "Create / update user" })).toBeVisible();
+
+    await userDialog.getByLabel("Email").fill(email);
+    await userDialog.getByLabel("Full name").fill(fullName);
+    await userDialog.getByRole("button", { name: "Save user" }).click();
+    await expect(userDialog.getByText(/User saved\./i)).toBeVisible();
+    await userDialog.getByRole("button", { name: "Close" }).click();
+
+    const grid = page.getByTestId("record-grid-user");
+    const newRow = grid.locator("tr", { hasText: email });
+    await expect(newRow).toBeVisible();
+    await expect(newRow).toContainText(fullName);
+    await expect(newRow).toContainText("None — grant role");
+    await expect(newRow).toContainText(/Awaiting first/i);
+
+    await newRow.getByRole("button", { name: "Roles" }).click();
+    const rolesDialog = page.getByTestId("record-dialog-user_roles");
+    await expect(rolesDialog).toBeVisible();
+    await rolesDialog.locator("form").getByLabel("Role").selectOption({ label: "organization_admin" });
+    await rolesDialog.getByRole("button", { name: "Grant role" }).click();
+    await expect(rolesDialog.getByText(/Role granted in active scope/i)).toBeVisible();
+    await rolesDialog.getByRole("button", { name: "Close" }).click();
+
+    await expect(newRow).toContainText("organization_admin");
+  });
+
   test("class grant enables restricted reader", async ({ request }) => {
     const suffix = `${Date.now()}`;
     const roleRes = await request.post("/api/portal/security", {
