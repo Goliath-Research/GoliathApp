@@ -40,6 +40,7 @@ Workflows, dashboards, and other surfaces can add descriptors that call their ow
 | Allowed child Meta classes | `workflow_engine/sql_pg/portal_session_meta_tree_child_types.sql` |
 | `branch_kind` on hierarchical MetaLinks | `workflow_engine/sql_pg/meta_metalink_branch_kind.sql` |
 | Workflow step child rules (`workflow/WfStep*`) | `workflow_engine/sql_pg/portal_wf_step_tree_catalog.sql`, `seed_portal_wf_step_tree.sql` |
+| Dashboard layout child rules (`dashboard/*`) | `workflow_engine/sql_pg/portal_dashboard_tree_catalog.sql`, `seed_portal_dashboard_tree.sql` |
 | ltree paths and `TreeNodes.Seq` | `workflow_engine/sql_pg/meta_model_tree_maintenance.sql` |
 | NavTree catalog (`portal/NavNode`) | `workflow_engine/sql_pg/portal_nav_meta.sql` |
 | Operator view tree compiler | `workflow_engine/sql_pg/portal_operator_view_tree_compiler.sql` |
@@ -55,6 +56,18 @@ Saved views store a **relationship tree** in `portal.operator_view.params_json` 
 - **Default-view inheritance**: `isDefaultView` + `inheritanceOverrides` on a Meta class view; parent default tree is derived from the class’s Meta parent chain (no `ParentView` link). Subclasses store overrides only (hide, relabel, reorder, add).
 
 Legacy flat definitions (columns/filters without `definitionVersion`) open in the tree editor unchanged at read time; saving from the **Tree** tab writes version `2` only.
+
+### Dashboard trees (phase E)
+
+Operator dashboards store a **layout tree** in `portal.operator_dashboard.layout_json` when `layoutVersion` is `2` (alongside `dashboardFilters` and `tree.nodes` with `key`, `parentKey`, `kind`, `order`, `params`). Missing `layoutVersion` means legacy grid-only layout (`dashboardFilters` only in JSON; widget positions live in `portal.operator_dashboard_widget`).
+
+- **Root** parameters: label, description, visibility, refresh (`none` | `sse` | `poll`).
+- **Filters** branch (optional): filter children with field/operator/value; field picker uses the union of columns from views referenced by widgets in the tree.
+- **Section**, **tabs** → **tab**, **row** (height): rows hold widgets with total width ≤ 12.
+- **Widgets** (`view_widget`, `chart_widget`, `kpi_widget`, `text_widget`): each data widget references a **saved view** by id (same picker pattern as operator view trees). Aggregation, joins, and permissions come from that view; widgets never hold ad-hoc SQL.
+- **Meta catalog**: `dashboard/*` classes and hierarchical `MetaLinks` (no `branch_kind`) are created by `portal.sp_dashboard_tree_ensure_catalog()` (`portal_dashboard_tree_catalog.sql`, population via `seed_portal_dashboard_tree.sql`). TypeScript fallback: `dashboard-tree-child-rules.ts`.
+- **Read old, write new**: `legacyLayoutToTree()` derives a tree from legacy widget rows (grouped by `grid_y`); nothing is persisted until save. Saving v2 upserts layout JSON and calls `sp_session_set_dashboard_widgets` with **distinct** referenced view ids (table PK is `dashboard_id` + `view_id`).
+- **Rendering**: v2 views in widgets use `POST /api/portal/views/run-tree`; v1 flat views use the existing semantic/meta path. The **Advanced** tab keeps the drag-grid editor (editable for v1; read-only derived grid for v2 with optional convert to classic).
 
 HTTP:
 

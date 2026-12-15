@@ -179,14 +179,15 @@ as a breadcrumb, and Escape or **Back to …** closes only the innermost inspect
 - A **semantic request** (`portal.sp_run_semantic_request`) — tabular read of organizations, inventory, or your registered requests, or  
 - A **Meta class** — opens the workbench for inspect/edit.
 
-**Dashboards** compose **saved views** in your organization scope (reorder, save arrangement). Widget previews use the same semantic runner as list screens; Meta-linked views point you to the workbench for edits.
+**Dashboards** compose **saved views** in your organization scope. Use the **Tree** tab to build sections, rows, and widgets (table, chart, KPI, text) that each **reference a saved view** by picker — joins and aggregations stay on the view definition. Saving writes `layoutVersion: 2` in `layout_json` (read-only conversion from legacy grid layouts until you save). The **Advanced** tab keeps the classic drag grid (editable for legacy dashboards; read-only derived grid for tree layouts). Widget previews run v2 views through the server tree compiler (`/api/portal/views/run-tree`); v1 views use the same semantic/Meta paths as list screens.
 
 | Task | NavTree | Route |
 |------|---------|--------|
 | Define a new view | Views → **Views** | `/app/views/list` |
 | Run a saved view | Views list | Select view → preview |
 | Create a dashboard | Views → **Dashboards** | `/app/views/dashboards` |
-| Arrange widgets | Dashboard editor | Add views, reorder, **Save arrangement** |
+| Arrange widgets | Dashboard editor **Tree** tab | Context menu → add row/widgets → **Save dashboard layout** |
+| Classic grid (legacy) | Dashboard editor **Advanced** tab | Drag views onto grid; **Save dashboard** |
 
 Platform-shipped semantic requests (for example `core.list_organizations`, `inv.item.list`) appear in the view catalog; your application adds more via the semantic registry ([Semantic extensions](semantic-extensions.md)).
 

@@ -44,6 +44,32 @@ def _tree(env: dict[str, str], token: str, name: str) -> dict[str, tuple[str, in
     return out
 
 
+def test_dashboard_tree_catalog_idempotent(editor_env: dict[str, str], author_token: str) -> None:
+    env = editor_env
+    for _ in range(2):
+        _psql("SELECT portal.sp_dashboard_tree_ensure_catalog()", env)
+    class_count = _psql(
+        'SELECT count(*) FROM "Meta"."Classes" WHERE "Name" LIKE \'dashboard/%\'',
+        env,
+    )
+    link_count = _psql(
+        """
+        SELECT count(*) FROM "Meta"."MetaLinks" ml
+        JOIN "Meta"."Classes" c ON c."ID" = ml."ClassID"
+        WHERE c."Name" LIKE 'dashboard/%'
+        """,
+        env,
+    )
+    assert int(class_count) >= 12
+    assert int(link_count) >= 8
+    tok = _lit(author_token)
+    rows = _psql(
+        f"SELECT class_name FROM portal.sp_session_meta_tree_child_types({tok}, 'dashboard/Root', NULL)",
+        env,
+    )
+    assert "dashboard/Row" in rows or "dashboard/Section" in rows
+
+
 def test_wf_step_catalog_seeds_if_condition_fields(editor_env: dict[str, str]) -> None:
     env = editor_env
     for _ in range(2):
