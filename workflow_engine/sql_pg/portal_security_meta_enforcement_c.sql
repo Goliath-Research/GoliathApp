@@ -813,14 +813,10 @@ BEGIN
 
   IF v_obj IS NULL THEN
     v_obj := "Meta".sp_obj_insert(v_class_user, v_doc);
-    PERFORM portal.sp_security_meta_upsert_map('user', u."ID", v_obj);
   ELSE
-    INSERT INTO "Meta"."ObjValues" ("ObjID", "ClassID", "Data")
-    VALUES (v_obj, v_class_user, v_doc)
-    ON CONFLICT ("ObjID", "ClassID") DO UPDATE
-      SET "Data" = COALESCE("Meta"."ObjValues"."Data", '{}'::jsonb) || EXCLUDED."Data";
-    PERFORM portal.sp_security_meta_upsert_map('user', u."ID", v_obj);
+    PERFORM "Meta".sp_obj_update(v_obj, v_doc);
   END IF;
+  PERFORM portal.sp_security_meta_upsert_map('user', u."ID", v_obj);
 END;
 $$;
 

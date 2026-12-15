@@ -40,7 +40,7 @@ test.describe("layered security (CI postgres)", () => {
     await newRow.getByRole("button", { name: "Roles" }).click();
     const rolesDialog = page.getByTestId("record-dialog-user_roles");
     await expect(rolesDialog).toBeVisible();
-    await rolesDialog.getByLabel("Role").selectOption({ label: "organization_admin" });
+    await rolesDialog.locator("form").getByLabel("Role").selectOption({ label: "organization_admin" });
     await rolesDialog.getByRole("button", { name: "Grant role" }).click();
     await expect(rolesDialog.getByText(/Role granted in active scope/i)).toBeVisible();
     await rolesDialog.getByRole("button", { name: "Close" }).click();
