@@ -49,7 +49,7 @@ BEGIN
     ('dashboard/D/Text', 'string', '{"type":"string","maxLength":2048}'::jsonb),
     ('dashboard/D/LongText', 'string', '{"type":"string","maxLength":16384}'::jsonb),
     ('dashboard/D/Integer', 'int', '{"type":"integer"}'::jsonb),
-    ('dashboard/D/Boolean', 'boolean', '{"type":"boolean"}'::jsonb)
+    ('dashboard/D/Boolean', 'bool', '{"type":"boolean"}'::jsonb)
   ) AS v(name, kind, schema_json)
   WHERE NOT EXISTS (SELECT 1 FROM wf.data_type t WHERE t.name = v.name AND t.version = '1.0');
 

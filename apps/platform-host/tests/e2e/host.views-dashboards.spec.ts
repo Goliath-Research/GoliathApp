@@ -44,10 +44,11 @@ test.describe("views and dashboards editors", () => {
     await page.goto("/app/views/dashboards");
     await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible();
     await page.getByRole("button", { name: "Add dashboard" }).click();
-    await expect(page.getByRole("heading", { name: "Layout canvas" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Layout" })).toBeVisible();
     await expect(page.locator("textarea")).toHaveCount(0);
 
     await page.getByLabel("Title").fill(dashTitle);
+    await page.getByRole("tab", { name: "Advanced" }).click();
     await page.getByRole("button", { name: "Save dashboard" }).click();
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 15_000 });
 
