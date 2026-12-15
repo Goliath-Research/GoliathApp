@@ -219,8 +219,8 @@ export function OperatorViewTreePanel({
       submitLabel: string;
       onSubmit: (document: Record<string, unknown>) => void | Promise<void>;
     }) => {
-      if (paramSchema.paramFormKey !== VIEW_TREE_RELATION_1N_FORM_KEY) return null;
-      const ctx = paramSchema.paramFormContext ?? {};
+      if (args.paramSchema.paramFormKey !== VIEW_TREE_RELATION_1N_FORM_KEY) return null;
+      const ctx = args.paramSchema.paramFormContext ?? {};
       const childFields = Array.isArray(ctx.childFields)
         ? (ctx.childFields as Array<{ field: string; label: string }>)
         : [];

@@ -53,7 +53,7 @@ describe("view-tree-descriptor", () => {
   });
 
   it("includes many_to_many relations in the 1:N menu", async () => {
-    let doc = newViewTreeDocument("omics.study");
+    let doc = newViewTreeDocument("inv.bundle");
     const descriptor = createViewTreeDescriptor({
       getDocument: () => doc,
       setDocument: (next) => {
@@ -61,10 +61,10 @@ describe("view-tree-descriptor", () => {
       },
       fetchRelations: vi.fn(async () => [
         {
-          code: "samples",
-          displayName: "Samples",
+          code: "lines",
+          displayName: "Lines",
           cardinality: "many_to_many",
-          targetEntityCode: "omics.sample",
+          targetEntityCode: "inv.line",
         },
       ]),
       fetchFields: vi.fn(async () => []),
@@ -72,6 +72,6 @@ describe("view-tree-descriptor", () => {
     });
     const nodes = await descriptor.load();
     const children = await descriptor.allowedChildren(nodes[0]!);
-    expect(children.some((c) => c.typeKey === "relation_1n:samples")).toBe(true);
+    expect(children.some((c) => c.typeKey === "relation_1n:lines")).toBe(true);
   });
 });

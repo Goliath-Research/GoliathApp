@@ -16,20 +16,20 @@ async function selectSemanticRequest(page: Page, requestCode: string) {
 }
 
 test.describe("operator view tree editor", () => {
-  test("shows every relation returned for study (incl. many_to_many samples)", async ({ page }, testInfo) => {
+  test("shows every relation returned for an anchor (incl. many_to_many)", async ({ page }, testInfo) => {
     test.skip(
       () => process.env.PLAYWRIGHT_AUTH_E2E !== "1",
       "requires PG seed + dev login (CI frontend job)",
     );
-    await page.route("**/api/portal/views/relations?entityCode=omics.study*", async (route) => {
+    await page.route("**/api/portal/views/relations?entityCode=inv.bundle*", async (route) => {
       await route.fulfill({
         status: 200,
         contentType: "application/json",
         body: JSON.stringify({
           relations: [
             {
-              code: "principal_investigator",
-              displayName: "Principal investigator",
+              code: "owner",
+              displayName: "Owner",
               targetEntityCode: "core.person",
               cardinality: "many_to_one",
             },
@@ -40,15 +40,15 @@ test.describe("operator view tree editor", () => {
               cardinality: "many_to_one",
             },
             {
-              code: "samples",
-              displayName: "Samples",
-              targetEntityCode: "omics.sample",
+              code: "lines",
+              displayName: "Lines",
+              targetEntityCode: "inv.line",
               cardinality: "many_to_many",
             },
             {
-              code: "sequencing_runs",
-              displayName: "Sequencing runs",
-              targetEntityCode: "omics.sequencing_run",
+              code: "stock_lots",
+              displayName: "Stock lots",
+              targetEntityCode: "inv.stock_lot",
               cardinality: "one_to_many",
             },
           ],
@@ -57,7 +57,7 @@ test.describe("operator view tree editor", () => {
     });
     await page.goto("/app/views/list");
     await page.getByTestId("record-grid-operator_view-add").click();
-    await page.getByLabel("Title").fill(`E2E Study menu ${Date.now()}`);
+    await page.getByLabel("Title").fill(`E2E Bundle menu ${Date.now()}`);
     await selectSemanticRequest(page, "inv.item.list");
     await page.getByTestId("view-editor-tab-tree").click();
     const tree = page.getByTestId("operator-view-tree");
@@ -66,12 +66,12 @@ test.describe("operator view tree editor", () => {
     await root.click({ button: "right" });
     await page.getByTestId("operator-view-tree-context-menu-add-child").click();
     const childMenu = page.getByTestId("operator-view-tree-context-menu");
-    await expect(childMenu.getByTestId("operator-view-tree-context-menu-child-type-relation_1n:samples")).toBeVisible();
+    await expect(childMenu.getByTestId("operator-view-tree-context-menu-child-type-relation_1n:lines")).toBeVisible();
     await expect(
-      childMenu.getByTestId("operator-view-tree-context-menu-child-type-relation_1n:sequencing_runs"),
+      childMenu.getByTestId("operator-view-tree-context-menu-child-type-relation_1n:stock_lots"),
     ).toBeVisible();
     await page.screenshot({
-      path: artifactScreenshotPath(testInfo, "operator-view-tree-studies-relations-menu.png"),
+      path: artifactScreenshotPath(testInfo, "operator-view-tree-relations-menu-full.png"),
       fullPage: true,
     });
   });

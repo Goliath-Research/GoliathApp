@@ -10,30 +10,30 @@ describe("view-tree-entity-views", () => {
 
   it("lists saved views for an entity and exposes inherited class default", () => {
     const result = listEntityOperatorViews({
-      entityCode: "omics.sample",
+      entityCode: "inv.stock_lot",
       catalog: [
-        { requestCode: "omics.sample.list", namespace: "omics", entityCode: "sample" },
+        { requestCode: "inv.stock_lot.list", namespace: "inv", entityCode: "stock_lot" },
       ],
       views: [
         {
           viewId: 10,
           title: "Parent default",
           semanticRequestCode: null,
-          metaClassName: "platform/Sample",
+          metaClassName: "platform/StockLot",
           paramsJson: { isDefaultView: true, outputAggregations: [{ key: "n", fn: "count" }] },
         },
         {
           viewId: 11,
-          title: "Sample list",
-          semanticRequestCode: "omics.sample.list",
+          title: "Lot list",
+          semanticRequestCode: "inv.stock_lot.list",
           metaClassName: null,
           paramsJson: { outputAggregations: [] },
         },
       ],
-      entityMetaClassName: "omics/Sample",
+      entityMetaClassName: "inv/StockLot",
       metaClassLinks: [
-        { className: "omics/Sample", parentClassName: "platform/Sample" },
-        { className: "platform/Sample", parentClassName: null },
+        { className: "inv/StockLot", parentClassName: "platform/StockLot" },
+        { className: "platform/StockLot", parentClassName: null },
       ],
     });
     expect(result.defaultViewId).toBe(10);
