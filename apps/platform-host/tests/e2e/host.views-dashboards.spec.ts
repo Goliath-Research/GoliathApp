@@ -52,9 +52,7 @@ test.describe("views and dashboards editors", () => {
     await page.getByRole("button", { name: "Save dashboard" }).click();
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 15_000 });
 
-    const dragSource = page.getByRole("button", { name: viewTitle });
-    const dropCell = page.locator(".g-portal-dashboard-editor__cell").first();
-    await dragSource.dragTo(dropCell);
+    await page.getByRole("button", { name: `+ ${viewTitle}` }).click();
 
     await page.getByRole("button", { name: "Save dashboard" }).click();
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 15_000 });

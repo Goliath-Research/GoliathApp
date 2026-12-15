@@ -147,12 +147,11 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       }
       const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
       let filtered = filterDashboardChildTypesByCardinality(types, nodeRows, parent.key);
+      if (filtered.length === 0 && types.length > 0) {
+        filtered = types;
+      }
       if (filtered.length === 0) {
-        filtered = filterDashboardChildTypesByCardinality(
-          fallbackDashboardChildTypes(parentKind),
-          nodeRows,
-          parent.key,
-        );
+        filtered = fallbackDashboardChildTypes(parentKind);
       }
       if (parentKind === "row") {
         const used = rowWidgetWidthSum(layout.tree.nodes, parent.key);
