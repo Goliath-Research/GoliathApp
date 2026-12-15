@@ -76,17 +76,53 @@ function nodeParamSchema(node: TreeEditorNode | null, nodeType: string, spec?: D
   };
 }
 
-async function wfStepMetaParamSchema(
-  catalogResolver: MetaCatalogResolver,
+function workflowNodeSchemaRecord(schema: unknown): Record<string, unknown> {
+  if (schema && typeof schema === "object" && !Array.isArray(schema)) {
+    return schema as Record<string, unknown>;
+  }
+  return { type: "object", properties: {} };
+}
+
+function mergeWorkflowStepParamSchema(
+  ctx: {
+    fields: TreeParamSchema["fields"];
+    flattenedSchema: unknown;
+    bundledSchema?: unknown;
+    lineage?: TreeParamSchema["lineage"];
+  },
+  metaClass: string,
   nodeType: string,
   node: TreeEditorNode | null,
   spec: Doc,
-): Promise<TreeParamSchema> {
-  const metaClass = wfNodeTypeToMetaClass(nodeType);
-  const ctx = await catalogResolver.loadMetaClass(metaClass);
-  const initialDocument: Record<string, unknown> = { node_type: nodeType };
+): TreeParamSchema {
+  const creating = node == null;
+  const wfProps = (WORKFLOW_NODE_SCHEMA.properties ?? {}) as Record<string, unknown>;
+  const flat = workflowNodeSchemaRecord(ctx.flattenedSchema);
+  const metaProps = workflowNodeSchemaRecord(flat.properties);
+  const properties: Record<string, unknown> = { ...wfProps, ...metaProps };
+  if (creating) {
+    delete properties.node_key;
+    delete properties.node_type;
+  }
+  const required = Array.isArray(flat.required)
+    ? flat.required.filter(
+        (key): key is string =>
+          typeof key === "string"
+          && key !== "node_key"
+          && (!creating || key !== "node_type"),
+      )
+    : [];
+  const flattenedSchema: Record<string, unknown> = {
+    ...flat,
+    type: "object",
+    properties,
+    required,
+    additionalProperties: false,
+  };
+  const initialDocument: Record<string, unknown> = {};
   if (node) {
     initialDocument.node_key = node.key;
+    initialDocument.node_type = nodeType;
     const row = specNodeRow(spec, node.key);
     if (row) {
       for (const [key, value] of Object.entries(row)) {
@@ -96,13 +132,24 @@ async function wfStepMetaParamSchema(
     }
   }
   return {
-    typeKey: nodeType,
+    typeKey: metaClass,
     fields: ctx.fields,
-    flattenedSchema: ctx.flattenedSchema,
+    flattenedSchema,
     bundledSchema: ctx.bundledSchema,
     lineage: ctx.lineage,
     initialDocument,
   };
+}
+
+async function wfStepMetaParamSchema(
+  catalogResolver: MetaCatalogResolver,
+  nodeType: string,
+  node: TreeEditorNode | null,
+  spec: Doc,
+): Promise<TreeParamSchema> {
+  const metaClass = wfNodeTypeToMetaClass(nodeType);
+  const ctx = await catalogResolver.loadMetaClass(metaClass);
+  return mergeWorkflowStepParamSchema(ctx, metaClass, nodeType, node, spec);
 }
 
 export function createWorkflowTreeDescriptor(opts: WorkflowTreeDescriptorOptions): TreeDescriptor<TreeEditorNode> {

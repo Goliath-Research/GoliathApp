@@ -59,8 +59,10 @@ describe("createWorkflowTreeDescriptor", () => {
       "IF",
     );
     expect(loadMetaClass).toHaveBeenCalledWith("workflow/WfStepIF");
+    expect(schema.typeKey).toBe("workflow/WfStepIF");
     const flat = schema.flattenedSchema as { properties?: Record<string, unknown> };
     expect(flat.properties?.condition_ref_node_key).toBeTruthy();
     expect(schema.fields.length).toBeGreaterThan(0);
+    expect(schema.initialDocument).toEqual({});
   });
 });

@@ -44,6 +44,19 @@ def _tree(env: dict[str, str], token: str, name: str) -> dict[str, tuple[str, in
     return out
 
 
+def test_wf_step_catalog_seeds_if_condition_fields(editor_env: dict[str, str]) -> None:
+    env = editor_env
+    for _ in range(2):
+        _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
+    class_id = _psql('SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = \'workflow/WfStepIF\'', env)
+    names = _psql(
+        f'SELECT string_agg("Name", \',\' ORDER BY "Name") FROM "Meta"."Fields" WHERE "ClassID" = {class_id}',
+        env,
+    )
+    assert "condition_var" in names
+    assert "condition_ref_node_key" in names
+
+
 def test_wf_step_child_types_include_branch_kind(editor_env: dict[str, str], author_token: str) -> None:
     env, tok = editor_env, _lit(author_token)
     _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
