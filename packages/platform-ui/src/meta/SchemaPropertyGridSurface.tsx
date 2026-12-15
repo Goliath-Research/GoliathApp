@@ -337,6 +337,40 @@ export function SchemaPropertyGridSurface({
     return document;
   }
 
+  const submitBlockMessage = useMemo((): string | null => {
+    if (!onSubmit || disabled) return null;
+    if (buildDocument({ silent: true }) !== null) return null;
+    const missing: string[] = [];
+    for (const plan of plans) {
+      if (!plan.required) continue;
+      const { fieldName, editor } = plan;
+      switch (editor.mode) {
+        case "typedMetaClass":
+        case "typedDataType":
+        case "nestedObject":
+        case "schemaless": {
+          const val = objectValues[fieldName];
+          if (!val || Object.keys(val).length === 0) missing.push(fieldName);
+          break;
+        }
+        case "nestedArray": {
+          const val = arrayValues[fieldName] ?? [];
+          if (val.length === 0) missing.push(fieldName);
+          break;
+        }
+        default: {
+          const raw = primitiveValues[fieldName] ?? "";
+          if (raw === "") missing.push(fieldName);
+        }
+      }
+    }
+    if (missing.length > 0) {
+      return `Fill required fields: ${missing.join(", ")}`;
+    }
+    return "Complete all required fields before saving.";
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- buildDocument tracks form state
+  }, [onSubmit, disabled, primitiveValues, objectValues, arrayValues, plans, initialDocument, schema]);
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
@@ -519,9 +553,19 @@ export function SchemaPropertyGridSurface({
           </tbody>
         </table>
         {onSubmit ? (
-          <button type="submit" className="g-host-button" disabled={disabled || busy}>
+          <button
+            type="submit"
+            className="g-host-button"
+            disabled={disabled || busy || submitBlockMessage != null}
+            data-testid="property-inspector-submit"
+          >
             {submitLabel}
           </button>
+        ) : null}
+        {submitBlockMessage ? (
+          <p role="status" className="g-property-inspector__hint" data-testid="property-inspector-required-hint">
+            {submitBlockMessage}
+          </p>
         ) : null}
         {error ? <p role="alert">{error}</p> : null}
         {Object.keys(rowErrors).length > 0 ? (

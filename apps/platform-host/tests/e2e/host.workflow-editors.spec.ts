@@ -75,7 +75,15 @@ test.describe("workflow graph editor and run inspector", () => {
     await expect(dialog).toBeVisible();
     const conditionRow = dialog.getByTestId("pi-row-condition_var");
     await expect(conditionRow).toBeVisible({ timeout: 30_000 });
+    const createButton = dialog.getByTestId("property-inspector-submit");
+    await expect(createButton).toBeDisabled();
+    await expect(dialog.getByTestId("property-inspector-required-hint")).toContainText("condition_var");
+    await page.screenshot({
+      path: artifactScreenshotPath(testInfo, "workflow-tree-create-required-disabled.png"),
+      fullPage: true,
+    });
     await conditionRow.locator("input, textarea").first().fill("result");
+    await expect(createButton).toBeEnabled();
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     const ifRow = page.locator('[data-testid^="workflow-tree-editor-node-if_"]').first();

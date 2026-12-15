@@ -27,6 +27,10 @@ export type TreeParamSchema = {
   bundledSchema?: unknown;
   lineage?: MetaClassLineageNode[];
   initialDocument?: Record<string, unknown>;
+  /** When set, host apps may supply a custom param form instead of SchemaPropertyGrid. */
+  paramFormKey?: string;
+  /** Opaque context for custom param forms (relation codes, entity codes, …). */
+  paramFormContext?: Record<string, unknown>;
 };
 
 export type TreeDiagramNode = {
