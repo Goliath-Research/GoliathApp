@@ -1,4 +1,4 @@
-"""SQL used by GET /api/portal/views/relations (platform-host route)."""
+"""Session API used by GET /api/portal/views/relations (platform-host route)."""
 
 from __future__ import annotations
 
@@ -34,14 +34,12 @@ def _session(env: dict[str, str]) -> str:
     return open_session_token(lambda sql: _psql(sql, env), user_id, scope_id=scope_id)
 
 
-def _entity_lookup(conn: psycopg.Connection, token: str, namespace: str, code: str) -> int | None:
+def _entity_id_for_code(conn: psycopg.Connection, token: str, namespace: str, code: str) -> int | None:
     row = conn.execute(
         """
-        SELECT e.id AS entity_id
-        FROM portal.semantic_entity e
-        WHERE ($1::text IS NOT NULL)
-          AND e.namespace = $2::text
-          AND e.code = $3::text
+        SELECT id
+        FROM portal.sp_session_list_semantic_entities_enriched($1)
+        WHERE namespace = $2::text AND code = $3::text
         LIMIT 1
         """,
         (token, namespace, code),
@@ -72,13 +70,13 @@ def _list_outgoing_relations(conn: psycopg.Connection, token: str, entity_id: in
     ]
 
 
-def test_views_relations_route_sql_inv_item(portal_views_env: dict[str, str]) -> None:
-    """Mirrors platform-host portalSessionCall parameter typing for entity lookup + relations."""
+def test_views_relations_route_session_api_inv_item(portal_views_env: dict[str, str]) -> None:
+    """Resolve inv.item via session entity list, then list outgoing relations (goliath_portal role)."""
     env = portal_views_env
     token = _session(env)
-    conninfo = build_portal_conninfo(env)
+    conninfo = build_portal_conninfo()
     with psycopg.connect(conninfo) as conn:
-        entity_id = _entity_lookup(conn, token, "inv", "item")
+        entity_id = _entity_id_for_code(conn, token, "inv", "item")
         assert entity_id is not None and entity_id > 0
         relations = _list_outgoing_relations(conn, token, entity_id)
     assert relations, "expected seeded relations for inv.item"
