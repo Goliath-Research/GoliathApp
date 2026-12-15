@@ -312,6 +312,7 @@ def main() -> int:
     _seed_semantic_catalog(env)
     _seed_action_catalog(env)
     _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
+    _psql("SELECT portal.sp_dashboard_tree_ensure_catalog()", env)
     escaped = PORTAL_TEST_PASSWORD.replace("'", "''")
     _psql(f"ALTER ROLE goliath_portal WITH LOGIN PASSWORD '{escaped}'", env)
     _psql("SELECT portal.sp_nav_ensure_meta_catalog()", env)

@@ -1,10 +1,10 @@
 "use client";
 
+import { createPlatformBffClient } from "@goliath/client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RecordDialog, RecordGrid } from "@goliath/platform-ui";
+import { createHostMetaCatalogResolver } from "@/lib/meta-catalog-resolver";
 import {
-  applyViewDefinitionToRows,
-  buildSemanticRunParams,
   DEFAULT_VIEW_DEFINITION,
   mergeVizOverride,
   parseViewDefinition,
@@ -12,6 +12,20 @@ import {
   type ViewVisualization,
 } from "@/lib/operator-view-definition";
 import { ViewVisualizationPreview } from "@/components/ViewVisualizationPreview";
+import { OperatorDashboardTreePanel } from "@/components/OperatorDashboardTreePanel";
+import {
+  filtersFromTreeNodes,
+  layoutJsonFromTree,
+  layoutMetaFromTree,
+  legacyLayoutToTree,
+  newDashboardTreeLayout,
+  parseDashboardTreeLayout,
+  treeToWidgetSyncRows,
+  type DashboardTreeLayout,
+  type DashboardTreeNode,
+  type LegacyDashboardWidget,
+} from "@/lib/operator-dashboard-tree";
+import { fetchViewRowsForWidget, widgetVisualization } from "@/lib/dashboard-widget-run";
 
 type DashboardSummary = {
   dashboardId: number;
@@ -50,10 +64,13 @@ type GridWidget = {
 };
 
 type WidgetPreview = {
+  key: string;
   widget: GridWidget;
   rows: Record<string, unknown>[];
   definition: ReturnType<typeof parseViewDefinition>;
   viz: ViewVisualization;
+  missingView?: boolean;
+  textBody?: string;
 };
 
 type CatalogParamEntry = {
@@ -94,7 +111,13 @@ export function OperatorDashboardEditor({
   const [drawerOpen, setDrawerOpen] = useState(selectedDashboardId != null);
   const [status, setStatus] = useState<string | null>(null);
   const [dragViewId, setDragViewId] = useState<number | null>(null);
+  const [editorTab, setEditorTab] = useState<"tree" | "advanced">("tree");
+  const [treeLayout, setTreeLayout] = useState<DashboardTreeLayout | null>(null);
+  const [layoutPersistedV2, setLayoutPersistedV2] = useState(false);
+  const [classicLayoutOnly, setClassicLayoutOnly] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
+  const client = useMemo(() => createPlatformBffClient(), []);
+  const catalogResolver = useMemo(() => createHostMetaCatalogResolver(client), [client]);
 
   const refreshDashboards = useCallback(async () => {
     const res = await fetch("/api/portal/dashboards", { credentials: "same-origin" });
@@ -136,57 +159,110 @@ export function OperatorDashboardEditor({
         : "scope",
     );
     const layout = dashBody.dashboard.layoutJson ?? {};
-    setDashboardFilters(Array.isArray(layout.dashboardFilters) ? (layout.dashboardFilters as DashboardFilter[]) : []);
+    const filters = Array.isArray(layout.dashboardFilters)
+      ? (layout.dashboardFilters as DashboardFilter[])
+      : [];
+    setDashboardFilters(filters);
     setWidgets(widgetBody.widgets);
+    const parsedTree = parseDashboardTreeLayout(layout);
+    const isV2 = parsedTree != null;
+    setLayoutPersistedV2(isV2);
+    setClassicLayoutOnly(false);
+    if (parsedTree) {
+      setTreeLayout(parsedTree);
+    } else {
+      setTreeLayout(
+        legacyLayoutToTree(
+          widgetBody.widgets as LegacyDashboardWidget[],
+          layout,
+          {
+            title: dashBody.dashboard.title,
+            description: dashBody.dashboard.description,
+            visibility: dashBody.dashboard.visibility,
+          },
+        ),
+      );
+    }
   }, []);
 
-  const loadPreviews = useCallback(async (widgetList: GridWidget[], filters: DashboardFilter[]) => {
-    const next: WidgetPreview[] = [];
-    for (const w of widgetList) {
-      const definition = parseViewDefinition(w.paramsJson);
-      const viz = mergeVizOverride(
-        definition.visualization,
-        w.vizOverrideJson as Partial<ViewVisualization>,
-      );
-      let rows: Record<string, unknown>[] = [];
-      const mergedDefinition = {
-        ...definition,
-        filters: [...definition.filters, ...filters],
-      };
-      if (w.semanticRequestCode) {
-        const catalogEntry = catalog.find((c) => c.requestCode === w.semanticRequestCode);
-        const params = buildSemanticRunParams(mergedDefinition, catalogEntry?.paramsSchema);
-        const res = await fetch("/api/portal/semantic/run", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            requestCode: w.semanticRequestCode,
-            params,
-          }),
-        });
-        if (res.ok) {
-          const body = (await res.json()) as { rows: Record<string, unknown>[] };
-          rows = applyViewDefinitionToRows(body.rows ?? [], mergedDefinition);
+  const loadPreviews = useCallback(
+    async (widgetList: GridWidget[], filters: DashboardFilter[], layout: DashboardTreeLayout | null) => {
+      const next: WidgetPreview[] = [];
+      const widgetByView = new Map(widgetList.map((w) => [w.viewId, w]));
+
+      const renderTargets: Array<
+        | { kind: "grid"; widget: GridWidget }
+        | { kind: "tree"; node: DashboardTreeNode; viewId: number }
+        | { kind: "text"; node: DashboardTreeNode }
+      > =
+        layout && !classicLayoutOnly
+          ? layout.tree.nodes
+              .filter((n) => n.kind.endsWith("_widget"))
+              .map((n) => {
+                if (n.kind === "text_widget") return { kind: "text" as const, node: n };
+                const viewId = n.params.viewId;
+                if (typeof viewId !== "number") return null;
+                return { kind: "tree" as const, node: n, viewId };
+              })
+              .filter((x): x is NonNullable<typeof x> => x != null)
+          : widgetList.map((w) => ({ kind: "grid" as const, widget: w }));
+
+      for (const target of renderTargets) {
+        if (target.kind === "text") {
+          next.push({
+            key: target.node.key,
+            widget: placeholderGridWidget(target.node),
+            rows: [],
+            definition: parseViewDefinition({}),
+            viz: { type: "table" },
+            textBody: String(target.node.params.body ?? ""),
+          });
+          continue;
         }
-      } else if (w.metaClassName) {
-        const res = await fetch(`/api/meta/classes/${encodeURIComponent(w.metaClassName)}/objects`, {
-          credentials: "same-origin",
-        });
-        if (res.ok) {
-          const body = (await res.json()) as {
-            objects: Array<{ document?: Record<string, unknown> } & Record<string, unknown>>;
-          };
-          const flattened = body.objects.map((o) =>
-            flattenMetaDocument(o.document && typeof o.document === "object" ? o.document : o),
-          );
-          rows = applyViewDefinitionToRows(flattened, mergedDefinition);
+        const w =
+          target.kind === "grid"
+            ? target.widget
+            : widgetByView.get(target.viewId) ??
+              (await hydrateWidgetFromView(target.viewId, views));
+        if (!w) {
+          const missingKey =
+            target.kind === "tree"
+              ? target.node.key
+              : target.kind === "grid"
+                ? String(target.widget.viewId)
+                : "missing";
+          const missingViewId = target.kind === "tree" ? target.viewId : target.widget.viewId;
+          next.push({
+            key: missingKey,
+            widget: placeholderGridWidget(
+              target.kind === "tree" ? target.node : undefined,
+              missingViewId,
+            ),
+            rows: [],
+            definition: parseViewDefinition({}),
+            viz: { type: "table" },
+            missingView: true,
+          });
+          continue;
         }
+        const definition = parseViewDefinition(w.paramsJson);
+        const treeNode = target.kind === "tree" ? target.node : undefined;
+        const viz = treeNode
+          ? widgetVisualization(treeNode, w.paramsJson, w.vizOverrideJson as Partial<ViewVisualization>)
+          : mergeVizOverride(definition.visualization, w.vizOverrideJson as Partial<ViewVisualization>);
+        const rows = await fetchViewRowsForWidget(w.viewId, w, filters, catalog);
+        next.push({
+          key: target.kind === "tree" ? target.node.key : String(w.viewId),
+          widget: w,
+          rows,
+          definition: { ...definition, visualization: viz },
+          viz,
+        });
       }
-      next.push({ widget: w, rows, definition: { ...definition, visualization: viz }, viz });
-    }
-    setPreviews(next);
-  }, [catalog]);
+      setPreviews(next);
+    },
+    [catalog, views, classicLayoutOnly],
+  );
 
   useEffect(() => {
     if (activeDashboardId == null) return;
@@ -194,8 +270,8 @@ export function OperatorDashboardEditor({
   }, [activeDashboardId, loadDashboard]);
 
   useEffect(() => {
-    void loadPreviews(widgets, dashboardFilters);
-  }, [widgets, dashboardFilters, loadPreviews]);
+    void loadPreviews(widgets, dashboardFilters, treeLayout);
+  }, [widgets, dashboardFilters, treeLayout, loadPreviews]);
 
   const maxRow = useMemo(() => {
     if (widgets.length === 0) return 4;
@@ -291,8 +367,19 @@ export function OperatorDashboardEditor({
     setWidgets(widgets.filter((w) => w.viewId !== viewId));
   }
 
-  async function saveDashboardMeta() {
-    if (activeDashboardId == null && !title.trim()) {
+  async function saveDashboardMeta(fromTree = false) {
+    const useTree = fromTree || (layoutPersistedV2 && !classicLayoutOnly);
+    const treeFilters = treeLayout ? filtersFromTreeNodes(treeLayout.tree.nodes) : [];
+    const layoutPayload =
+      useTree && treeLayout
+        ? layoutJsonFromTree({
+            ...treeLayout,
+            dashboardFilters: treeFilters.length ? treeFilters : dashboardFilters,
+          })
+        : { dashboardFilters };
+    const meta = useTree && treeLayout ? layoutMetaFromTree(treeLayout) : null;
+    const saveTitle = meta?.title.trim() || title.trim();
+    if (activeDashboardId == null && !saveTitle) {
       setStatus("Title required");
       return;
     }
@@ -302,10 +389,10 @@ export function OperatorDashboardEditor({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         dashboardId: activeDashboardId ?? undefined,
-        title: title.trim(),
-        description: description.trim(),
-        visibility,
-        layoutJson: { dashboardFilters },
+        title: saveTitle,
+        description: meta?.description ?? description.trim(),
+        visibility: (meta?.visibility as typeof visibility) ?? visibility,
+        layoutJson: layoutPayload,
       }),
     });
     if (!res.ok) {
@@ -316,23 +403,35 @@ export function OperatorDashboardEditor({
     const dashId = body.dashboardId;
     const isNewDashboard = activeDashboardId == null;
     await refreshDashboards();
+    const widgetPayload =
+      useTree && treeLayout
+        ? treeToWidgetSyncRows(treeLayout).map((w) => ({
+            viewId: w.viewId,
+            sortOrder: w.sortOrder,
+            columnSpan: w.columnSpan,
+            gridX: w.gridX,
+            gridY: w.gridY,
+            gridW: w.gridW,
+            gridH: w.gridH,
+            widgetTitle: w.widgetTitle,
+            vizOverride: w.vizOverride,
+          }))
+        : widgets.map((w) => ({
+            viewId: w.viewId,
+            sortOrder: w.sortOrder,
+            columnSpan: w.columnSpan,
+            gridX: w.gridX,
+            gridY: w.gridY,
+            gridW: w.gridW,
+            gridH: w.gridH,
+            widgetTitle: w.widgetTitle,
+            vizOverride: w.vizOverrideJson,
+          }));
     const widgetRes = await fetch(`/api/portal/dashboards/${dashId}/widgets`, {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        widgets: widgets.map((w) => ({
-          viewId: w.viewId,
-          sortOrder: w.sortOrder,
-          columnSpan: w.columnSpan,
-          gridX: w.gridX,
-          gridY: w.gridY,
-          gridW: w.gridW,
-          gridH: w.gridH,
-          widgetTitle: w.widgetTitle,
-          vizOverride: w.vizOverrideJson,
-        })),
-      }),
+      body: JSON.stringify({ widgets: widgetPayload }),
     });
     if (!widgetRes.ok) {
       setStatus("Dashboard saved; widget layout failed");
@@ -341,9 +440,15 @@ export function OperatorDashboardEditor({
     if (isNewDashboard) {
       setActiveDashboardId(dashId);
     }
+    if (useTree) {
+      setLayoutPersistedV2(true);
+      setClassicLayoutOnly(false);
+    }
     setStatus("Dashboard saved");
     await loadDashboard(dashId);
   }
+
+  const advancedGridReadOnly = layoutPersistedV2 && !classicLayoutOnly;
 
   async function deleteDashboard(dashboardId: number | null = activeDashboardId) {
     if (dashboardId == null) return;
@@ -384,6 +489,10 @@ export function OperatorDashboardEditor({
           setTitle("");
           setDescription("");
           setWidgets([]);
+          setTreeLayout(newDashboardTreeLayout({}));
+          setLayoutPersistedV2(false);
+          setClassicLayoutOnly(false);
+          setEditorTab("tree");
           setViewMode(false);
           setDrawerOpen(true);
         }}
@@ -492,13 +601,64 @@ export function OperatorDashboardEditor({
 
         <section aria-labelledby="dash-layout-heading">
           <div className="g-portal-dashboard-editor__mode-bar">
-            <h3 id="dash-layout-heading">{viewMode ? "Dashboard view" : "Layout canvas"}</h3>
+            <h3 id="dash-layout-heading">{viewMode ? "Dashboard view" : "Layout"}</h3>
+            <div className="g-portal-dashboard-editor__tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editorTab === "tree"}
+                className="g-host-button"
+                onClick={() => setEditorTab("tree")}
+              >
+                Tree
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={editorTab === "advanced"}
+                className="g-host-button"
+                onClick={() => setEditorTab("advanced")}
+              >
+                Advanced
+              </button>
+            </div>
             <button type="button" className="g-host-button" onClick={() => setViewMode((v) => !v)}>
               {viewMode ? "Edit layout" : "View mode"}
             </button>
           </div>
 
-          {!viewMode ? (
+          {!viewMode && editorTab === "tree" && treeLayout ? (
+            <>
+              <OperatorDashboardTreePanel
+                treeLayout={treeLayout}
+                onChange={setTreeLayout}
+                viewOptions={views}
+                catalogResolver={catalogResolver}
+              />
+              <button type="button" className="g-host-button" onClick={() => void saveDashboardMeta(true)}>
+                Save dashboard layout
+              </button>
+            </>
+          ) : null}
+
+          {editorTab === "advanced" && layoutPersistedV2 && !classicLayoutOnly && !viewMode ? (
+            <p className="g-portal-view-form__hint" role="note">
+              Read-only grid derived from the layout tree.{" "}
+              <button
+                type="button"
+                className="g-host-button"
+                onClick={() => {
+                  if (!window.confirm("Convert to classic layout? This removes the layout tree on next save.")) return;
+                  setClassicLayoutOnly(true);
+                  setEditorTab("advanced");
+                }}
+              >
+                Convert to classic layout
+              </button>
+            </p>
+          ) : null}
+
+          {!viewMode && editorTab === "advanced" ? (
             <aside aria-labelledby="widget-palette-heading" className="g-portal-dashboard-editor__palette">
               <h4 id="widget-palette-heading">Saved views (click or drag onto grid)</h4>
               <ul className="g-operator-nav">
@@ -527,6 +687,7 @@ export function OperatorDashboardEditor({
             </aside>
           ) : null}
 
+          {(viewMode || editorTab === "advanced") ? (
           <div
             ref={gridRef}
             className="g-portal-dashboard-editor__grid"
@@ -541,7 +702,7 @@ export function OperatorDashboardEditor({
                 const isOrigin = w && w.gridX === x && w.gridY === y;
                 if (w && !isOrigin) return null;
                 if (isOrigin && w) {
-                  const preview = previews.find((p) => p.widget.viewId === w.viewId);
+                  const preview = previews.find((p) => p.widget.viewId === w.viewId && !p.missingView);
                   return (
                     <div
                       key={cellKey(x, y)}
@@ -565,7 +726,7 @@ export function OperatorDashboardEditor({
                             )
                           }
                         />
-                        {!viewMode ? (
+                        {!viewMode && !advancedGridReadOnly ? (
                           <div className="g-portal-dashboard-editor__widget-controls">
                             <button type="button" className="g-host-button" onClick={() => moveWidget(w.viewId, -1, 0)}>
                               ←
@@ -625,7 +786,11 @@ export function OperatorDashboardEditor({
                           </div>
                         ) : null}
                       </header>
-                      {preview ? (
+                      {preview?.missingView ? (
+                        <p className="g-portal-dashboard-editor__missing-view">View not available</p>
+                      ) : preview?.textBody != null ? (
+                        <pre className="g-portal-dashboard-editor__text-widget">{preview.textBody}</pre>
+                      ) : preview ? (
                         <ViewVisualizationPreview
                           definition={preview.definition}
                           rows={preview.rows}
@@ -637,7 +802,7 @@ export function OperatorDashboardEditor({
                     </div>
                   );
                 }
-                if (viewMode) return null;
+                if (viewMode || advancedGridReadOnly) return null;
                 return (
                   <GridDropCell
                     key={cellKey(x, y)}
@@ -649,6 +814,7 @@ export function OperatorDashboardEditor({
               }),
             )}
           </div>
+          ) : null}
         </section>
         {status ? <p role="status">{status}</p> : null}
       </RecordDialog>
@@ -678,16 +844,46 @@ function GridDropCell({
   );
 }
 
-function flattenMetaDocument(doc: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(doc)) {
-    if (value != null && typeof value === "object" && !Array.isArray(value)) {
-      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-        out[`${key}.${k}`] = v;
-      }
-    } else {
-      out[key] = value;
-    }
-  }
-  return out;
+async function hydrateWidgetFromView(
+  viewId: number,
+  viewOptions: ViewOption[],
+): Promise<GridWidget | null> {
+  const opt = viewOptions.find((v) => v.viewId === viewId);
+  if (!opt) return null;
+  const detailRes = await fetch(`/api/portal/views/${viewId}`, { credentials: "same-origin" });
+  if (!detailRes.ok) return null;
+  const detail = (await detailRes.json()) as { view: { paramsJson: Record<string, unknown> } };
+  return {
+    viewId,
+    title: opt.title,
+    semanticRequestCode: opt.semanticRequestCode,
+    metaClassName: opt.metaClassName,
+    paramsJson: detail.view.paramsJson,
+    sortOrder: 10,
+    columnSpan: 1,
+    gridX: 0,
+    gridY: 0,
+    gridW: 4,
+    gridH: 2,
+    widgetTitle: opt.title,
+    vizOverrideJson: {},
+  };
+}
+
+function placeholderGridWidget(node?: DashboardTreeNode, viewId?: number): GridWidget {
+  return {
+    viewId: viewId ?? -1,
+    title: "",
+    semanticRequestCode: null,
+    metaClassName: null,
+    paramsJson: DEFAULT_VIEW_DEFINITION as unknown as Record<string, unknown>,
+    sortOrder: 0,
+    columnSpan: 1,
+    gridX: 0,
+    gridY: 0,
+    gridW: typeof node?.params.width === "number" ? node.params.width : 4,
+    gridH: 2,
+    widgetTitle: String(node?.params.title ?? "Widget"),
+    vizOverrideJson: {},
+  };
 }

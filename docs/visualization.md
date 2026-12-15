@@ -48,7 +48,7 @@ Validate overrides with `diagnoseUiManifest` from `@goliath/client` in CI. Edito
 | **P2** | Meta hierarchy browser, typed property grid, record grids (Add / View / Edit), generic tree editor | **Current product** — editors are driven by Meta schemas; no JSON typing; inherited by every child app |
 | **P3** | Workflow designer/monitor (DomainPrograms, defs, runs) | **Current product** — versioned graph editor, class-method action parameters, domain-program compile and publish, run inspector; inherited by every child app |
 | **P4** | Semantic + admin + config screens | **Current product** — property-grid create/edit/retire, typed config documents (child-registered types), organizations, roles |
-| **P5** | Views/dashboards — define views, arrange dashboards (semantic + Meta) | **Current product** |
+| **P5** | Views/dashboards — define views, arrange dashboards (semantic + Meta); dashboard **layout trees** (`layoutVersion: 2`) with view-referencing widgets | **Current product** — see [generic-tree-editor.md](generic-tree-editor.md) (dashboard trees, phase E) |
 | **P6** | Multi-child adoption on the shared platform host | **In progress** — [multi-product platform host](deploy/multi-product-platform-host.md); live hosts are listed at [www.goliathresearch.com/apps/](https://www.goliathresearch.com/apps/) |
 | **Docs** | **End-user operator portal guide (required deliverable)** | [operator-portal-guide.md](operator-portal-guide.md) |
 
