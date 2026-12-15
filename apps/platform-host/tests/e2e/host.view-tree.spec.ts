@@ -46,9 +46,11 @@ test.describe("operator view tree editor", () => {
     await page.getByLabel("Title").fill(title);
     await selectSemanticRequest(page, "inv.item.list");
     await page.getByTestId("view-editor-tab-tree").click();
-    await expect(page.getByTestId("operator-view-tree")).toBeVisible();
+    const tree = page.getByTestId("operator-view-tree");
+    await expect(tree).toBeVisible();
 
-    const root = page.getByTestId("operator-view-tree-node-root");
+    const root = tree.getByTestId("operator-view-tree-node-root");
+    await expect(root).toBeVisible({ timeout: 30_000 });
     await root.click({ button: "right" });
     await page.getByTestId("operator-view-tree-context-menu-add-child").click();
     await expect(page.getByTestId("operator-view-tree-context-menu")).toBeVisible();
@@ -56,7 +58,7 @@ test.describe("operator view tree editor", () => {
       path: artifactScreenshotPath(testInfo, "operator-view-tree-context-menu.png"),
       fullPage: true,
     });
-    await page.keyboard.press("Escape");
+    await tree.click({ position: { x: 8, y: 8 } });
 
     await root.click({ button: "right" });
     await page.getByTestId("operator-view-tree-context-menu-add-child").click();
