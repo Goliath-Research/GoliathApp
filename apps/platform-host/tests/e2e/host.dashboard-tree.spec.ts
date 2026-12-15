@@ -7,15 +7,18 @@ function artifactScreenshotPath(testInfo: TestInfo, filename: string): string {
   return artifactDir ? resolve(artifactDir, filename) : testInfo.outputPath(filename);
 }
 
-async function openLegacyDashboardEditor(page: Page) {
+async function openNewDashboardTreeEditor(page: Page, dashTitle: string) {
   await page.goto("/app/views/dashboards");
   await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible({ timeout: 30_000 });
-  const editOps = page.getByRole("button", { name: /Edit Platform Operations/i });
-  if (await editOps.count()) {
-    await editOps.first().click();
-  } else {
-    await page.getByRole("button", { name: /^Edit / }).first().click();
-  }
+  await page.getByRole("button", { name: "Add dashboard" }).click();
+  await expect(page.getByTestId("dashboard-tree-editor")).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel("Title").fill(dashTitle);
+}
+
+async function openSavedDashboardTreeEditor(page: Page, dashTitle: string) {
+  await page.goto("/app/views/dashboards");
+  await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: `Edit ${dashTitle}` }).click();
   await expect(page.getByRole("tab", { name: "Tree" })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("tab", { name: "Tree" }).click();
   await expect(page.getByTestId("dashboard-tree-editor")).toBeVisible({ timeout: 15_000 });
@@ -27,10 +30,11 @@ test.describe("dashboard tree editor", () => {
     "requires PG seed + dev login (CI frontend job)",
   );
 
-  test("legacy dashboard tree: menu, chart widget form, diagram, advanced", async ({ page }, testInfo) => {
+  test("dashboard tree: menu, chart widget form, diagram, advanced", async ({ page }, testInfo) => {
     test.setTimeout(180_000);
     const suffix = `${Date.now().toString(36)}`;
     const viewTitle = `E2E Dash chart view ${suffix}`;
+    const dashTitle = `E2E Dash tree ${suffix}`;
 
     await page.goto("/app/views/list");
     await page.getByRole("button", { name: "Add view" }).click();
@@ -39,7 +43,7 @@ test.describe("dashboard tree editor", () => {
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("View saved")).toBeVisible({ timeout: 15_000 });
 
-    await openLegacyDashboardEditor(page);
+    await openNewDashboardTreeEditor(page, dashTitle);
 
     const tree = page.getByTestId("dashboard-tree-editor");
     const root = tree.getByTestId("dashboard-tree-editor-node-root");
@@ -107,7 +111,7 @@ test.describe("dashboard tree editor", () => {
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 20_000 });
 
     await page.reload();
-    await openLegacyDashboardEditor(page);
+    await openSavedDashboardTreeEditor(page, dashTitle);
     await expect(tree.getByTestId("dashboard-tree-editor-node-root")).toBeVisible();
 
     await tree.getByTestId("dashboard-tree-editor-view-diagram").click();
