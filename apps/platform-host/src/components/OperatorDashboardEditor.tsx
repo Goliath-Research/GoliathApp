@@ -116,6 +116,8 @@ export function OperatorDashboardEditor({
   const [layoutPersistedV2, setLayoutPersistedV2] = useState(false);
   const [classicLayoutOnly, setClassicLayoutOnly] = useState(false);
   const gridRef = useRef<HTMLDivElement>(null);
+  const client = useMemo(() => createPlatformBffClient(), []);
+  const catalogResolver = useMemo(() => createHostMetaCatalogResolver(client), [client]);
 
   const refreshDashboards = useCallback(async () => {
     const res = await fetch("/api/portal/dashboards", { credentials: "same-origin" });
@@ -223,9 +225,19 @@ export function OperatorDashboardEditor({
             : widgetByView.get(target.viewId) ??
               (await hydrateWidgetFromView(target.viewId, views));
         if (!w) {
+          const missingKey =
+            target.kind === "tree"
+              ? target.node.key
+              : target.kind === "grid"
+                ? String(target.widget.viewId)
+                : "missing";
+          const missingViewId = target.kind === "tree" ? target.viewId : target.widget.viewId;
           next.push({
-            key: target.kind === "tree" ? target.node.key : String(target.viewId),
-            widget: placeholderGridWidget(target.kind === "tree" ? target.node : undefined, target.viewId),
+            key: missingKey,
+            widget: placeholderGridWidget(
+              target.kind === "tree" ? target.node : undefined,
+              missingViewId,
+            ),
             rows: [],
             definition: parseViewDefinition({}),
             viz: { type: "table" },
@@ -238,7 +250,7 @@ export function OperatorDashboardEditor({
         const viz = treeNode
           ? widgetVisualization(treeNode, w.paramsJson, w.vizOverrideJson as Partial<ViewVisualization>)
           : mergeVizOverride(definition.visualization, w.vizOverrideJson as Partial<ViewVisualization>);
-        const rows = await fetchViewRowsForWidget(w.viewId, w, filters, catalog, treeNode);
+        const rows = await fetchViewRowsForWidget(w.viewId, w, filters, catalog);
         next.push({
           key: target.kind === "tree" ? target.node.key : String(w.viewId),
           widget: w,
@@ -621,6 +633,7 @@ export function OperatorDashboardEditor({
                 treeLayout={treeLayout}
                 onChange={setTreeLayout}
                 viewOptions={views}
+                catalogResolver={catalogResolver}
               />
               <button type="button" className="g-host-button" onClick={() => void saveDashboardMeta(true)}>
                 Save dashboard layout

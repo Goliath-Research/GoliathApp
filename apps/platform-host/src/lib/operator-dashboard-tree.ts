@@ -262,11 +262,16 @@ export function filtersFromTreeNodes(nodes: DashboardTreeNode[]): DashboardFilte
   return nodes
     .filter((n) => n.parentKey === filtersParent.key && n.kind === "filter")
     .sort((a, b) => a.order - b.order)
-    .map((n) => ({
-      field: String(n.params.field ?? ""),
-      operator: (n.params.operator as DashboardFilter["operator"]) ?? "eq",
-      value: n.params.value,
-    }));
+    .map((n) => {
+      const raw = n.params.value;
+      const value =
+        typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean" ? raw : String(raw ?? "");
+      return {
+        field: String(n.params.field ?? ""),
+        operator: (n.params.operator as DashboardFilter["operator"]) ?? "eq",
+        value,
+      };
+    });
 }
 
 export function layoutJsonFromTree(layout: DashboardTreeLayout): Record<string, unknown> {

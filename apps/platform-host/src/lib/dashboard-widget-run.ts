@@ -26,7 +26,6 @@ export async function fetchViewRowsForWidget(
   view: ViewRunContext,
   dashboardFilters: DashboardFilter[],
   catalog: CatalogParamEntry[],
-  widgetNode?: DashboardTreeNode,
 ): Promise<Record<string, unknown>[]> {
   const definition = parseViewDefinition(view.paramsJson);
   const mergedDefinition = {
@@ -118,11 +117,6 @@ export function widgetVisualization(
       ...base,
       type: "kpi",
       valueField: String(node.params.valueField ?? base.valueField ?? ""),
-      label: String(node.params.label ?? base.label ?? ""),
-      format:
-        node.params.format === "currency" || node.params.format === "percent"
-          ? node.params.format
-          : base.format ?? "number",
     };
   } else if (node.kind === "view_widget") {
     base = { ...base, type: "table" };

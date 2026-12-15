@@ -88,6 +88,21 @@ describe("operator-dashboard-tree", () => {
     expect(collectReferencedViewIds(layout).sort()).toEqual([10, 11]);
   });
 
+  it("marks missing view when id not in widget list", () => {
+    const layout = newDashboardTreeLayout({});
+    layout.tree.nodes.push(
+      { key: "row1", parentKey: "root", kind: "row", order: 0, params: {} },
+      {
+        key: "w1",
+        parentKey: "row1",
+        kind: "view_widget",
+        order: 0,
+        params: { viewId: 404, width: 6 },
+      },
+    );
+    expect(collectReferencedViewIds(layout)).toEqual([404]);
+  });
+
   it("deduplicates widget sync rows by viewId", () => {
     const layout = newDashboardTreeLayout({});
     const rowKey = "row1";
@@ -129,7 +144,6 @@ describe("dashboard-widget-run routing", () => {
     const rows = await fetchViewRowsForWidget(
       99,
       { semanticRequestCode: "x", metaClassName: null, paramsJson: params },
-      [],
       [],
     );
     expect(rows).toEqual([{ x: 1 }]);

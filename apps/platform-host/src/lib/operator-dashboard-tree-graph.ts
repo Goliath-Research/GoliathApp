@@ -8,7 +8,7 @@ export function dashboardTreeToEditorNodes(layout: DashboardTreeLayout): TreeEdi
     .map((n) => ({
       key: n.key,
       parentKey: n.parentKey,
-      label: nodeLabel(layout, n),
+      label: nodeLabel(n),
       typeKey: n.kind,
       detail: nodeDetail(n),
     }))
@@ -24,7 +24,7 @@ function compareOrder(layout: DashboardTreeLayout, aKey: string, bKey: string): 
   return (a?.order ?? 0) - (b?.order ?? 0);
 }
 
-function nodeLabel(layout: DashboardTreeLayout, n: DashboardTreeNode): string {
+function nodeLabel(n: DashboardTreeNode): string {
   const title = n.params.title ?? n.params.label;
   if (typeof title === "string" && title.trim()) return title;
   switch (n.kind) {
