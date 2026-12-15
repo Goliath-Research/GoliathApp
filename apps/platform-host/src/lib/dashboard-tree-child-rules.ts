@@ -124,6 +124,15 @@ export function filterDashboardChildTypesByCardinality(
   });
 }
 
+/** Resolve editor node typeKey (short kind or dashboard/* Meta class) for child-rule lookup. */
+export function resolveDashboardParentKind(parentTypeKey: string, parentKey?: string): string {
+  const fromMeta = dashboardMetaClassToKind(parentTypeKey);
+  if (fromMeta) return fromMeta;
+  if (parentTypeKey in DASHBOARD_CHILD_RULES_FALLBACK) return parentTypeKey;
+  if (parentKey === "root") return "root";
+  return parentTypeKey;
+}
+
 export function fallbackDashboardChildTypes(parentKind: string): TreeNodeTypeOption[] {
   const rows = DASHBOARD_CHILD_RULES_FALLBACK[parentKind];
   if (!rows) return [];

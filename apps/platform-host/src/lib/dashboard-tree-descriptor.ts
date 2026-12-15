@@ -5,6 +5,7 @@ import {
   expandDashboardMetaChildTypes,
   fallbackDashboardChildTypes,
   filterDashboardChildTypesByCardinality,
+  resolveDashboardParentKind,
   type DashboardNodeKind,
 } from "./dashboard-tree-child-rules";
 import type { DashboardTreeLayout } from "./operator-dashboard-tree";
@@ -131,8 +132,9 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
     async allowedChildren(parent) {
       if (parent == null) return [];
       const layout = opts.getLayout();
-      const metaClass = dashboardKindToMetaClass(parent.typeKey as DashboardNodeKind);
-      let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parent.typeKey);
+      const parentKind = resolveDashboardParentKind(parent.typeKey, parent.key);
+      const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
+      let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parentKind);
       try {
         const metaTypes = await fetchMetaChildTypes(metaClass);
         if (metaTypes.length > 0) {
@@ -147,12 +149,12 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       let filtered = filterDashboardChildTypesByCardinality(types, nodeRows, parent.key);
       if (filtered.length === 0) {
         filtered = filterDashboardChildTypesByCardinality(
-          fallbackDashboardChildTypes(parent.typeKey),
+          fallbackDashboardChildTypes(parentKind),
           nodeRows,
           parent.key,
         );
       }
-      if (parent.typeKey === "row") {
+      if (parentKind === "row") {
         const used = rowWidgetWidthSum(layout.tree.nodes, parent.key);
         if (used >= 12) return [];
       }

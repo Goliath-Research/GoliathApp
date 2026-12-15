@@ -1,11 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDashboardTreeDescriptor } from "./dashboard-tree-descriptor";
-import { fallbackDashboardChildTypes } from "./dashboard-tree-child-rules";
+import { fallbackDashboardChildTypes, resolveDashboardParentKind } from "./dashboard-tree-child-rules";
 import { newDashboardTreeLayout } from "./operator-dashboard-tree";
 import { addDashboardTreeNode } from "./operator-dashboard-tree-graph";
 import { rowWidgetWidthSum } from "./operator-dashboard-tree";
 
 describe("dashboard-tree-descriptor", () => {
+  it("resolves Meta class names to child-rule keys", () => {
+    expect(resolveDashboardParentKind("dashboard/Root", "root")).toBe("root");
+    expect(resolveDashboardParentKind("dashboard/Row", "row_1")).toBe("row");
+  });
+
   it("uses fallback child rules for root", () => {
     const root = fallbackDashboardChildTypes("root");
     expect(root.some((c) => c.typeKey === "row")).toBe(true);
@@ -25,6 +30,30 @@ describe("dashboard-tree-descriptor", () => {
     const nodes = await descriptor.load();
     expect(nodes).toHaveLength(1);
     expect(nodes[0]?.typeKey).toBe("root");
+  });
+
+  it("allows adding a row under root when Meta child-types are empty", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ types: [] }) })),
+    );
+    let layout = newDashboardTreeLayout({ label: "Ops" });
+    const descriptor = createDashboardTreeDescriptor({
+      getLayout: () => layout,
+      setLayout: (next) => {
+        layout = next;
+      },
+      viewOptions: [],
+      fetchViewOutputFields: vi.fn(async () => []),
+    });
+    const nodes = await descriptor.load();
+    const parent = {
+      ...nodes[0]!,
+      typeKey: "dashboard/Root",
+    };
+    const children = await descriptor.allowedChildren(parent);
+    expect(children.some((c) => c.typeKey === "row")).toBe(true);
+    vi.unstubAllGlobals();
   });
 
   it("rejects row widgets exceeding width 12", async () => {
