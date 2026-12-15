@@ -36,6 +36,8 @@ export type ViewPickerOption = {
 
 export type ViewTreeDescriptorOptions = {
   getDocument: () => ViewTreeDocument;
+  /** Live anchor from the editor (semantic request / meta class), may differ from persisted tree.anchorEntityCode. */
+  getAnchorEntityCode?: () => string;
   setDocument: (next: ViewTreeDocument) => void;
   fetchRelations: (entityCode: string) => Promise<SemanticRelationOption[]>;
   fetchFields: (entityCode: string) => Promise<SemanticFieldOption[]>;
@@ -52,13 +54,23 @@ export type ViewTreeDescriptorOptions = {
 
 export const VIEW_TREE_RELATION_1N_FORM_KEY = "view_tree_relation_1n";
 
-function entityForParent(doc: ViewTreeDocument, parent: TreeEditorNode | null): string {
-  if (parent == null) return doc.tree.anchorEntityCode;
+function entityForParent(
+  doc: ViewTreeDocument,
+  parent: TreeEditorNode | null,
+  liveAnchor?: () => string,
+): string {
+  const anchor =
+    liveAnchor?.() ||
+    doc.tree.anchorEntityCode;
+  if (parent == null) return anchor;
   const node = doc.tree.nodes.find((n) => n.key === parent.key);
   if (node?.kind === "relation_n1" && node.targetEntityCode) {
     return node.targetEntityCode;
   }
-  return doc.tree.anchorEntityCode;
+  if (node?.kind === "anchor") {
+    return anchor;
+  }
+  return anchor;
 }
 
 function paramSchemaFor(kind: string, initial: Record<string, unknown>): TreeParamSchema {
@@ -129,7 +141,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
       if (!parentNode) return [];
       if (parentNode.kind === "field" || parentNode.kind === "relation_1n") return [];
 
-      const entityCode = entityForParent(doc, parent);
+      const entityCode = entityForParent(doc, parent, opts.getAnchorEntityCode);
       const [relations, fields] = await Promise.all([
         opts.fetchRelations(entityCode),
         opts.fetchFields(entityCode),
@@ -171,7 +183,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
       }
       if (childTypeKey?.startsWith("relation_1n:")) {
         const code = childTypeKey.slice("relation_1n:".length);
-        const entityCode = entityForParent(opts.getDocument(), node);
+        const entityCode = entityForParent(opts.getDocument(), node, opts.getAnchorEntityCode);
         const rel = await resolveRelation(opts, entityCode, code);
         const childFields = rel?.targetEntityCode ? await opts.fetchFields(rel.targetEntityCode) : [];
         return relation1nParamSchema(rel, code, { referencedViewId: null, label: rel?.displayName ?? code }, childFields);
@@ -180,7 +192,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
       const doc = opts.getDocument();
       const raw = node ? doc.tree.nodes.find((n) => n.key === node.key) : undefined;
       if (raw?.kind === "relation_1n") {
-        const entityCode = entityForParent(doc, node);
+        const entityCode = entityForParent(doc, node, opts.getAnchorEntityCode);
         const rel = raw.relationCode
           ? await resolveRelation(opts, entityCode, raw.relationCode)
           : undefined;
@@ -217,7 +229,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
         throw new Error(`View tree depth limit (${VIEW_TREE_MAX_DEPTH}) reached`);
       }
       let next = doc;
-      const entityCode = entityForParent(doc, parent);
+      const entityCode = entityForParent(doc, parent, opts.getAnchorEntityCode);
       if (typeKey.startsWith("field:")) {
         const field = typeKey.slice("field:".length);
         next = addViewTreeNode(next, parent.key, "field", {

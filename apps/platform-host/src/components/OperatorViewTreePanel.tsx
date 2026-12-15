@@ -184,6 +184,7 @@ export function OperatorViewTreePanel({
     () =>
       createViewTreeDescriptor({
         getDocument: () => treeDoc,
+        getAnchorEntityCode: () => anchorEntityCode,
         setDocument: (next) => {
           onChange({
             ...next,

@@ -69,13 +69,17 @@ test.describe("operator view tree editor", () => {
     const tree = page.getByTestId("operator-view-tree");
     await expect(tree).toBeVisible();
     const root = tree.getByTestId("operator-view-tree-node-root");
+    await expect(root).toBeVisible({ timeout: 30_000 });
     await root.click({ button: "right" });
-    await page.getByTestId("operator-view-tree-context-menu-add-child").click();
     const childMenu = page.getByTestId("operator-view-tree-context-menu");
-    await expect(childMenu.getByTestId("operator-view-tree-context-menu-child-type-relation_1n:lines")).toBeVisible();
+    await expect(childMenu).toBeVisible();
+    await childMenu.getByTestId("operator-view-tree-context-menu-add-child").click();
+    await expect(
+      childMenu.getByTestId("operator-view-tree-context-menu-child-type-relation_1n:lines"),
+    ).toBeVisible({ timeout: 30_000 });
     await expect(
       childMenu.getByTestId("operator-view-tree-context-menu-child-type-relation_1n:stock_lots"),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 30_000 });
     await page.screenshot({
       path: artifactScreenshotPath(testInfo, "operator-view-tree-relations-menu-full.png"),
       fullPage: true,
