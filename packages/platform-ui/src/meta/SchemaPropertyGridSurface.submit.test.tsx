@@ -42,6 +42,22 @@ describe("SchemaPropertyGridSurface submit", () => {
     cleanup();
   });
 
+  it("disables submit until required fields are filled", () => {
+    render(
+      <SchemaPropertyGridSurface
+        fields={fields}
+        schema={flattened}
+        rootSchema={flattened}
+        initialDocument={{}}
+        onSubmit={() => {}}
+        submitLabel="Create"
+      />,
+    );
+    const button = screen.getByTestId("property-inspector-submit");
+    expect(button).toHaveProperty("disabled", true);
+    expect(screen.getByTestId("property-inspector-required-hint").textContent).toMatch(/Caption/);
+  });
+
   it("does not submit when required validation fails", async () => {
     const onSubmit = vi.fn();
     render(

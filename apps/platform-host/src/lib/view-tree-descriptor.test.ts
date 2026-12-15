@@ -51,4 +51,27 @@ describe("view-tree-descriptor", () => {
     expect(children.some((c) => c.typeKey.startsWith("relation_n1:"))).toBe(true);
     expect(children.some((c) => c.typeKey.startsWith("relation_1n:"))).toBe(true);
   });
+
+  it("includes many_to_many relations in the 1:N menu", async () => {
+    let doc = newViewTreeDocument("inv.bundle");
+    const descriptor = createViewTreeDescriptor({
+      getDocument: () => doc,
+      setDocument: (next) => {
+        doc = next;
+      },
+      fetchRelations: vi.fn(async () => [
+        {
+          code: "lines",
+          displayName: "Lines",
+          cardinality: "many_to_many",
+          targetEntityCode: "inv.line",
+        },
+      ]),
+      fetchFields: vi.fn(async () => []),
+      fetchViewsForEntity: vi.fn(async () => []),
+    });
+    const nodes = await descriptor.load();
+    const children = await descriptor.allowedChildren(nodes[0]!);
+    expect(children.some((c) => c.typeKey === "relation_1n:lines")).toBe(true);
+  });
 });

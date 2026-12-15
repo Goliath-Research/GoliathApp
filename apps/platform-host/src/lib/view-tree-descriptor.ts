@@ -12,6 +12,8 @@ import {
   viewTreeDiagramData,
   viewTreeToEditorNodes,
 } from "./operator-view-tree-graph";
+import { isOneToManyCardinality } from "./view-tree-entity-views";
+import type { ViewOutputAggregation } from "./operator-view-tree";
 
 export type SemanticRelationOption = {
   code: string;
@@ -34,19 +36,41 @@ export type ViewPickerOption = {
 
 export type ViewTreeDescriptorOptions = {
   getDocument: () => ViewTreeDocument;
+  /** Live anchor from the editor (semantic request / meta class), may differ from persisted tree.anchorEntityCode. */
+  getAnchorEntityCode?: () => string;
   setDocument: (next: ViewTreeDocument) => void;
   fetchRelations: (entityCode: string) => Promise<SemanticRelationOption[]>;
   fetchFields: (entityCode: string) => Promise<SemanticFieldOption[]>;
   fetchViewsForEntity: (entityCode: string) => Promise<ViewPickerOption[]>;
+  persistReferencedViewAggregations?: (
+    viewId: number,
+    patch: { outputAggregations: ViewOutputAggregation[]; displayMode: "aggregate" | "detail" },
+  ) => Promise<void>;
+  fetchReferencedViewParams?: (
+    referencedViewId: number | null,
+    targetEntityCode: string,
+  ) => Promise<{ outputAggregations: ViewOutputAggregation[]; displayMode: "aggregate" | "detail" }>;
 };
 
-function entityForParent(doc: ViewTreeDocument, parent: TreeEditorNode | null): string {
-  if (parent == null) return doc.tree.anchorEntityCode;
+export const VIEW_TREE_RELATION_1N_FORM_KEY = "view_tree_relation_1n";
+
+function entityForParent(
+  doc: ViewTreeDocument,
+  parent: TreeEditorNode | null,
+  liveAnchor?: () => string,
+): string {
+  const anchor =
+    liveAnchor?.() ||
+    doc.tree.anchorEntityCode;
+  if (parent == null) return anchor;
   const node = doc.tree.nodes.find((n) => n.key === parent.key);
   if (node?.kind === "relation_n1" && node.targetEntityCode) {
     return node.targetEntityCode;
   }
-  return doc.tree.anchorEntityCode;
+  if (node?.kind === "anchor") {
+    return anchor;
+  }
+  return anchor;
 }
 
 function paramSchemaFor(kind: string, initial: Record<string, unknown>): TreeParamSchema {
@@ -58,23 +82,48 @@ function paramSchemaFor(kind: string, initial: Record<string, unknown>): TreePar
   if (kind === "field") {
     baseProps.attributeCode = { type: "string", title: "Field", readOnly: true };
   }
-  if (kind === "relation_n1" || kind === "relation_1n") {
-    baseProps.relationCode = { type: "string", title: "Relationship", readOnly: true };
-    baseProps.targetEntityCode = { type: "string", title: "Related entity", readOnly: true };
-  }
-  if (kind === "relation_1n") {
-    baseProps.referencedViewId = {
-      type: ["integer", "null"],
-      title: "Referenced view",
-      description: "Leave empty to use the related class default view",
-      "x-goliath-reference": { kind: "operator_view" },
-    };
-  }
   return {
     typeKey: kind,
     fields: [],
     flattenedSchema: { type: "object", properties: baseProps },
     initialDocument: initial,
+  };
+}
+
+async function resolveRelation(
+  opts: ViewTreeDescriptorOptions,
+  entityCode: string,
+  code: string,
+): Promise<SemanticRelationOption | undefined> {
+  const rels = await opts.fetchRelations(entityCode);
+  return rels.find((r) => r.code === code);
+}
+
+function relation1nParamSchema(
+  rel: SemanticRelationOption | undefined,
+  label: string,
+  document: Record<string, unknown>,
+  childFields: SemanticFieldOption[],
+): TreeParamSchema {
+  return {
+    typeKey: "relation_1n",
+    paramFormKey: VIEW_TREE_RELATION_1N_FORM_KEY,
+    paramFormContext: {
+      targetEntityCode: rel?.targetEntityCode ?? "",
+      relationCode: rel?.code ?? "",
+      relationLabel: rel?.displayName ?? label,
+      childFields,
+    },
+    fields: [],
+    flattenedSchema: { type: "object", properties: {} },
+    initialDocument: {
+      label: document.label ?? rel?.displayName ?? label,
+      referencedViewId: document.referencedViewId ?? null,
+      displayMode: document.displayMode === "detail" ? "detail" : "aggregate",
+      outputAggregations: Array.isArray(document.outputAggregations) ? document.outputAggregations : [],
+      relationCode: rel?.code,
+      targetEntityCode: rel?.targetEntityCode,
+    },
   };
 }
 
@@ -92,7 +141,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
       if (!parentNode) return [];
       if (parentNode.kind === "field" || parentNode.kind === "relation_1n") return [];
 
-      const entityCode = entityForParent(doc, parent);
+      const entityCode = entityForParent(doc, parent, opts.getAnchorEntityCode);
       const [relations, fields] = await Promise.all([
         opts.fetchRelations(entityCode),
         opts.fetchFields(entityCode),
@@ -113,7 +162,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
             linkName: rel.code,
           });
         }
-        if (rel.cardinality === "one_to_many") {
+        if (isOneToManyCardinality(rel.cardinality)) {
           types.push({
             typeKey: `relation_1n:${rel.code}`,
             label: `${rel.displayName} (1:N)`,
@@ -134,19 +183,41 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
       }
       if (childTypeKey?.startsWith("relation_1n:")) {
         const code = childTypeKey.slice("relation_1n:".length);
-        return paramSchemaFor("relation_1n", { relationCode: code, label: code, referencedViewId: null });
+        const entityCode = entityForParent(opts.getDocument(), node, opts.getAnchorEntityCode);
+        const rel = await resolveRelation(opts, entityCode, code);
+        const childFields = rel?.targetEntityCode ? await opts.fetchFields(rel.targetEntityCode) : [];
+        return relation1nParamSchema(rel, code, { referencedViewId: null, label: rel?.displayName ?? code }, childFields);
       }
       const kind = node?.typeKey ?? "anchor";
       const doc = opts.getDocument();
       const raw = node ? doc.tree.nodes.find((n) => n.key === node.key) : undefined;
+      if (raw?.kind === "relation_1n") {
+        const entityCode = entityForParent(doc, node, opts.getAnchorEntityCode);
+        const rel = raw.relationCode
+          ? await resolveRelation(opts, entityCode, raw.relationCode)
+          : undefined;
+        const targetEntity = rel?.targetEntityCode ?? raw.targetEntityCode ?? "";
+        const refParams = opts.fetchReferencedViewParams
+          ? await opts.fetchReferencedViewParams(raw.referencedViewId ?? null, targetEntity)
+          : { outputAggregations: [], displayMode: "aggregate" as const };
+        const childFields = targetEntity ? await opts.fetchFields(targetEntity) : [];
+        return relation1nParamSchema(
+          rel,
+          raw.relationCode ?? "relation",
+          {
+            label: raw.params?.label ?? "",
+            referencedViewId: raw.referencedViewId ?? null,
+            displayMode: refParams.displayMode,
+            outputAggregations: refParams.outputAggregations,
+          },
+          childFields,
+        );
+      }
       return paramSchemaFor(kind, {
         label: raw?.params?.label ?? "",
         order: raw?.params?.order,
         hidden: raw?.params?.hidden ?? false,
         attributeCode: raw?.attributeCode,
-        relationCode: raw?.relationCode,
-        targetEntityCode: raw?.targetEntityCode,
-        referencedViewId: raw?.referencedViewId ?? null,
       });
     },
     async add(parent, childType, position, document) {
@@ -158,7 +229,7 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
         throw new Error(`View tree depth limit (${VIEW_TREE_MAX_DEPTH}) reached`);
       }
       let next = doc;
-      const entityCode = entityForParent(doc, parent);
+      const entityCode = entityForParent(doc, parent, opts.getAnchorEntityCode);
       if (typeKey.startsWith("field:")) {
         const field = typeKey.slice("field:".length);
         next = addViewTreeNode(next, parent.key, "field", {
@@ -177,15 +248,30 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
         });
       } else if (typeKey.startsWith("relation_1n:")) {
         const code = typeKey.slice("relation_1n:".length);
-        const rels = await opts.fetchRelations(entityCode);
-        const rel = rels.find((r) => r.code === code);
+        const rel = await resolveRelation(opts, entityCode, code);
         const refId = document.referencedViewId;
+        const persistId =
+          typeof document.persistAggregationsViewId === "number"
+            ? document.persistAggregationsViewId
+            : refId == null || refId === ""
+              ? null
+              : Number(refId);
+        const displayMode = document.displayMode === "detail" ? "detail" : "aggregate";
+        const aggs = Array.isArray(document.outputAggregations)
+          ? (document.outputAggregations as ViewOutputAggregation[])
+          : [];
+        if (opts.persistReferencedViewAggregations && persistId != null && displayMode === "aggregate") {
+          await opts.persistReferencedViewAggregations(persistId, {
+            outputAggregations: aggs,
+            displayMode,
+          });
+        }
         next = addViewTreeNode(next, parent.key, "relation_1n", {
           relationCode: code,
           targetEntityCode: rel?.targetEntityCode,
-          cardinality: "one_to_many",
+          cardinality: rel?.cardinality === "many_to_many" ? "one_to_many" : "one_to_many",
           referencedViewId: refId == null || refId === "" ? null : Number(refId),
-          params: { label: rel?.displayName ?? code },
+          params: { label: String(document.label ?? rel?.displayName ?? code) },
         });
       } else {
         throw new Error(`Unknown child type ${typeKey}`);
@@ -200,14 +286,35 @@ export function createViewTreeDescriptor(opts: ViewTreeDescriptorOptions): TreeD
     },
     async update(node, document) {
       let doc = opts.getDocument();
-      doc = updateViewTreeNode(doc, node.key, {
-        attributeCode: document.attributeCode as string | undefined,
-        relationCode: document.relationCode as string | undefined,
-        targetEntityCode: document.targetEntityCode as string | undefined,
-        referencedViewId:
+      const raw = doc.tree.nodes.find((n) => n.key === node.key);
+      if (raw?.kind === "relation_1n") {
+        const refId =
           document.referencedViewId === null || document.referencedViewId === ""
             ? null
-            : Number(document.referencedViewId),
+            : Number(document.referencedViewId);
+        const persistId =
+          typeof document.persistAggregationsViewId === "number"
+            ? document.persistAggregationsViewId
+            : refId;
+        const displayMode = document.displayMode === "detail" ? "detail" : "aggregate";
+        const aggs = Array.isArray(document.outputAggregations)
+          ? (document.outputAggregations as ViewOutputAggregation[])
+          : [];
+        if (opts.persistReferencedViewAggregations && persistId != null && displayMode === "aggregate") {
+          await opts.persistReferencedViewAggregations(persistId, {
+            outputAggregations: aggs,
+            displayMode,
+          });
+        }
+        doc = updateViewTreeNode(doc, node.key, {
+          referencedViewId: refId,
+          params: { label: document.label as string | undefined },
+        });
+        opts.setDocument(doc);
+        return;
+      }
+      doc = updateViewTreeNode(doc, node.key, {
+        attributeCode: document.attributeCode as string | undefined,
         params: {
           label: document.label as string | undefined,
           order: document.order as number | undefined,

@@ -27,6 +27,14 @@ export type TreeEditorProps<N extends TreeEditorNode = TreeEditorNode> = {
   createSubmitLabel?: string;
   editSubmitLabel?: string;
   formatUpdateStatus?: (node: N) => string;
+  /** Custom create/edit param UI when descriptor.paramSchema sets `paramFormKey`. */
+  renderParamForm?: (args: {
+    paramSchema: TreeParamSchema;
+    mode: "create" | "edit" | "view";
+    document: Record<string, unknown>;
+    submitLabel: string;
+    onSubmit: (document: Record<string, unknown>) => void | Promise<void>;
+  }) => ReactNode | null;
 };
 
 
@@ -45,6 +53,7 @@ export function TreeEditor<N extends TreeEditorNode>({
   editSubmitLabel = "Save changes",
   formatUpdateStatus,
   renderDiagram,
+  renderParamForm,
 }: TreeEditorProps<N>) {
   const noun = descriptor.noun ?? "node";
   const [nodes, setNodes] = useState<N[]>([]);
@@ -491,39 +500,72 @@ export function TreeEditor<N extends TreeEditorNode>({
       >
         {dialogError ? <p role="alert">{dialogError}</p> : null}
         {paramSchema && editorDocument ? (
-          <SchemaPropertyGrid
-            key={`${paramSchema.typeKey}:${formSession}`}
-            fields={paramSchema.fields}
-            flattenedSchema={paramSchema.flattenedSchema}
-            bundledSchema={paramSchema.bundledSchema}
-            lineage={paramSchema.lineage}
-            registry={registry}
-            catalogResolver={catalogResolver}
-            documentClassFqn={paramSchema.typeKey}
-            initialDocument={editorDocument}
-            disabled={dialog?.kind === "view"}
-            onSubmit={
-              dialog?.kind === "view"
-                ? undefined
-                : async (document) => {
-                    setDialogError(null);
-                    try {
-                      if (dialog?.kind === "create") {
-                        await descriptor.add(dialog.parent, dialog.childType, dialog.position, document);
-                        setStatus(`Created ${dialog.childType.label}.`);
-                      } else if (dialog?.kind === "edit") {
-                        await descriptor.update(dialog.node, document);
-                        setStatus(formatUpdateStatus?.(dialog.node) ?? `Updated ${dialog.node.label}.`);
+          (() => {
+            const custom =
+              paramSchema.paramFormKey && renderParamForm
+                ? renderParamForm({
+                    paramSchema,
+                    mode: dialog?.kind === "create" ? "create" : dialog?.kind === "view" ? "view" : "edit",
+                    document: editorDocument,
+                    submitLabel: dialog?.kind === "edit" ? editSubmitLabel : createSubmitLabel,
+                    onSubmit:
+                      dialog?.kind === "view"
+                        ? async () => {}
+                        : async (document) => {
+                            setDialogError(null);
+                            try {
+                              if (dialog?.kind === "create") {
+                                await descriptor.add(dialog.parent, dialog.childType, dialog.position, document);
+                                setStatus(`Created ${dialog.childType.label}.`);
+                              } else if (dialog?.kind === "edit") {
+                                await descriptor.update(dialog.node, document);
+                                setStatus(formatUpdateStatus?.(dialog.node) ?? `Updated ${dialog.node.label}.`);
+                              }
+                              closeDialog();
+                              await refresh();
+                            } catch (e) {
+                              setDialogError(e instanceof Error ? e.message : "save failed");
+                            }
+                          },
+                  })
+                : null;
+            if (custom) return custom;
+            return (
+              <SchemaPropertyGrid
+                key={`${paramSchema.typeKey}:${formSession}`}
+                fields={paramSchema.fields}
+                flattenedSchema={paramSchema.flattenedSchema}
+                bundledSchema={paramSchema.bundledSchema}
+                lineage={paramSchema.lineage}
+                registry={registry}
+                catalogResolver={catalogResolver}
+                documentClassFqn={paramSchema.typeKey}
+                initialDocument={editorDocument}
+                disabled={dialog?.kind === "view"}
+                onSubmit={
+                  dialog?.kind === "view"
+                    ? undefined
+                    : async (document) => {
+                        setDialogError(null);
+                        try {
+                          if (dialog?.kind === "create") {
+                            await descriptor.add(dialog.parent, dialog.childType, dialog.position, document);
+                            setStatus(`Created ${dialog.childType.label}.`);
+                          } else if (dialog?.kind === "edit") {
+                            await descriptor.update(dialog.node, document);
+                            setStatus(formatUpdateStatus?.(dialog.node) ?? `Updated ${dialog.node.label}.`);
+                          }
+                          closeDialog();
+                          await refresh();
+                        } catch (e) {
+                          setDialogError(e instanceof Error ? e.message : "save failed");
+                        }
                       }
-                      closeDialog();
-                      await refresh();
-                    } catch (e) {
-                      setDialogError(e instanceof Error ? e.message : "save failed");
-                    }
-                  }
-            }
-            submitLabel={dialog?.kind === "edit" ? editSubmitLabel : createSubmitLabel}
-          />
+                }
+                submitLabel={dialog?.kind === "edit" ? editSubmitLabel : createSubmitLabel}
+              />
+            );
+          })()
         ) : dialogError ? null : (
           <p role="status">Loading…</p>
         )}
