@@ -1,4 +1,25 @@
-import { expect, test } from "@playwright/test";
+import { resolve } from "node:path";
+
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
+
+function artifactScreenshotPath(testInfo: TestInfo, filename: string): string {
+  const artifactDir = process.env.PLAYWRIGHT_SCREENSHOT_DIR;
+  return artifactDir ? resolve(artifactDir, filename) : testInfo.outputPath(filename);
+}
+
+async function openLegacyDashboardEditor(page: Page) {
+  await page.goto("/app/views/dashboards");
+  await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible({ timeout: 30_000 });
+  const editOps = page.getByRole("button", { name: /Edit Platform Operations/i });
+  if (await editOps.count()) {
+    await editOps.first().click();
+  } else {
+    await page.getByRole("button", { name: /^Edit / }).first().click();
+  }
+  await expect(page.getByRole("tab", { name: "Tree" })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("tab", { name: "Tree" }).click();
+  await expect(page.getByTestId("dashboard-tree-editor")).toBeVisible({ timeout: 15_000 });
+}
 
 test.describe("dashboard tree editor", () => {
   test.skip(
@@ -6,32 +27,84 @@ test.describe("dashboard tree editor", () => {
     "requires PG seed + dev login (CI frontend job)",
   );
 
-  test("legacy dashboard tree tab adds widgets and saves", async ({ page }) => {
-    await page.goto("/app/views/dashboards");
-    await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible();
+  test("legacy dashboard tree: menu, chart widget form, diagram, advanced", async ({ page }, testInfo) => {
+    test.setTimeout(180_000);
+    const suffix = `${Date.now().toString(36)}`;
+    const viewTitle = `E2E Dash chart view ${suffix}`;
 
-    const editOps = page.getByRole("button", { name: /Edit Platform Operations/i });
-    if (await editOps.count()) {
-      await editOps.first().click();
-    } else {
-      const anyDash = page.getByRole("button", { name: /^Edit / }).first();
-      await anyDash.click();
-    }
+    await page.goto("/app/views/list");
+    await page.getByRole("button", { name: "Add view" }).click();
+    await page.getByLabel("Title").fill(viewTitle);
+    await page.getByLabel("Chart type").selectOption("bar");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("View saved")).toBeVisible({ timeout: 15_000 });
 
-    await expect(page.getByRole("tab", { name: "Tree" })).toBeVisible();
-    await page.getByRole("tab", { name: "Tree" }).click();
-    await expect(page.getByTestId("dashboard-tree-editor")).toBeVisible();
+    await openLegacyDashboardEditor(page);
 
-    await page.getByTestId("dashboard-tree-editor").getByRole("button", { name: /root|Dashboard/i }).first().click();
-    await page.keyboard.press("ContextMenu");
-    const addRow = page.getByRole("menuitem", { name: /Row/i });
-    if (await addRow.isVisible()) {
-      await addRow.click();
-      await page.getByRole("button", { name: "Create" }).click();
-    }
+    const tree = page.getByTestId("dashboard-tree-editor");
+    const root = tree.getByTestId("dashboard-tree-editor-node-root");
+    await expect(root).toBeVisible({ timeout: 15_000 });
+    await root.click({ button: "right" });
+    const menu = page.getByTestId("dashboard-tree-editor-context-menu");
+    await expect(menu).toBeVisible();
+    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-row").click();
+    await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
+    await page.getByRole("button", { name: "Create" }).click();
 
     await page.screenshot({
-      path: "test-results/operator-dashboard-tree-menu.png",
+      path: artifactScreenshotPath(testInfo, "operator-dashboard-tree-menu.png"),
+      fullPage: true,
+    });
+
+    const rowNode = tree.locator('[data-testid^="dashboard-tree-editor-node-row_"]').first();
+    await expect(rowNode).toBeVisible({ timeout: 10_000 });
+    await rowNode.click({ button: "right" });
+    await expect(menu).toBeVisible();
+    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-chart_widget").click();
+    await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
+    const picker = page.locator(".dashboard-view-picker");
+    await expect(picker).toBeVisible();
+    await picker.getByRole("radio", { name: viewTitle }).check();
+    await page.getByLabel("Chart type").selectOption("bar");
+    const fieldSelects = page.locator(".dashboard-widget-param-form select");
+    if (await fieldSelects.count()) {
+      const category = fieldSelects.nth(0);
+      if ((await category.locator("option").count()) > 1) {
+        await category.selectOption({ index: 1 });
+      }
+    }
+    await page.screenshot({
+      path: artifactScreenshotPath(testInfo, "operator-dashboard-chart-widget-form.png"),
+      fullPage: true,
+    });
+    await page.getByRole("button", { name: "Create" }).click();
+
+    await rowNode.click({ button: "right" });
+    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-kpi_widget").click();
+    await picker.getByRole("radio", { name: viewTitle }).check();
+    await page.getByRole("button", { name: "Create" }).click();
+
+    await rowNode.click({ button: "right" });
+    await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+    await menu.getByTestId("dashboard-tree-editor-context-menu-child-type-text_widget").click();
+    await page.getByLabel("Title").fill("E2E note");
+    await page.getByLabel("Text").fill("Dashboard tree smoke text widget.");
+    await page.getByRole("button", { name: "Create" }).click();
+
+    await page.getByRole("button", { name: "Save dashboard layout" }).click();
+    await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 20_000 });
+
+    await page.reload();
+    await openLegacyDashboardEditor(page);
+    await expect(tree.getByTestId("dashboard-tree-editor-node-root")).toBeVisible();
+
+    await tree.getByTestId("dashboard-tree-editor-view-diagram").click();
+    await expect(tree.getByTestId("dashboard-tree-editor-diagram")).toBeVisible({ timeout: 15_000 });
+    await page.screenshot({
+      path: artifactScreenshotPath(testInfo, "operator-dashboard-tree-diagram.png"),
       fullPage: true,
     });
 
