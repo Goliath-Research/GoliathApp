@@ -106,4 +106,14 @@ describe("platform button & navigation tree theme contrast", () => {
     expect(globalsCss).toMatch(/\.g-portal-form button\[type="submit"\]/);
     expect(globalsCss).toMatch(/\.g-tree-editor__view-toggle \.g-host-button\.is-active\s*\{[\s\S]*background:\s*var\(--g-accent\)/);
   });
+
+  it("sets base portal typography and preserves table-cell borders on record grid actions", () => {
+    expect(globalsCss).toMatch(/html,\s*body\s*\{[\s\S]*font-family:\s*var\(--g-font\)/);
+    expect(globalsCss).toMatch(/\.g-portal\s*\{[\s\S]*font-family:\s*var\(--g-font\)/);
+    const rowActions = globalsCss.match(/\.g-record-grid__row-actions\s*\{[^}]*\}/);
+    expect(rowActions).not.toBeNull();
+    expect(rowActions![0]).not.toMatch(/display:\s*flex/);
+    expect(globalsCss).toContain(".g-record-grid__row-actions button:not(.g-host-button)");
+    expect(globalsCss).toContain(".g-record-editor__toolbar button:not(.g-host-button)");
+  });
 });

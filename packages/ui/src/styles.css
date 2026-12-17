@@ -23,7 +23,7 @@
   --g-ring: color-mix(in srgb, var(--g-accent) 40%, transparent);
   --g-shadow-sm: 0 1px 2px rgb(28 25 23 / 0.06);
   --g-badge-gap: 0.5rem;
-  --g-font: system-ui, sans-serif;
+  --g-font: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   /* Workflow designer nodes keep a light fill and dark captions in every
      color scheme so labels stay readable on the white node. These do not
      flip under prefers-color-scheme. */

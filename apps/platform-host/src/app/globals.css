@@ -1,5 +1,30 @@
 @import "@goliath/ui/styles.css";
 
+html,
+body {
+  margin: 0;
+  font-family: var(--g-font);
+  background: var(--g-bg);
+  color: var(--g-fg);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--g-accent-ink);
+}
+
+a:hover {
+  color: var(--g-accent-hover);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
 .g-schema-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -570,6 +595,7 @@
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  font-family: var(--g-font);
   background: var(--g-host-bg);
   color: var(--g-fg);
 }
@@ -789,8 +815,11 @@
   transform: rotate(45deg);
 }
 
+.g-portal__workspace h1,
+.g-portal-stage h1,
 .g-portal-stage h2 {
   margin-top: 0;
+  letter-spacing: -0.015em;
 }
 
 .g-portal-stage__workbench {
@@ -1356,18 +1385,61 @@
 .g-run-inspector__link-study { display: flex; gap: 0.5rem; align-items: end; flex-wrap: wrap; }
 
 /* Generic record grid + record drawer (packages/platform-ui RecordGrid / RecordDialog). */
-.g-record-grid { margin: 1rem 0 1.5rem; }
-.g-record-grid__toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
-.g-record-grid__title { margin: 0 auto 0 0; }
-.g-record-grid__filter { min-width: 12rem; padding: 0.3rem 0.5rem; border: 1px solid var(--g-host-border); border-radius: 4px; background: var(--g-host-bg); color: inherit; }
-.g-record-grid__count { font-size: 0.85rem; opacity: 0.75; }
-.g-record-grid__table { width: 100%; border-collapse: collapse; }
-.g-record-grid__table th, .g-record-grid__table td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--g-border, #ddd); vertical-align: top; }
-.g-record-grid__table tr.is-selected { background: var(--g-selected, rgba(80, 120, 220, 0.12)); }
-.g-record-grid__table tbody tr:hover { background: var(--g-hover, rgba(80, 120, 220, 0.06)); }
-.g-record-grid__sort { all: unset; cursor: pointer; font-weight: 600; }
-.g-record-grid__sort:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.g-record-grid__row-actions { white-space: nowrap; display: flex; gap: 0.35rem; }
+.g-record-grid { margin: 1.25rem 0 1.5rem; }
+.g-record-grid__toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.75rem; }
+.g-record-grid__title { margin: 0 auto 0 0; font-size: 1.05rem; font-weight: 600; }
+.g-record-grid__filter {
+  min-width: 13rem;
+  padding: 0.42rem 0.7rem;
+  border: 1px solid var(--g-host-border);
+  border-radius: 7px;
+  background: var(--g-bg-elevated);
+  color: var(--g-fg);
+  font: inherit;
+  font-size: 0.9rem;
+}
+.g-record-grid__filter::placeholder { color: var(--g-fg-muted); }
+.g-record-grid__count { font-size: 0.85rem; color: var(--g-fg-muted); }
+.g-portal-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--g-host-border);
+  border-radius: 8px;
+  background: var(--g-bg-elevated);
+}
+.g-record-grid__table { width: 100%; border-collapse: collapse; margin-top: 0; font-size: 0.925rem; }
+.g-record-grid__table th,
+.g-record-grid__table td {
+  text-align: left;
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-bottom: 1px solid var(--g-host-border);
+  vertical-align: middle;
+}
+.g-record-grid__table thead th {
+  background: var(--g-surface-subtle);
+  color: var(--g-fg-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.g-record-grid__table tbody tr:last-child td { border-bottom: 0; }
+.g-record-grid__table tr.is-selected { background: var(--g-selected); }
+.g-record-grid__table tbody tr:hover { background: var(--g-hover); }
+.g-record-grid__sort {
+  all: unset;
+  cursor: pointer;
+  font-weight: 600;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  transition: color 140ms ease;
+}
+.g-record-grid__sort:hover { color: var(--g-accent-ink); }
+.g-record-grid__sort:focus-visible { outline: 2px solid var(--g-accent); outline-offset: 2px; border-radius: 3px; }
+.g-record-grid__row-actions { white-space: nowrap; text-align: right; width: 1%; }
+.g-record-grid__row-actions > button + button { margin-left: 0.35rem; }
 .g-record-dialog-backdrop { position: fixed; inset: 0; z-index: 70; display: flex; justify-content: flex-end; background: rgb(0 0 0 / 0.4); }
 .g-record-dialog { position: relative; z-index: 1; width: min(720px, 96vw); height: 100%; overflow: auto; padding: 1rem 1.25rem; border-left: 1px solid var(--g-host-border); background: var(--g-host-bg); }
 .g-record-dialog__header { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
@@ -1395,6 +1467,11 @@
   .g-record-tree__actions button:not(.g-tree-row-add):not(.g-tree-row-menu):not(.g-host-button),
   .g-record-tree__move button:not(.g-host-button),
   .g-record-grid__row-actions button:not(.g-host-button),
+  .g-record-editor__toolbar button:not(.g-host-button),
+  .g-record-editor__row-actions button:not(.g-host-button),
+  .g-host-table button:not(.g-host-button):not(.g-record-grid__sort):not(.g-semantic-sort-btn),
+  .g-schema-dialog button:not(.g-host-button),
+  .g-property-inspector-modal button:not(.g-host-button):not(.g-property-inspector__category-toggle):not(.g-property-inspector__expand):not(.g-property-inspector__ellipsis),
   .g-action-methods__list button:not(.g-host-button),
   .g-run-inspector button:not(.g-host-button)
 ) {
@@ -1402,10 +1479,10 @@
   align-items: center;
   justify-content: center;
   gap: 0.25rem;
-  padding: 0.2rem 0.55rem;
-  border: 1px solid color-mix(in srgb, var(--g-accent) 28%, var(--g-host-border));
-  border-radius: 5px;
-  background: var(--g-bg-elevated);
+  padding: 0.28rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--g-accent) 32%, var(--g-host-border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--g-accent) 8%, var(--g-bg-elevated));
   color: var(--g-accent-ink);
   font: inherit;
   font-size: 0.82rem;
@@ -1418,6 +1495,11 @@
   .g-record-tree__actions button:not(.g-tree-row-add):not(.g-tree-row-menu):not(.g-host-button),
   .g-record-tree__move button:not(.g-host-button),
   .g-record-grid__row-actions button:not(.g-host-button),
+  .g-record-editor__toolbar button:not(.g-host-button),
+  .g-record-editor__row-actions button:not(.g-host-button),
+  .g-host-table button:not(.g-host-button):not(.g-record-grid__sort):not(.g-semantic-sort-btn),
+  .g-schema-dialog button:not(.g-host-button),
+  .g-property-inspector-modal button:not(.g-host-button):not(.g-property-inspector__category-toggle):not(.g-property-inspector__expand):not(.g-property-inspector__ellipsis),
   .g-action-methods__list button:not(.g-host-button),
   .g-run-inspector button:not(.g-host-button)
 ):hover:not(:disabled) {
@@ -1429,11 +1511,33 @@
   .g-record-tree__actions button:not(.g-tree-row-add):not(.g-tree-row-menu):not(.g-host-button),
   .g-record-tree__move button:not(.g-host-button),
   .g-record-grid__row-actions button:not(.g-host-button),
+  .g-record-editor__toolbar button:not(.g-host-button),
+  .g-record-editor__row-actions button:not(.g-host-button),
+  .g-host-table button:not(.g-host-button):not(.g-record-grid__sort):not(.g-semantic-sort-btn),
+  .g-schema-dialog button:not(.g-host-button),
+  .g-property-inspector-modal button:not(.g-host-button):not(.g-property-inspector__category-toggle):not(.g-property-inspector__expand):not(.g-property-inspector__ellipsis),
   .g-action-methods__list button:not(.g-host-button),
   .g-run-inspector button:not(.g-host-button)
 ):focus-visible {
   outline: 2px solid var(--g-accent);
   outline-offset: 1px;
+}
+
+.g-record-editor__toolbar select,
+.g-record-tree__move select {
+  padding: 0.38rem 0.6rem;
+  border: 1px solid var(--g-host-border);
+  border-radius: 6px;
+  background: var(--g-bg-elevated);
+  color: var(--g-fg);
+  font: inherit;
+}
+
+.g-record-editor__toolbar select:focus-visible,
+.g-record-tree__move select:focus-visible {
+  border-color: var(--g-accent);
+  outline: 2px solid var(--g-ring);
+  outline-offset: 0;
 }
 
 .g-record-tree__move button[type="submit"] {
