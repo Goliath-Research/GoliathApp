@@ -1,5 +1,6 @@
 "use client";
 
+import React from "react";
 import { PlatformRecordTable } from "@goliath/platform-ui";
 import type { ViewDefinition, ViewVisualization } from "@/lib/operator-view-definition";
 import { previewColumns } from "@/lib/operator-view-definition";

@@ -1,12 +1,27 @@
-# GoliathApp Exograph project (semantic layer phase E)
+# GoliathApp Exograph project (catalog-driven GraphQL & MCP façade)
 
-Read-only GraphQL and MCP façade over the `portal` semantic registry and `portal.sp_run_semantic_request`.
+Catalog-driven GraphQL and MCP façade over the `portal` semantic registry (`portal.semantic_namespace`, `portal.semantic_entity`, `portal.semantic_attribute`, `portal.semantic_relation`, `portal.semantic_request`) and session-authenticated `portal.sp_*` procedures.
 
-## Runtime
+`src/index.exo` and `src/semantic.ts` are **generated** by `goliath-exograph-gen` from `schemas/semantic/catalog.json` (and, in descendant applications, from merged platform + child catalog JSON files). Do not edit them by hand.
+
+## Regenerating and drift check
+
+```bash
+# Regenerate from GoliathApp's semantic catalog
+goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo
+
+# Verify committed exo/ matches the catalog (enforced in CI)
+goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo --check
+```
+
+Descendant apps pass multiple `--catalog` flags (platform catalog + child catalog) to emit their domain entity types, relation traversal queries, and Meta-backed mutations alongside the core platform schema.
+
+## Security & G1 parity
 
 - Connect as `goliath_portal` through `EXO_POSTGRES_URL` with `sslmode=verify-full` in production.
-- Do **not** set `EXO_POSTGRES_READ_WRITE` (Postgres module stays read-only).
-- Align `EXO_JWT_SECRET` (or your OIDC setup) with portal session minting. JWT must carry `session_token` for `runSemanticRequest` (see `PortalAuthContext` in `src/index.exo`).
+- Do **not** set `EXO_POSTGRES_READ_WRITE` (the `@postgres` module stays read-only).
+- Align `EXO_JWT_SECRET` (and `GOLIATH_EXOGRAPH_JWT_SECRET` in `apps/platform-host`) with portal session JWT signing. Every `SemanticRuntime` query and mutation enforces `@access(PortalAuthContext.session_token != "")` and forwards `session_token` to `portal.sp_run_semantic_request`, `portal.sp_session_list_semantic_relations`, or `portal.sp_session_meta_obj_*`.
+- Attributes marked `sensitivity = "restricted"` (G1) are emitted with `@access(false)` on Exograph DTO fields, stripped from runtime query responses, and rejected on plaintext mutations so ciphertext never leaks and step-up/vault boundaries stay intact.
 
 Example:
 
@@ -16,20 +31,16 @@ export EXO_JWT_SECRET='…'
 third_party/vendor/exograph/0.29.1/linux-x86_64/exo-server
 ```
 
-MCP profile `semantic_read` is defined in `exo.toml` (`execute_query_semantic_read`).
+MCP profile `semantic_read` is defined in `exo.toml` (`execute_query_semantic_read`, read-only with mutations excluded).
 
 ## Build / test
 
 ```bash
 python3 scripts/fetch_third_party.py
-third_party/vendor/exograph/0.29.1/linux-x86_64/exo build
-third_party/vendor/exograph/0.29.1/linux-x86_64/exo test
+goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo --check
+(cd exo && ../third_party/vendor/exograph/0.29.1/linux-x86_64/exo build)
 ```
 
-## Deno → `portal.sp_run_semantic_request` spike
+## Connecting `apps/platform-host`
 
-`src/semantic.ts` uses the `postgres` npm package as an external Deno dependency to call `portal.sp_run_semantic_request` with the caller's session token from JWT context. This path is required because `Exograph.executeQuery` only runs GraphQL operations.
-
-### Fallback (if direct SQL from Deno is unavailable)
-
-Use unmanaged `@table(managed=false)` types mapped to **security-barrier views** in PostgreSQL. Each view filters rows using `current_setting('goliath.session_token', true)` (or equivalent) resolved from Exograph request context via an interceptor, and delegates to the same RBAC checks as `portal.sp_run_semantic_request`. Prefer the stored-procedure dispatcher when the Deno postgres client works; views are the brownfield escape hatch without widening `goliath_portal` table privileges.
+Set `GOLIATH_EXOGRAPH_URL` (`https://...`, or loopback `http://localhost:...`) and `GOLIATH_EXOGRAPH_JWT_SECRET` in `apps/platform-host` to route `/api/portal/semantic/run` and `/api/portal/semantic/relations` through Exograph. When `GOLIATH_EXOGRAPH_URL` is unset, `apps/platform-host` falls back cleanly to direct `portal.sp_*` calls over PostgreSQL. See [docs/semantic-extensions.md](../docs/semantic-extensions.md) for full details.

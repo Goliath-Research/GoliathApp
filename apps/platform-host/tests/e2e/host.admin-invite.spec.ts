@@ -14,15 +14,22 @@ test.describe("admin user invite (CI postgres)", () => {
     await expect(inviteDialog.getByRole("heading", { name: "Invite user" })).toBeVisible();
 
     const inviteForm = inviteDialog.locator("form");
+    const roleSelect = inviteForm.getByLabel("Default role");
+    await expect(roleSelect).toHaveValue("");
+    const roleOptionLabels = await roleSelect.locator("option").allTextContents();
+    expect(roleOptionLabels).not.toContain("break_glass");
+    expect(roleOptionLabels).not.toContain("god_architect");
+    expect(roleOptionLabels).toContain("organization_admin");
+
     await inviteForm.getByLabel("Email").fill(`pending-${Date.now()}@test.example`);
     await inviteForm.getByRole("button", { name: "Record invitation" }).click();
-    await expect(page.locator("p.g-admin-error")).toContainText(/role/i);
+    await expect(page.locator("p.g-admin-error")).toContainText(/Choose a default role/i);
 
     const suffix = `${Date.now()}`;
     const email = `e2e-invite-${suffix}@test.example`;
     await inviteForm.getByLabel("Email").fill(email);
-    await inviteForm.getByLabel("Default role").selectOption({ label: "organization_admin" });
-    const roleId = await inviteForm.getByLabel("Default role").inputValue();
+    await roleSelect.selectOption({ label: "organization_admin" });
+    const roleId = await roleSelect.inputValue();
     await inviteForm.getByRole("button", { name: "Record invitation" }).click();
     await expect(page.getByText(/Invitation recorded/i)).toBeVisible();
 

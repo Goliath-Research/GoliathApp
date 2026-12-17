@@ -2,6 +2,23 @@ import "server-only";
 
 import type { PoolClient, QueryResultRow } from "pg";
 import {
+  parseActionParamsSchemaToMeta,
+  type EntityDashboardRefreshMode,
+  type EntityDashboardTemplateConfig,
+  type EntityDashboardVisibility,
+  type EntityWorkflowRunSummary,
+  type GuidedWorkflowPlan,
+  type SemanticAttributeMeta,
+  type SemanticAttributeRole,
+  type SemanticAttributeSensitivity,
+  type SemanticJsonType,
+  type SemanticMethodInvokeResult,
+  type SemanticMethodMeta,
+  type SemanticNavBindingMeta,
+  type WorkflowNodeExecutionView,
+  type WorkflowRealtimeSnapshot,
+} from "@goliath/platform-ui";
+import {
   decryptMetaDocumentRestrictedFields,
   encryptMetaDocumentRestrictedFields,
   hasPlaintextRestrictedField,
@@ -59,6 +76,12 @@ export type MetaClassCatalogRow = {
   isAbstract: boolean;
 };
 
+export type SemanticNamespaceRow = {
+  code: string;
+  displayName: string;
+  ownerApp: string;
+};
+
 export type SemanticEntityRow = {
   id: number;
   namespace: string;
@@ -66,6 +89,30 @@ export type SemanticEntityRow = {
   displayName: string;
   schemaVersion: string;
   metaClassName: string | null;
+};
+
+export type SemanticRelationRow = {
+  id: number;
+  namespace: string;
+  sourceEntityId: number;
+  sourceNamespace: string;
+  sourceEntityCode: string;
+  targetEntityId: number;
+  targetNamespace: string;
+  targetEntityCode: string;
+  code: string;
+  displayName: string;
+  description: string;
+  inverseCode: string | null;
+  cardinality: "one_to_one" | "one_to_many" | "many_to_one" | "many_to_many";
+  minCard: number;
+  maxCard: number | null;
+  isHierarchical: boolean;
+  sourceAttributeCode: string | null;
+  targetAttributeCode: string | null;
+  navigationRole: string;
+  allowedTransitions: string[];
+  metaLinkId: number | null;
 };
 
 export type OperatorViewRow = {
@@ -1040,6 +1087,256 @@ export async function portalSessionSemanticEntities(
   });
 }
 
+export async function portalSessionSemanticNamespaces(
+  sessionToken: string,
+): Promise<SemanticNamespaceRow[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT code, display_name, owner_app
+         FROM portal.sp_session_list_semantic_namespaces($1)`,
+        [sessionToken],
+      );
+      return result.rows.map((row) => ({
+        code: String(row.code),
+        displayName: String(row.display_name),
+        ownerApp: String(row.owner_app),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticRelations(
+  sessionToken: string,
+  entityId: number | null = null,
+): Promise<SemanticRelationRow[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT
+           id, namespace, source_entity_id, source_namespace, source_entity_code,
+           target_entity_id, target_namespace, target_entity_code, code,
+           display_name, description, inverse_code, cardinality, min_card, max_card,
+           is_hierarchical, source_attribute_code, target_attribute_code,
+           navigation_role, allowed_transitions, meta_link_id
+         FROM portal.sp_session_list_semantic_relations($1, $2::int)`,
+        [sessionToken, entityId],
+      );
+      return result.rows.map((row) => ({
+        id: Number(row.id),
+        namespace: String(row.namespace),
+        sourceEntityId: Number(row.source_entity_id),
+        sourceNamespace: String(row.source_namespace),
+        sourceEntityCode: String(row.source_entity_code),
+        targetEntityId: Number(row.target_entity_id),
+        targetNamespace: String(row.target_namespace),
+        targetEntityCode: String(row.target_entity_code),
+        code: String(row.code),
+        displayName: String(row.display_name),
+        description: String(row.description ?? ""),
+        inverseCode: row.inverse_code == null ? null : String(row.inverse_code),
+        cardinality: String(row.cardinality) as SemanticRelationRow["cardinality"],
+        minCard: Number(row.min_card ?? 0),
+        maxCard: row.max_card == null ? null : Number(row.max_card),
+        isHierarchical: Boolean(row.is_hierarchical),
+        sourceAttributeCode:
+          row.source_attribute_code == null ? null : String(row.source_attribute_code),
+        targetAttributeCode:
+          row.target_attribute_code == null ? null : String(row.target_attribute_code),
+        navigationRole: String(row.navigation_role ?? "related"),
+        allowedTransitions: Array.isArray(row.allowed_transitions)
+          ? row.allowed_transitions.map((v: unknown) => String(v))
+          : [],
+        metaLinkId: row.meta_link_id == null ? null : Number(row.meta_link_id),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticAttributes(
+  sessionToken: string,
+  entityId: number | null = null,
+): Promise<SemanticAttributeMeta[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT id, entity_id, code, column_name, json_type, role, filterable_ops, sensitivity
+         FROM portal.sp_session_list_semantic_attributes_with_sensitivity($1, $2::int)`,
+        [sessionToken, entityId],
+      );
+      return result.rows.map((row) => ({
+        id: Number(row.id),
+        entityId: Number(row.entity_id),
+        code: String(row.code),
+        columnName: String(row.column_name),
+        jsonType: String(row.json_type) as SemanticJsonType,
+        role: String(row.role) as SemanticAttributeRole,
+        filterableOps: Array.isArray(row.filterable_ops)
+          ? row.filterable_ops.map((v: unknown) => String(v))
+          : [],
+        sensitivity: String(row.sensitivity ?? "none") as SemanticAttributeSensitivity,
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticCatalog(
+  sessionToken: string,
+): Promise<
+  Array<{
+    requestCode: string;
+    version: string;
+    namespace: string;
+    entityCode: string;
+    displayName: string;
+    description: string;
+    maxRows: number;
+    requiredPermission: string | null;
+    paramsSchema: Record<string, unknown> | null;
+  }>
+> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT request_code, version, namespace, entity_code, display_name, params_schema, required_permission
+         FROM portal.sp_list_semantic_catalog($1)`,
+        [sessionToken],
+      );
+      return result.rows.map((row) => ({
+        requestCode: String(row.request_code),
+        version: String(row.version ?? "1"),
+        namespace: String(row.namespace),
+        entityCode: String(row.entity_code),
+        displayName: String(row.display_name),
+        description: "",
+        maxRows: 500,
+        requiredPermission:
+          row.required_permission == null ? null : String(row.required_permission),
+        paramsSchema:
+          row.params_schema && typeof row.params_schema === "object" && !Array.isArray(row.params_schema)
+            ? (row.params_schema as Record<string, unknown>)
+            : null,
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticNavBindings(
+  sessionToken: string,
+): Promise<SemanticNavBindingMeta[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT
+           id, entity_id, request_id, nav_tree_id, permission_code,
+           namespace, entity_code, entity_display_name, request_code, caption, node_path
+         FROM portal.sp_session_list_semantic_nav_bindings($1)`,
+        [sessionToken],
+      );
+      return result.rows.map((row) => ({
+        id: Number(row.id),
+        entityId: row.entity_id == null ? null : Number(row.entity_id),
+        requestId: row.request_id == null ? null : Number(row.request_id),
+        navTreeId: Number(row.nav_tree_id),
+        permissionCode: row.permission_code == null ? null : String(row.permission_code),
+        namespace: row.namespace == null ? null : String(row.namespace),
+        entityCode: row.entity_code == null ? null : String(row.entity_code),
+        entityDisplayName:
+          row.entity_display_name == null ? null : String(row.entity_display_name),
+        requestCode: row.request_code == null ? null : String(row.request_code),
+        caption: String(row.caption ?? ""),
+        nodePath: row.node_path == null ? null : String(row.node_path),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSemanticActionBindings(
+  sessionToken: string,
+  entityId: number | null = null,
+): Promise<SemanticMethodMeta[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT
+           workflow_action_id, action_name, method_id, method_name, class_name,
+           entity_id, entity_namespace, entity_code, description, impl_kind, impl_ref,
+           step_up_required, params_schema
+         FROM portal.sp_session_list_semantic_action_bindings($1, $2::int)`,
+        [sessionToken, entityId],
+      );
+      return result.rows.map((row) => ({
+        workflowActionId: Number(row.workflow_action_id),
+        actionName: String(row.action_name),
+        methodId: row.method_id == null ? null : Number(row.method_id),
+        methodName: String(row.method_name ?? row.action_name),
+        className: row.class_name == null ? null : String(row.class_name),
+        entityId: row.entity_id == null ? null : Number(row.entity_id),
+        entityNamespace: row.entity_namespace == null ? null : String(row.entity_namespace),
+        entityCode: row.entity_code == null ? null : String(row.entity_code),
+        description: String(row.description ?? ""),
+        implKind: String(row.impl_kind ?? "action"),
+        implRef: String(row.impl_ref ?? row.action_name),
+        stepUpRequired: Boolean(row.step_up_required),
+        parameters: parseActionParamsSchemaToMeta(
+          (row.params_schema ?? null) as Record<string, unknown> | null,
+        ),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionInvokeSemanticMethod(
+  sessionToken: string,
+  input: {
+    actionName: string;
+    entityId?: number | null;
+    recordId?: string | null;
+    params?: Record<string, unknown>;
+  },
+): Promise<SemanticMethodInvokeResult> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_invoke_semantic_method($1, $2, $3::int, $4, $5::jsonb) AS res`,
+        [
+          sessionToken,
+          input.actionName,
+          input.entityId ?? null,
+          input.recordId ?? null,
+          JSON.stringify(input.params ?? {}),
+        ],
+      );
+      const raw = (result.rows[0]?.res ?? {}) as Record<string, unknown>;
+      return {
+        invocationId: String(raw.invocation_id ?? ""),
+        actionName: String(raw.action_name ?? input.actionName),
+        className: raw.class_name == null ? null : String(raw.class_name),
+        methodName: raw.method_name == null ? null : String(raw.method_name),
+        entityId: raw.entity_id == null ? null : Number(raw.entity_id),
+        recordId: raw.record_id == null ? null : String(raw.record_id),
+        status: String(raw.status ?? "accepted"),
+        invokedAtUtc: String(raw.invoked_at_utc ?? new Date().toISOString()),
+        paramsAccepted: (raw.params_accepted ?? input.params ?? {}) as Record<string, unknown>,
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
 export async function portalSessionPlatformQuery(
   sessionToken: string,
   sql: string,
@@ -1136,6 +1433,27 @@ export async function portalSessionRunSemanticRequest(
       const result = await client.query(
         `SELECT * FROM portal.sp_run_semantic_request($1, $2, $3, $4::jsonb, NULL::jsonb)`,
         [sessionToken, requestCode, version, JSON.stringify(paramsJson)],
+      );
+      return result.rows.map((row) => {
+        const value = Object.values(row)[0];
+        return (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+      });
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionRunOperatorViewTree(
+  sessionToken: string,
+  viewId: number,
+  paramsJson: Record<string, unknown> = {},
+): Promise<Record<string, unknown>[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT * FROM portal.sp_session_run_operator_view_tree($1, $2, $3::jsonb)`,
+        [sessionToken, viewId, JSON.stringify(paramsJson)],
       );
       return result.rows.map((row) => {
         const value = Object.values(row)[0];
@@ -2193,4 +2511,692 @@ export async function portalSessionSecurity(
       mapPgPortalError(err);
     }
   });
+}
+
+// =========================================================================
+// Semantic UI Phase 3: Guided Workflows, Realtime SSE, Entity Dashboards
+// =========================================================================
+
+export type GeneratedGuidedWorkflowRecord = {
+  guidedWorkflowId: number;
+  workflowDefId: number;
+  workflowVersionId: number;
+  workflowName: string;
+  version: string;
+  specHash: string;
+  plan: GuidedWorkflowPlan;
+  reused: boolean;
+};
+
+export type StartedGuidedWorkflowRecord = {
+  workflowInstanceId: number;
+  workflowVersionId: number;
+  workflowDefId: number;
+  workflowName: string;
+  version: string;
+  status: string;
+  startedAtUtc: string;
+  plan: GuidedWorkflowPlan;
+};
+
+export type GuidedWorkflowInstanceRecord = {
+  workflowInstanceId: number;
+  workflowVersionId: number;
+  workflowDefId: number;
+  workflowName: string;
+  version: string;
+  status: string;
+  entityNamespace: string;
+  entityCode: string;
+  recordId: string | null;
+  startedAtUtc: string;
+  completedAtUtc: string | null;
+  plan: GuidedWorkflowPlan;
+  snapshot: WorkflowRealtimeSnapshot;
+};
+
+export type GuidedWorkflowStepAdvanceResult = {
+  workflowInstanceId: number;
+  status: string;
+  nodeExecutionId: number | null;
+  stepKey: string;
+  stepStatus: string;
+  snapshot: WorkflowRealtimeSnapshot;
+};
+
+export type RawEntityDashboardTemplateDbData = {
+  entityId: number;
+  namespace: string;
+  entityCode: string;
+  displayName: string;
+  restrictedCount: number;
+  activeTemplate: EntityDashboardTemplateConfig;
+  templates: EntityDashboardTemplateConfig[];
+  recentRuns: EntityWorkflowRunSummary[];
+  liveRuns: EntityWorkflowRunSummary[];
+  generatedAtUtc: string;
+};
+
+function parseRecordObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+function mapGuidedWorkflowPlan(raw: unknown): GuidedWorkflowPlan {
+  const obj = parseRecordObject(raw);
+  const rawSteps = Array.isArray(obj.steps) ? obj.steps : [];
+  return {
+    workflowName: String(obj.workflowName ?? obj.workflow_name ?? ""),
+    entityNamespace: String(obj.entityNamespace ?? obj.entity_namespace ?? ""),
+    entityCode: String(obj.entityCode ?? obj.entity_code ?? ""),
+    entityDisplayName: String(obj.entityDisplayName ?? obj.entity_display_name ?? obj.entityCode ?? ""),
+    recordId:
+      obj.recordId != null
+        ? String(obj.recordId)
+        : obj.record_id != null
+          ? String(obj.record_id)
+          : null,
+    maxDepth: Number(obj.maxDepth ?? obj.max_depth ?? 3),
+    specHash: String(obj.specHash ?? obj.spec_hash ?? ""),
+    cyclesAvoided: Number(obj.cyclesAvoided ?? obj.cycles_avoided ?? 0),
+    restrictedAttributesOmitted: Number(
+      obj.restrictedAttributesOmitted ?? obj.restricted_attributes_omitted ?? 0,
+    ),
+    filteredActionsCount: Number(obj.filteredActionsCount ?? obj.filtered_actions_count ?? 0),
+    steps: rawSteps.map((rawStep) => {
+      const s = parseRecordObject(rawStep);
+      const rawAttrs = Array.isArray(s.attributes) ? s.attributes : [];
+      const rawBranches = Array.isArray(s.branches) ? s.branches : [];
+      const rawActionParams = Array.isArray(s.actionParams) ? s.actionParams : [];
+      return {
+        stepKey: String(s.stepKey ?? s.step_key ?? ""),
+        nodeKey: String(s.nodeKey ?? s.node_key ?? ""),
+        stepKind: String(s.stepKind ?? s.step_kind ?? "entity_form") as GuidedWorkflowPlan["steps"][number]["stepKind"],
+        title: String(s.title ?? ""),
+        description: String(s.description ?? ""),
+        entityNamespace: String(s.entityNamespace ?? s.entity_namespace ?? ""),
+        entityCode: String(s.entityCode ?? s.entity_code ?? ""),
+        depth: Number(s.depth ?? 0),
+        required: Boolean(s.required),
+        attributes: rawAttrs.map((ra) => {
+          const a = parseRecordObject(ra);
+          return {
+            code: String(a.code ?? ""),
+            columnName: String(a.columnName ?? a.column_name ?? a.code ?? ""),
+            jsonType: String(a.jsonType ?? a.json_type ?? "string") as SemanticJsonType,
+            role: String(a.role ?? "detail") as SemanticAttributeRole,
+            sensitivity: String(a.sensitivity ?? "none") as SemanticAttributeSensitivity,
+            required: Boolean(a.required),
+            displayName: a.displayName != null ? String(a.displayName) : undefined,
+          };
+        }),
+        relationCode: s.relationCode != null ? String(s.relationCode) : undefined,
+        targetEntity: s.targetEntity != null ? String(s.targetEntity) : undefined,
+        cardinality: s.cardinality != null ? String(s.cardinality) : undefined,
+        collectionVar: s.collectionVar != null ? String(s.collectionVar) : undefined,
+        actionName: s.actionName != null ? String(s.actionName) : undefined,
+        actionParams: rawActionParams.map((rp) => {
+          const p = parseRecordObject(rp);
+          return {
+            name: String(p.name ?? ""),
+            label: String(p.label ?? p.name ?? ""),
+            dataType: String(p.dataType ?? "string"),
+            required: Boolean(p.required),
+            defaultValue: p.defaultValue,
+            enumValues: Array.isArray(p.enumValues) ? p.enumValues.map(String) : undefined,
+            referenceKind: p.referenceKind != null ? String(p.referenceKind) : undefined,
+            description: p.description != null ? String(p.description) : undefined,
+          };
+        }),
+        waitEventType: s.waitEventType != null ? String(s.waitEventType) : undefined,
+        waitCorrelationVar: s.waitCorrelationVar != null ? String(s.waitCorrelationVar) : undefined,
+        branchVar: s.branchVar != null ? String(s.branchVar) : undefined,
+        branches: rawBranches.map((rb) => {
+          const b = parseRecordObject(rb);
+          return {
+            optionKey: String(b.optionKey ?? b.option_key ?? ""),
+            label: String(b.label ?? ""),
+            caseValue: Number(b.caseValue ?? b.case_value ?? 0),
+            nodeKey: String(b.nodeKey ?? b.node_key ?? ""),
+            actionName: b.actionName != null ? String(b.actionName) : undefined,
+            transitionCode: b.transitionCode != null ? String(b.transitionCode) : undefined,
+          };
+        }),
+      };
+    }),
+  };
+}
+
+function mapWorkflowRealtimeSnapshot(raw: unknown): WorkflowRealtimeSnapshot {
+  const obj = parseRecordObject(raw);
+  const rawNodes = Array.isArray(obj.nodes) ? obj.nodes : [];
+  const rawVars = Array.isArray(obj.variables) ? obj.variables : [];
+  return {
+    workflowInstanceId: Number(obj.workflowInstanceId ?? obj.workflow_instance_id ?? 0),
+    workflowVersionId: Number(obj.workflowVersionId ?? obj.workflow_version_id ?? 0),
+    workflowDefId: Number(obj.workflowDefId ?? obj.workflow_def_id ?? 0),
+    workflowDefName: String(obj.workflowDefName ?? obj.workflow_def_name ?? ""),
+    version: String(obj.version ?? "1.0"),
+    status: String(obj.status ?? "RUNNING"),
+    startedAtUtc: String(obj.startedAtUtc ?? obj.started_at_utc ?? new Date().toISOString()),
+    completedAtUtc:
+      obj.completedAtUtc != null
+        ? String(obj.completedAtUtc)
+        : obj.completed_at_utc != null
+          ? String(obj.completed_at_utc)
+          : null,
+    scopeId: obj.scopeId != null ? Number(obj.scopeId) : obj.scope_id != null ? Number(obj.scope_id) : null,
+    entityNamespace: obj.entityNamespace != null ? String(obj.entityNamespace) : null,
+    entityCode: obj.entityCode != null ? String(obj.entityCode) : null,
+    recordId: obj.recordId != null ? String(obj.recordId) : null,
+    snapshotAtUtc: String(obj.snapshotAtUtc ?? new Date().toISOString()),
+    nodes: rawNodes.map((rn): WorkflowNodeExecutionView => {
+      const n = parseRecordObject(rn);
+      return {
+        nodeExecutionId: Number(n.nodeExecutionId ?? n.node_execution_id ?? 0),
+        nodeKey: String(n.nodeKey ?? n.node_key ?? ""),
+        nodeType: String(n.nodeType ?? n.node_type ?? "ACTION"),
+        actionName: n.actionName != null ? String(n.actionName) : null,
+        waitEventType: n.waitEventType != null ? String(n.waitEventType) : null,
+        status: String(n.status ?? "PENDING"),
+        resultCode: n.resultCode != null ? Number(n.resultCode) : null,
+        attemptNo: Number(n.attemptNo ?? 1),
+        iterationNo: Number(n.iterationNo ?? 0),
+        parentNodeExecutionId: n.parentNodeExecutionId != null ? Number(n.parentNodeExecutionId) : null,
+        startedAtUtc: n.startedAtUtc != null ? String(n.startedAtUtc) : null,
+        endedAtUtc: n.endedAtUtc != null ? String(n.endedAtUtc) : null,
+        errorMessage: n.errorMessage != null ? String(n.errorMessage) : null,
+        outputJson:
+          n.outputJson && typeof n.outputJson === "object" && !Array.isArray(n.outputJson)
+            ? (n.outputJson as Record<string, unknown>)
+            : null,
+      };
+    }),
+    variables: rawVars.map((rv) => {
+      const v = parseRecordObject(rv);
+      return {
+        scopeNodeExecutionId: Number(
+          v.scopeNodeExecutionId ?? v.scope_node_execution_id ?? 0,
+        ),
+        name: String(v.name ?? v.varName ?? v.var_name ?? ""),
+        value: v.value,
+        updatedAtUtc:
+          v.updatedAtUtc != null
+            ? String(v.updatedAtUtc)
+            : v.updated_at_utc != null
+              ? String(v.updated_at_utc)
+              : null,
+      };
+    }),
+  };
+}
+
+function mapEntityDashboardTemplate(raw: unknown): EntityDashboardTemplateConfig {
+  const t = parseRecordObject(raw);
+  const refreshRaw = String(t.refreshMode ?? t.refresh_mode ?? "sse");
+  const refreshMode: EntityDashboardRefreshMode = refreshRaw === "poll" ? "poll" : "sse";
+  const visRaw = String(t.visibility ?? "organization");
+  const visibility: EntityDashboardVisibility =
+    visRaw === "private" || visRaw === "scope" ? visRaw : "organization";
+  return {
+    objId: t.objId != null ? Number(t.objId) : t.obj_id != null ? Number(t.obj_id) : null,
+    templateKey: String(t.templateKey ?? t.template_key ?? "default_entity_operations"),
+    label: String(t.label ?? "Entity Operations Dashboard"),
+    description: String(t.description ?? ""),
+    entityNamespace: String(t.entityNamespace ?? t.entity_namespace ?? "*"),
+    entityCode: String(t.entityCode ?? t.entity_code ?? "*"),
+    stateAttributeCode:
+      t.stateAttributeCode != null && String(t.stateAttributeCode).trim() !== ""
+        ? String(t.stateAttributeCode)
+        : t.state_attribute_code != null && String(t.state_attribute_code).trim() !== ""
+          ? String(t.state_attribute_code)
+          : null,
+    resultsRelationCode:
+      t.resultsRelationCode != null && String(t.resultsRelationCode).trim() !== ""
+        ? String(t.resultsRelationCode)
+        : t.results_relation_code != null && String(t.results_relation_code).trim() !== ""
+          ? String(t.results_relation_code)
+          : null,
+    refreshMode,
+    showCountsByState: t.showCountsByState !== false && t.show_counts_by_state !== false,
+    showRecentRuns: t.showRecentRuns !== false && t.show_recent_runs !== false,
+    showLiveMonitor: t.showLiveMonitor !== false && t.show_live_monitor !== false,
+    showResultsPanel: t.showResultsPanel !== false && t.show_results_panel !== false,
+    maxRows: Math.max(1, Math.min(200, Number(t.maxRows ?? t.max_rows ?? 25))),
+    visibility,
+  };
+}
+
+function mapEntityWorkflowRunSummary(raw: unknown): EntityWorkflowRunSummary {
+  const r = parseRecordObject(raw);
+  return {
+    workflowInstanceId: Number(r.workflowInstanceId ?? r.workflow_instance_id ?? 0),
+    workflowDefName: String(r.workflowDefName ?? r.workflow_def_name ?? ""),
+    version: String(r.version ?? "1.0"),
+    status: String(r.status ?? "RUNNING"),
+    recordId:
+      r.recordId != null ? String(r.recordId) : r.record_id != null ? String(r.record_id) : null,
+    startedAtUtc: String(r.startedAtUtc ?? r.started_at_utc ?? new Date().toISOString()),
+    completedAtUtc:
+      r.completedAtUtc != null
+        ? String(r.completedAtUtc)
+        : r.completed_at_utc != null
+          ? String(r.completed_at_utc)
+          : null,
+    totalNodes: Number(r.totalNodes ?? r.total_nodes ?? 0),
+    completedNodes: Number(r.completedNodes ?? r.completed_nodes ?? 0),
+    activeNodeKey:
+      r.activeNodeKey != null
+        ? String(r.activeNodeKey)
+        : r.active_node_key != null
+          ? String(r.active_node_key)
+          : null,
+    activeNodeType:
+      r.activeNodeType != null
+        ? String(r.activeNodeType)
+        : r.active_node_type != null
+          ? String(r.active_node_type)
+          : null,
+  };
+}
+
+export async function portalSessionGenerateGuidedWorkflow(
+  sessionToken: string,
+  input: {
+    namespace: string;
+    entityCode: string;
+    recordId?: string | null;
+    maxDepth?: number;
+    includeActions?: boolean;
+  },
+): Promise<GeneratedGuidedWorkflowRecord> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_generate_guided_workflow($1, $2, $3, $4, $5::int) AS payload`,
+        [
+          sessionToken,
+          input.namespace,
+          input.entityCode,
+          input.recordId ?? null,
+          input.maxDepth ?? 3,
+        ],
+      );
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_def_id == null) {
+        throw new PortalMetaNotFoundError("guided workflow generation returned no result");
+      }
+      return {
+        guidedWorkflowId: Number(payload.workflow_version_id ?? 0),
+        workflowDefId: Number(payload.workflow_def_id),
+        workflowVersionId: Number(payload.workflow_version_id),
+        workflowName: String(payload.workflow_name ?? ""),
+        version: String(payload.version ?? "1.0"),
+        specHash: String(payload.spec_hash ?? ""),
+        plan: mapGuidedWorkflowPlan(payload.plan),
+        reused: Boolean(payload.reused),
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionStartGuidedWorkflow(
+  sessionToken: string,
+  input: {
+    namespace: string;
+    entityCode: string;
+    recordId?: string | null;
+    maxDepth?: number;
+    initialContext?: Record<string, unknown>;
+  },
+): Promise<StartedGuidedWorkflowRecord> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_start_guided_workflow($1, $2, $3, $4, $5::jsonb, $6::int) AS payload`,
+        [
+          sessionToken,
+          input.namespace,
+          input.entityCode,
+          input.recordId ?? null,
+          JSON.stringify(input.initialContext ?? {}),
+          input.maxDepth ?? 3,
+        ],
+      );
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_instance_id == null) {
+        throw new PortalMetaNotFoundError("failed to start guided workflow");
+      }
+      const snapshot = mapWorkflowRealtimeSnapshot(payload.snapshot);
+      return {
+        workflowInstanceId: Number(payload.workflow_instance_id),
+        workflowVersionId: Number(payload.workflow_version_id),
+        workflowDefId: Number(payload.workflow_def_id),
+        workflowName: String(payload.workflow_name ?? snapshot.workflowDefName),
+        version: snapshot.version,
+        status: snapshot.status,
+        startedAtUtc: snapshot.startedAtUtc ?? new Date().toISOString(),
+        plan: mapGuidedWorkflowPlan(payload.plan),
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionGetGuidedWorkflowInstance(
+  sessionToken: string,
+  workflowInstanceId: number,
+): Promise<GuidedWorkflowInstanceRecord> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_get_guided_workflow_instance($1, $2::bigint) AS payload`,
+        [sessionToken, workflowInstanceId],
+      );
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_instance_id == null) {
+        throw new PortalMetaNotFoundError("workflow instance not found");
+      }
+      const plan = mapGuidedWorkflowPlan(payload.plan);
+      const snapshot = mapWorkflowRealtimeSnapshot(payload.snapshot);
+      return {
+        workflowInstanceId: Number(payload.workflow_instance_id),
+        workflowVersionId: snapshot.workflowVersionId,
+        workflowDefId: snapshot.workflowDefId,
+        workflowName: snapshot.workflowDefName || plan.workflowName,
+        version: snapshot.version,
+        status: snapshot.status,
+        entityNamespace: snapshot.entityNamespace ?? plan.entityNamespace,
+        entityCode: snapshot.entityCode ?? plan.entityCode,
+        recordId: snapshot.recordId ?? plan.recordId,
+        startedAtUtc: snapshot.startedAtUtc ?? new Date().toISOString(),
+        completedAtUtc: snapshot.completedAtUtc,
+        plan,
+        snapshot,
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionAdvanceGuidedWorkflowStep(
+  sessionToken: string,
+  input: {
+    workflowInstanceId: number;
+    stepKey: string;
+    nodeKey?: string | null;
+    payload: Record<string, unknown>;
+    branchVar?: string | null;
+    branchValue?: string | number | boolean | null;
+    signalEventType?: string | null;
+    completeWorkflow?: boolean;
+  },
+): Promise<GuidedWorkflowStepAdvanceResult> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_advance_guided_workflow_step(
+           $1, $2::bigint, $3, $4, $5::jsonb, $6, $7::jsonb, $8
+         ) AS payload`,
+        [
+          sessionToken,
+          input.workflowInstanceId,
+          input.stepKey,
+          input.nodeKey ?? null,
+          JSON.stringify(input.payload),
+          input.branchVar ?? null,
+          input.branchValue !== undefined && input.branchValue !== null
+            ? JSON.stringify(input.branchValue)
+            : null,
+          input.signalEventType ?? null,
+        ],
+      );
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      if (payload.workflow_instance_id == null) {
+        throw new PortalMetaNotFoundError("workflow instance not found");
+      }
+      const snapshot = mapWorkflowRealtimeSnapshot(payload.snapshot);
+      const matchingNode = snapshot.nodes.find((n) => n.nodeKey === input.stepKey);
+      return {
+        workflowInstanceId: Number(payload.workflow_instance_id),
+        status: snapshot.status,
+        nodeExecutionId: matchingNode?.nodeExecutionId ?? null,
+        stepKey: input.stepKey,
+        stepStatus: matchingNode?.status ?? "SUCCEEDED",
+        snapshot,
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionGetWorkflowRealtimeSnapshot(
+  sessionToken: string,
+  workflowInstanceId: number,
+): Promise<WorkflowRealtimeSnapshot> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_get_workflow_realtime_snapshot($1, $2::bigint) AS snapshot`,
+        [sessionToken, workflowInstanceId],
+      );
+      return mapWorkflowRealtimeSnapshot(result.rows[0]?.snapshot);
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionListEntityWorkflowRuns(
+  sessionToken: string,
+  namespace: string,
+  entityCode: string,
+  limit = 25,
+): Promise<EntityWorkflowRunSummary[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT workflow_instance_id, workflow_def_name, version, status,
+                record_id, started_at_utc, completed_at_utc, total_nodes,
+                completed_nodes, active_node_key, active_node_type
+         FROM portal.sp_session_list_entity_workflow_runs($1, $2, $3, $4::int)`,
+        [sessionToken, namespace, entityCode, limit],
+      );
+      return result.rows.map((row) => mapEntityWorkflowRunSummary(row));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionListEntityDashboardTemplates(
+  sessionToken: string,
+  namespace?: string | null,
+  entityCode?: string | null,
+): Promise<EntityDashboardTemplateConfig[]> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT obj_id, template_key, label, description, entity_namespace, entity_code,
+                state_attribute_code, results_relation_code, refresh_mode,
+                show_counts_by_state, show_recent_runs, show_live_monitor,
+                show_results_panel, max_rows, visibility
+         FROM portal.sp_session_list_entity_dashboard_templates($1, $2, $3)`,
+        [sessionToken, namespace ?? null, entityCode ?? null],
+      );
+      return result.rows.map((row) => mapEntityDashboardTemplate(row));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSaveEntityDashboardTemplate(
+  sessionToken: string,
+  input: EntityDashboardTemplateConfig,
+): Promise<{ objId: number; templateKey: string }> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_save_entity_dashboard_template(
+           $1, $2::int, $3, $4, $5, $6, $7, $8, $9, $10,
+           $11::boolean, $12::boolean, $13::boolean, $14::boolean, $15::int, $16
+         ) AS obj_id`,
+        [
+          sessionToken,
+          input.objId ?? null,
+          input.templateKey,
+          input.label,
+          input.description ?? "",
+          input.entityNamespace,
+          input.entityCode,
+          input.stateAttributeCode ?? null,
+          input.resultsRelationCode ?? null,
+          input.refreshMode,
+          input.showCountsByState,
+          input.showRecentRuns,
+          input.showLiveMonitor,
+          input.showResultsPanel,
+          input.maxRows,
+          input.visibility,
+        ],
+      );
+      const row = result.rows[0];
+      return {
+        objId: Number(row?.obj_id),
+        templateKey: input.templateKey,
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionDeleteEntityDashboardTemplate(
+  sessionToken: string,
+  templateObjId: number,
+): Promise<{ deleted: boolean }> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_delete_entity_dashboard_template($1, $2::int) AS status`,
+        [sessionToken, templateObjId],
+      );
+      return { deleted: String(result.rows[0]?.status ?? "") === "deleted" };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionGetEntityDashboardData(
+  sessionToken: string,
+  namespace: string,
+  entityCode: string,
+  templateKey?: string | null,
+): Promise<RawEntityDashboardTemplateDbData> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_get_entity_dashboard_data($1, $2, $3, NULL, NULL, 25) AS payload`,
+        [sessionToken, namespace, entityCode],
+      );
+      const payload = parseRecordObject(result.rows[0]?.payload);
+      const rawTemplates = Array.isArray(payload.templates) ? payload.templates : [];
+      const mappedTemplates = rawTemplates.map((t) => mapEntityDashboardTemplate(t));
+      const pickedTemplate =
+        (templateKey
+          ? mappedTemplates.find((t) => t.templateKey === templateKey)
+          : undefined) ??
+        mappedTemplates[0] ??
+        mapEntityDashboardTemplate(payload.activeTemplate);
+      const rawRecent = Array.isArray(payload.recentRuns) ? payload.recentRuns : [];
+      const rawLive = Array.isArray(payload.liveRuns) ? payload.liveRuns : [];
+      return {
+        entityId: Number(payload.entityId ?? 0),
+        namespace: String(payload.namespace ?? namespace),
+        entityCode: String(payload.entityCode ?? entityCode),
+        displayName: String(payload.displayName ?? entityCode),
+        restrictedCount: Number(payload.restrictedCount ?? 0),
+        activeTemplate: pickedTemplate,
+        templates: mappedTemplates,
+        recentRuns: rawRecent.map((r) => mapEntityWorkflowRunSummary(r)),
+        liveRuns: rawLive.map((r) => mapEntityWorkflowRunSummary(r)),
+        generatedAtUtc: String(payload.generatedAtUtc ?? new Date().toISOString()),
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export type PortalListenSubscription = {
+  onNotification: (handler: (payload: string) => void) => void;
+  close: () => Promise<void>;
+};
+
+/**
+ * Acquires a dedicated PostgreSQL connection from the portal pool and subscribes to
+ * `LISTEN wf_realtime_events`. Returns null when the pool is unavailable so callers
+ * cleanly fall back to lightweight polling.
+ */
+export async function openPortalWorkflowListenSubscription(): Promise<PortalListenSubscription | null> {
+  if (!isPortalBridgeConfigured()) return null;
+  let client: PoolClient | null = null;
+  try {
+    client = await connectPortalClient();
+    await client.query("LISTEN wf_realtime_events");
+    let closed = false;
+    const listeners: Array<(payload: string) => void> = [];
+    const onNotification = (msg: { channel?: string; payload?: string }) => {
+      if (msg.channel !== "wf_realtime_events" || !msg.payload) return;
+      for (const fn of listeners) {
+        try {
+          fn(msg.payload);
+        } catch {
+          // Listener errors are isolated from PG client health.
+        }
+      }
+    };
+    client.on("notification", onNotification);
+    client.on("error", () => {
+      closed = true;
+    });
+    return {
+      onNotification(handler: (payload: string) => void) {
+        listeners.push(handler);
+      },
+      async close() {
+        if (closed || !client) return;
+        closed = true;
+        client.removeListener("notification", onNotification);
+        try {
+          await client.query("UNLISTEN wf_realtime_events");
+        } catch {
+          // Ignore errors when closing an interrupted socket.
+        }
+        try {
+          client.release();
+        } catch {
+          // Ignore double-release.
+        }
+      },
+    };
+  } catch {
+    if (client) {
+      try {
+        client.release();
+      } catch {
+        // Ignore cleanup failure.
+      }
+    }
+    return null;
+  }
 }

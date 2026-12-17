@@ -53,3 +53,88 @@ export {
   type RecordTreeNode,
   type RecordTreeProps,
 } from "./shell/RecordTree.js";
+export { TreeEditor, type TreeEditorProps } from "./tree/TreeEditor.js";
+export { TreeDiagram, type TreeDiagramProps } from "./tree/TreeDiagram.js";
+export { TreeContextMenu, buildTreeContextMenuItems, openTreeContextMenuFromKeyboard } from "./tree/TreeContextMenu.js";
+export { layoutTreeDiagram, TREE_NODE_WIDTH, TREE_NODE_HEIGHT } from "./tree/tree-graph-layout.js";
+export type {
+  AllowedChildrenResult,
+  TreeDescriptor,
+  TreeEditorNode,
+  TreeNodeTypeOption,
+  TreeParamSchema,
+  TreeDiagramNode,
+} from "./tree/types.js";
+export { normalizeAllowedChildren } from "./tree/types.js";
+export {
+  PLATFORM_SEMANTIC_NAMESPACES,
+  isPlatformSemanticNamespace,
+  isAttributeReadOnly,
+  isRestrictedSensitivity,
+  filterVisibleAttributes,
+  stripRestrictedFieldsFromRecord,
+  findRestrictedWriteKeys,
+  isUtcTimestampField,
+  utcIsoFromDateTimeInput,
+  dateTimeInputFromUtcIso,
+  humanizeCode,
+  parseActionParamsSchemaToMeta,
+  resolveRecordPrimaryKey,
+  resolveRecordMetaObjectId,
+  type PlatformSemanticNamespace,
+  type SemanticAttributeSensitivity,
+  type SemanticJsonType,
+  type SemanticAttributeRole,
+  type SemanticAttributeMeta,
+  type SemanticNamespaceMeta,
+  type SemanticEntityMeta,
+  type SemanticRelationCardinality,
+  type SemanticRelationMeta,
+  type SemanticNavBindingMeta,
+  type SemanticMethodParamMeta,
+  type SemanticMethodMeta,
+  type SemanticMethodInvokeResult,
+} from "./semantic/types.js";
+export {
+  SemanticAttributeForm,
+  type SemanticAttributeFormProps,
+} from "./semantic/SemanticAttributeForm.js";
+export {
+  SemanticMethodInvocationModal,
+  SemanticMethodActionBar,
+  type SemanticMethodInvocationModalProps,
+  type SemanticMethodActionBarProps,
+} from "./semantic/SemanticMethodInvocationModal.js";
+export {
+  SemanticRelationPanels,
+  type SemanticRelationPanelsProps,
+  type TraversedRelationPanelData,
+} from "./semantic/SemanticRelationPanels.js";
+export {
+  sanitizeRealtimePayload,
+  stepAttributesToSemanticMeta,
+  type GuidedWorkflowStepKind,
+  type GuidedWorkflowBranchOption,
+  type GuidedWorkflowStepAttribute,
+  type GuidedWorkflowStep,
+  type GuidedWorkflowPlan,
+  type WorkflowNodeExecutionView,
+  type WorkflowRealtimeSnapshot,
+  type GuidedWorkflowInstancePayload,
+  type PortalSseConnectionMode,
+  type EntityDashboardRefreshMode,
+  type EntityDashboardVisibility,
+  type EntityDashboardTemplateConfig,
+  type EntityStateCountBucket,
+  type EntityWorkflowRunSummary,
+  type EntityDashboardData,
+} from "./semantic/guided-workflow-types.js";
+export {
+  GuidedWorkflowWizard,
+  type GuidedWorkflowWizardProps,
+  type GuidedWorkflowStepSubmission,
+} from "./semantic/GuidedWorkflowWizard.js";
+export {
+  EntityBoundDashboard,
+  type EntityBoundDashboardProps,
+} from "./semantic/EntityBoundDashboard.js";

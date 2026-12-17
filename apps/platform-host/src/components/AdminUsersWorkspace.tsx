@@ -1,7 +1,7 @@
 "use client";
 
 import { RecordDialog, RecordGrid } from "@goliath/platform-ui";
-import { formatRoleGrantLabel } from "@/lib/admin-user-roles";
+import { filterInvitableRoles, formatRoleGrantLabel } from "@/lib/admin-user-roles";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type UserRow = {
@@ -50,15 +50,16 @@ export function AdminUsersWorkspace({ users: initialUsers, roles, signInUrl }: P
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
   const [targetUserId, setTargetUserId] = useState(initialUsers[0]?.user_id ?? 0);
-  const [roleId, setRoleId] = useState<number | "">(roles[0]?.role_id ?? "");
+  const [roleId, setRoleId] = useState<number | "">("");
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRoleId, setInviteRoleId] = useState<number | "">(roles[0]?.role_id ?? "");
+  const [inviteRoleId, setInviteRoleId] = useState<number | "">("");
   const [inviteProviderId, setInviteProviderId] = useState<number | "">("");
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"user" | "roles" | "invite" | null>(null);
 
   const validRoles = useMemo(() => roles.filter((r) => Number.isFinite(r.role_id) && r.role_id > 0), [roles]);
+  const invitableRoles = useMemo(() => filterInvitableRoles(roles), [roles]);
 
   const refreshUsers = useCallback(async () => {
     const res = await fetch("/api/portal/security", {
@@ -400,10 +401,9 @@ export function AdminUsersWorkspace({ users: initialUsers, roles, signInUrl }: P
           <select
             value={inviteRoleId}
             onChange={(ev) => setInviteRoleId(ev.target.value === "" ? "" : Number(ev.target.value))}
-            required
           >
             <option value="">Select role…</option>
-            {validRoles.map((r) => (
+            {invitableRoles.map((r) => (
               <option key={r.role_id} value={r.role_id}>
                 {r.role_name}
               </option>

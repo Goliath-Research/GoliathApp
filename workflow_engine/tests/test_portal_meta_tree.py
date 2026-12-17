@@ -44,6 +44,75 @@ def _tree(env: dict[str, str], token: str, name: str) -> dict[str, tuple[str, in
     return out
 
 
+def test_dashboard_tree_catalog_idempotent(editor_env: dict[str, str], author_token: str) -> None:
+    env = editor_env
+    for _ in range(2):
+        _psql("SELECT portal.sp_dashboard_tree_ensure_catalog()", env)
+    class_count = _psql(
+        'SELECT count(*) FROM "Meta"."Classes" WHERE "Name" LIKE \'dashboard/%\'',
+        env,
+    )
+    link_count = _psql(
+        """
+        SELECT count(*) FROM "Meta"."MetaLinks" ml
+        JOIN "Meta"."Classes" c ON c."ID" = ml."ClassID"
+        WHERE c."Name" LIKE 'dashboard/%'
+        """,
+        env,
+    )
+    assert int(class_count) >= 12
+    assert int(link_count) >= 8
+    tok = _lit(author_token)
+    rows = _psql(
+        f"SELECT class_name FROM portal.sp_session_meta_tree_child_types({tok}, 'dashboard/Root', NULL)",
+        env,
+    )
+    assert "dashboard/Row" in rows or "dashboard/Section" in rows
+
+
+def test_wf_step_catalog_seeds_if_condition_fields(editor_env: dict[str, str]) -> None:
+    env = editor_env
+    for _ in range(2):
+        _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
+    class_id = _psql('SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = \'workflow/WfStepIF\'', env)
+    names = _psql(
+        f'SELECT string_agg("Name", \',\' ORDER BY "Name") FROM "Meta"."Fields" WHERE "ClassID" = {class_id}',
+        env,
+    )
+    assert "condition_var" in names
+    assert "condition_ref_node_key" in names
+
+
+def test_wf_step_child_types_include_branch_kind(editor_env: dict[str, str], author_token: str) -> None:
+    env, tok = editor_env, _lit(author_token)
+    _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
+    rows = _psql(
+        f"SELECT class_name, link_name, branch_kind, min_card, max_card "
+        f"FROM portal.sp_session_meta_tree_child_types({tok}, 'workflow/WfStepIF', NULL)",
+        env,
+    )
+    assert "THEN" in rows and "ELSE" in rows
+    for line in rows.splitlines():
+        parts = line.split("|")
+        if len(parts) >= 5 and parts[2] == "ELSE":
+            assert parts[4] == "1"
+
+
+def test_child_types_from_hierarchical_link(editor_env: dict[str, str], author_token: str) -> None:
+    env, tok = editor_env, _lit(author_token)
+    name, (a, *_rest) = _tree_class(env, author_token)
+    rows = _psql(
+        f"SELECT class_name, link_name FROM portal.sp_session_meta_tree_child_types({tok}, {_lit(name)}, {a})",
+        env,
+    )
+    assert any(line.split("|", 1)[0] == name for line in rows.splitlines() if line)
+    root_rows = _psql(
+        f"SELECT class_name, link_name FROM portal.sp_session_meta_tree_child_types({tok}, {_lit(name)}, NULL)",
+        env,
+    )
+    assert any(line.split("|", 1)[0] == name for line in root_rows.splitlines() if line)
+
+
 def test_tree_functions_executable_by_portal(editor_env: dict[str, str]) -> None:
     missing = _psql(
         """

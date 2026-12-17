@@ -125,59 +125,96 @@ function stringOrUndefined(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-export function buildSemanticRunParams(definition: ViewDefinition): Record<string, unknown> {
-  const params: Record<string, unknown> = { limit: definition.limit };
-  const filterPredicates: Array<Record<string, string>> = [];
-  let paramIdx = 0;
-  for (const f of definition.filters) {
-    if (f.operator === "is_null") {
-      filterPredicates.push({ attribute: f.field, op: "is_null" });
-      continue;
-    }
-    const paramKey = `f${paramIdx++}`;
-    const semanticOp = mapFilterOp(f.operator);
-    if (!semanticOp) continue;
-    filterPredicates.push({ attribute: f.field, op: semanticOp, param: paramKey });
-    params[paramKey] = f.value ?? "";
-  }
-  const out: Record<string, unknown> = { ...params };
-  if (filterPredicates.length > 0) {
-    out.filter_template = { all_of: filterPredicates };
-  }
-  if (definition.sort.length > 0) {
-    out.order_by = definition.sort.map((s) => ({
-      attribute: s.field,
-      direction: s.direction,
-    }));
-  }
-  return out;
+function clampSemanticLimit(raw: unknown): number {
+  const num = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(num)) return 50;
+  return Math.min(500, Math.max(1, Math.trunc(num)));
 }
 
-function mapFilterOp(op: FilterOperator): string | null {
-  switch (op) {
-    case "eq":
-      return "eq";
-    case "neq":
-      return "neq";
-    case "contains":
-      return "contains";
-    case "starts_with":
-      return "starts_with";
-    case "gt":
-      return "gt";
-    case "gte":
-      return "gte";
-    case "lt":
-      return "lt";
-    case "lte":
-      return "lte";
-    case "is_null":
-      return "is_null";
-    default: {
-      const _exhaustive: never = op;
-      return _exhaustive;
+function coerceSchemaParam(
+  raw: unknown,
+  propSchema: Record<string, unknown> | undefined,
+): unknown {
+  if (raw === undefined || raw === null) return undefined;
+  const str = String(raw).trim();
+  if (!str) return undefined;
+  if (!propSchema) return raw;
+
+  let baseType: unknown = propSchema.type;
+  if (Array.isArray(baseType)) {
+    baseType = baseType.find((t) => t !== "null");
+  } else if (Array.isArray(propSchema.anyOf)) {
+    const nonNull = propSchema.anyOf.find(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === "object" && (item as Record<string, unknown>).type !== "null"),
+    );
+    if (nonNull) {
+      baseType = nonNull.type;
     }
   }
+
+  if (baseType === "integer") {
+    if (/^-?\d+$/.test(str)) {
+      const parsed = Number.parseInt(str, 10);
+      return Number.isInteger(parsed) ? parsed : undefined;
+    }
+    return undefined;
+  }
+  if (baseType === "number") {
+    const parsed = Number(str);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  if (baseType === "boolean") {
+    const lower = str.toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+    return undefined;
+  }
+  return str;
+}
+
+/**
+ * Build parameters for `POST /api/portal/semantic/run` that satisfy
+ * `portal.fn_semantic_validate_params`:
+ * - Always sends the reserved `limit` integer in `1..500`.
+ * - When `paramsSchema` is provided, forwards active `eq` filters whose field matches
+ *   a declared property in `paramsSchema.properties` (coerced to the declared type).
+ * - Never sends undeclared keys (`filter_template`, `order_by`, `f0`, ...) that would
+ *   fail `additionalProperties: false` validation with `GS400`.
+ */
+export function buildSemanticRunParams(
+  definition: ViewDefinition,
+  paramsSchema?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const params: Record<string, unknown> = {
+    limit: clampSemanticLimit(definition.limit),
+  };
+
+  const props =
+    paramsSchema &&
+    typeof paramsSchema === "object" &&
+    paramsSchema.properties &&
+    typeof paramsSchema.properties === "object" &&
+    !Array.isArray(paramsSchema.properties)
+      ? (paramsSchema.properties as Record<string, unknown>)
+      : null;
+
+  if (props) {
+    for (const f of definition.filters) {
+      if (f.operator !== "eq" || !filterValueActive(f)) continue;
+      if (!Object.prototype.hasOwnProperty.call(props, f.field)) continue;
+      const propSchema =
+        props[f.field] && typeof props[f.field] === "object" && !Array.isArray(props[f.field])
+          ? (props[f.field] as Record<string, unknown>)
+          : undefined;
+      const coerced = coerceSchemaParam(f.value, propSchema);
+      if (coerced !== undefined) {
+        params[f.field] = coerced;
+      }
+    }
+  }
+
+  return params;
 }
 
 function filterValueActive(filter: ViewFilter): boolean {
@@ -257,6 +294,43 @@ export function applyViewFilters(
     return rows;
   }
   return rows.filter((row) => active.every((filter) => rowMatchesFilter(row, filter)));
+}
+
+export function applyViewSort(
+  rows: Record<string, unknown>[],
+  sort: ViewSort[],
+): Record<string, unknown>[] {
+  if (sort.length === 0) return rows;
+  return [...rows].sort((a, b) => {
+    for (const s of sort) {
+      const va = rowFieldValue(a, s.field);
+      const vb = rowFieldValue(b, s.field);
+      if (va == null && vb == null) continue;
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      const dir = s.direction === "desc" ? -1 : 1;
+      let cmp: number;
+      if (typeof va === "number" && typeof vb === "number") {
+        cmp = va - vb;
+      } else {
+        cmp = String(va).localeCompare(String(vb), undefined, {
+          numeric: true,
+          sensitivity: "base",
+        });
+      }
+      if (cmp !== 0) return cmp * dir;
+    }
+    return 0;
+  });
+}
+
+export function applyViewDefinitionToRows(
+  rows: Record<string, unknown>[],
+  definition: ViewDefinition,
+): Record<string, unknown>[] {
+  const filtered = applyViewFilters(rows, definition.filters);
+  const sorted = applyViewSort(filtered, definition.sort);
+  return sorted.slice(0, clampSemanticLimit(definition.limit));
 }
 
 export function previewColumns(

@@ -1621,6 +1621,106 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION portal.sp_list_semantic_relations(
+  p_session_token text,
+  p_entity_id integer DEFAULT NULL
+)
+RETURNS TABLE (
+  id integer,
+  namespace text,
+  code text,
+  display_name text,
+  description text,
+  source_entity_id integer,
+  source_namespace text,
+  source_entity_code text,
+  target_entity_id integer,
+  target_namespace text,
+  target_entity_code text,
+  inverse_code text,
+  cardinality text,
+  min_card integer,
+  max_card integer,
+  is_hierarchical boolean,
+  source_attribute_code text,
+  target_attribute_code text,
+  navigation_role text,
+  allowed_transitions text[],
+  meta_link_id integer
+)
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = portal, "RBAC", pg_temp
+AS $$
+#variable_conflict use_column
+DECLARE
+  v_sess record;
+BEGIN
+  SELECT *
+  INTO v_sess
+  FROM portal.fn_session_resolve(p_session_token)
+  LIMIT 1;
+
+  IF v_sess.session_id IS NULL OR v_sess.revoked THEN
+    RETURN;
+  END IF;
+
+  IF NOT portal.fn_session_has_active_role_selected(v_sess.session_id) THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    rel.id,
+    rel.namespace,
+    rel.code,
+    rel.display_name,
+    rel.description,
+    rel.source_entity_id,
+    src.namespace AS source_namespace,
+    src.code AS source_entity_code,
+    rel.target_entity_id,
+    tgt.namespace AS target_namespace,
+    tgt.code AS target_entity_code,
+    rel.inverse_code,
+    rel.cardinality,
+    rel.min_card,
+    rel.max_card,
+    rel.is_hierarchical,
+    rel.source_attribute_code,
+    rel.target_attribute_code,
+    rel.navigation_role,
+    rel.allowed_transitions,
+    rel.meta_link_id
+  FROM portal.semantic_relation rel
+  INNER JOIN portal.semantic_entity src ON src.id = rel.source_entity_id
+  INNER JOIN portal.semantic_entity tgt ON tgt.id = rel.target_entity_id
+  WHERE (
+    p_entity_id IS NULL
+    OR rel.source_entity_id = p_entity_id
+    OR rel.target_entity_id = p_entity_id
+  )
+  AND (
+    -- Allow viewing relations when the active role can access at least one active request
+    -- on either endpoint OR holds meta.schema.read (catalog discovery).
+    portal.fn_session_has_permission(
+      v_sess.session_id, v_sess.user_id, v_sess.active_scope_id, 'meta.schema.read'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM portal.semantic_request r
+      WHERE r.status = 'ACTIVE'
+        AND r.entity_id IN (rel.source_entity_id, rel.target_entity_id)
+        AND portal.fn_session_has_permission(
+          v_sess.session_id, v_sess.user_id, v_sess.active_scope_id, r.required_permission
+        )
+    )
+  )
+  ORDER BY src.namespace, src.code, rel.code;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION portal.sp_session_list_semantic_requests(p_session_token text)
 RETURNS TABLE (
   request_code text,

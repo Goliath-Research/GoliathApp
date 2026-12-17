@@ -17,6 +17,8 @@ A graph is rows in `wf.workflow_def`, `wf.workflow_version`, `wf.workflow_node`,
 - `04_admin.sql` defines `wf.sp_delete_workflow_def`.
 - `wf_repo_create_workflow_graph.sql` inserts a graph from the repository API.
 
+Workflow versions can be edited with the generic **TreeEditor** on `/app/workflows/steps` and `/app/workflows/definitions` (Tree tab). Child-type menus read hierarchical `Meta.MetaLinks` on `workflow/WfStep<node_type>` classes (seeded by `workflow_engine/sql_pg/seed_portal_wf_step_tree.sql` after `apply_schema.sh`). Each link carries `branch_kind` (`THEN`, `ELSE`, `CASE`, `DEFAULT`, `BODY`, `SEQUENCE`) and cardinality; the editor hides branches that already satisfy `MaxCard`. Until that seed runs, the host falls back to a read-only copy of the workflow language rules in `workflow-tree-child-rules.ts`. Runtime `wf.workflow_node.node_type` values match the contract in `workflow_engine/contract/workflow_definition_spec.py` (`ACTION`, `SEQUENCE`, `PARALLEL`, `IF`, `SWITCH`, `REPEAT`, `WHILE`, `FOREACH`, `WAIT_EVENT`, `SCHEDULE`).
+
 `wf_execution_scope.sql` and `wf_apply_validation_plan.sql` extend instance scope and validation-plan application. The gateway calls `rest.execution_scope.sync_execution_scope_action_entry_after_submit` after a successful submit and ignores errors from that call.
 
 ## Events
@@ -26,6 +28,20 @@ A graph is rows in `wf.workflow_def`, `wf.workflow_version`, `wf.workflow_node`,
 `POST /v1/events` on the gateway calls `wf.sp_ingest_event`. Required JSON fields are `event_type`, `source`, and `idempotency_key`. Optional fields are `payload` (or `payload_json`), `correlation_key`, and `occurred_at_utc`. A duplicate `(source, idempotency_key)` is a no-op. A matching subscription starts an instance or completes a READY `WAIT_EVENT` node.
 
 The local scheduler does not run `WAIT_EVENT`. That node type is database-only.
+
+## Real-time updates (`LISTEN/NOTIFY` & SSE)
+
+`workflow_engine/sql_pg/wf_realtime_notify.sql` installs `AFTER INSERT OR UPDATE` triggers on `wf.workflow_instance` and `wf.node_execution` that emit compact, non-sensitive JSON metadata (`event`, `workflowInstanceId`, `workflowVersionId`, `nodeExecutionId`, `nodeKey`, `nodeType`, `status`, `scopeId`, `emittedAtUtc`) on PostgreSQL channel `wf_realtime_events`. Payloads intentionally exclude `context_json`, `input_json`, `output_json`, and any G1 `'restricted'` attributes.
+
+`apps/platform-host` serves authenticated SSE streams (`GET /api/portal/workflows/[instanceId]/events` and `GET /api/portal/semantic/entities/[namespace]/[entity]/events`) that subscribe via `LISTEN wf_realtime_events`, re-read redacted snapshots through `portal.sp_session_get_workflow_realtime_snapshot` / `portal.sp_session_list_entity_workflow_runs`, send UTC heartbeats, clean up on disconnect, and fall back automatically to lightweight polling when `LISTEN` or `EventSource` is unavailable.
+
+## Auto-generated guided workflows (Option 2)
+
+`goliath_app/semantic/guided_workflow.py` and `workflow_engine/sql_pg/portal_semantic_guided_workflows.sql` generate deterministic, cycle-safe, permission-filtered branching workflow definitions directly from any semantic entity in `portal.semantic_entity`:
+
+- Emits `SEQUENCE`, `IF` (create vs. link), `SWITCH` (valid action or `allowed_transitions` choices), `FOREACH` (`one_to_many` child collections), `ACTION` (`workflow.guided.step` / bound `Meta.Methods`), and `WAIT_EVENT` (async method completions with `event_triggers`).
+- Persists definitions idempotently through the official repository API (`wf.wf_repo_deploy_workflow_graph`), reusing the active version when `spec_hash` is unchanged.
+- Exposed as engine actions `workflow.guided.generate` and `workflow.guided.step` (`platform/Workflow.generate_guided_workflow` and `platform/Workflow.guided_step`) and session-gated portal procedures `portal.sp_session_generate_guided_workflow`, `portal.sp_session_start_guided_workflow`, `portal.sp_session_get_guided_workflow_instance`, and `portal.sp_session_advance_guided_workflow_step`.
 
 ## Two ways to run a graph
 

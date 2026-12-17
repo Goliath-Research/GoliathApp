@@ -345,3 +345,5 @@ END
 $seed$;
 
 COMMIT;
+
+\ir seed_platform_views_dashboards.sql

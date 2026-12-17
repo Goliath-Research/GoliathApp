@@ -1,7 +1,7 @@
 "use client";
 
 import { createPlatformBffClient } from "@goliath/client";
-import { RecordDialog, RecordGrid, ReferencePicker, SchemaPropertyGrid } from "@goliath/platform-ui";
+import { RecordDialog, RecordGrid, ReferencePicker, SchemaPropertyGrid, TreeEditor } from "@goliath/platform-ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createHostMetaCatalogResolver } from "@/lib/meta-catalog-resolver";
 import {
@@ -29,6 +29,7 @@ import {
   type ParameterBinding,
 } from "@/lib/workflow-graph-edit";
 import { WorkflowGraphCanvas } from "@/components/WorkflowGraphCanvas";
+import { createWorkflowTreeDescriptor } from "@/lib/workflow-tree-descriptor";
 
 const ENTITY = "workflow_version";
 
@@ -111,6 +112,11 @@ export function WorkflowGraphWorkspace({ mode }: { mode: GraphEditorMode }) {
   const [paramError, setParamError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [editorTab, setEditorTab] = useState<"tree" | "advanced">("tree");
+  const docRef = useRef<Record<string, unknown> | null>(null);
+  const templatesRef = useRef(templates);
+  docRef.current = doc;
+  templatesRef.current = templates;
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -215,6 +221,21 @@ export function WorkflowGraphWorkspace({ mode }: { mode: GraphEditorMode }) {
     setDoc(next);
     setSession((n) => n + 1);
   }, []);
+
+  const workflowTreeDescriptor = useMemo(
+    () =>
+      createWorkflowTreeDescriptor({
+        getSpec: () => docRef.current ?? {},
+        setSpec: (next) => applyDraft(next),
+        getTemplates: () => templatesRef.current,
+        setTemplate: (nodeKey, values) => {
+          setTemplates((t) => ({ ...t, [nodeKey]: values }));
+          setEditedTemplates((set) => new Set(set).add(nodeKey));
+        },
+        catalogResolver,
+      }),
+    [catalogResolver, applyDraft, session],
+  );
 
   const selectedNodeRow = useMemo(
     () => (doc && selectedNode ? findNode(doc, selectedNode) : undefined),
@@ -363,6 +384,64 @@ export function WorkflowGraphWorkspace({ mode }: { mode: GraphEditorMode }) {
                 input templates are carried over by node key. Event subscriptions keep pointing at their version.
               </p>
             ) : null}
+            <div className="g-tree-editor__view-toggle" role="tablist" aria-label="Workflow editor mode">
+              <button
+                type="button"
+                role="tab"
+                className={`g-host-button${editorTab === "tree" ? " is-active" : ""}`}
+                aria-selected={editorTab === "tree"}
+                onClick={() => setEditorTab("tree")}
+                data-testid="workflow-editor-tab-tree"
+              >
+                Tree
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className={`g-host-button${editorTab === "advanced" ? " is-active" : ""}`}
+                aria-selected={editorTab === "advanced"}
+                onClick={() => setEditorTab("advanced")}
+                data-testid="workflow-editor-tab-advanced"
+              >
+                Advanced
+              </button>
+            </div>
+            {editorTab === "tree" ? (
+              <>
+                <TreeEditor
+                  key={`wf-tree:${selected.workflow_version_id}:${session}:${readOnly}`}
+                  descriptor={workflowTreeDescriptor}
+                  catalogResolver={catalogResolver}
+                  testId="workflow-tree-editor"
+                  renderDiagram={({ selectedKey, onSelectNode, testId: diagramTestId }) =>
+                    doc ? (
+                      <div data-testid={diagramTestId}>
+                        <WorkflowGraphCanvas
+                          spec={doc}
+                          selectedNodeKey={selectedKey}
+                          onSelectNode={(key) => {
+                            if (key != null) onSelectNode(key);
+                          }}
+                          versionActive={selected.is_active}
+                        />
+                      </div>
+                    ) : null
+                  }
+                />
+                {!readOnly ? (
+                  <button
+                    type="button"
+                    className="g-host-button g-host-button--primary"
+                    data-testid="workflow-tree-save"
+                    onClick={() => void save(doc)}
+                  >
+                    Save as new version
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            {editorTab === "advanced" ? (
+              <>
             {!readOnly ? (
               <div className="g-graph-toolbar" role="toolbar" aria-label="workflow designer">
                 <label>
@@ -493,6 +572,8 @@ export function WorkflowGraphWorkspace({ mode }: { mode: GraphEditorMode }) {
               <button type="button" className="g-host-button" onClick={() => void open(selected)}>
                 Edit
               </button>
+            ) : null}
+              </>
             ) : null}
           </div>
         ) : error ? null : (

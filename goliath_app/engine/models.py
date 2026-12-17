@@ -73,3 +73,39 @@ class JsonPathStringOutput(StringValueOutput):
 
 class FsStatOutput(BoolValueOutput):
     detail: Optional[str] = Field(default=None, max_length=256)
+
+
+class GuidedWorkflowGenerateInput(EngineActionInput):
+    namespace: str = Field(min_length=1, max_length=64)
+    entity_code: str = Field(min_length=1, max_length=64)
+    record_id: Optional[str] = Field(default=None, max_length=128)
+    max_depth: int = Field(default=3, ge=1, le=6)
+
+
+class GuidedWorkflowGenerateOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workflow_name: str = Field(max_length=160)
+    spec_hash: str = Field(max_length=128)
+    step_count: int = Field(ge=0)
+    branch_count: int = Field(ge=0)
+
+
+class GuidedWorkflowStepInput(EngineActionInput):
+    step_key: str = Field(min_length=1, max_length=128)
+    step_kind: str = Field(min_length=1, max_length=64)
+    entity_namespace: str = Field(min_length=1, max_length=64)
+    entity_code: str = Field(min_length=1, max_length=64)
+    relation_code: str = Field(default="", max_length=64)
+    record_id: str = Field(default="", max_length=128)
+    branch_choice: str = Field(default="", max_length=128)
+
+
+class GuidedWorkflowStepOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step_key: str = Field(max_length=128)
+    status: str = Field(max_length=32)
+    record_id: Optional[str] = Field(default=None, max_length=128)
+    branch_choice: Optional[str] = Field(default=None, max_length=128)
+

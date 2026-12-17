@@ -90,6 +90,18 @@ jobs:
       - name: Install the Python gateway
         run: python -m pip install -e "workflow_engine/[dev,device_adapters]"
 
+      - name: Verify apply_schema.sh is idempotent on one database
+        run: |
+          bash workflow_engine/sql_pg/apply_schema.sh
+          bash workflow_engine/sql_pg/apply_schema.sh
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: goliath_ci
+          PGDATABASE: goliathapp_schema_test
+          PGSSLMODE: verify-full
+
       - name: Type check with Pyrefly
         run: pyrefly check
 
@@ -100,6 +112,10 @@ jobs:
         run: |
           goliath-semantic-export --check schemas/semantic/catalog.json \
             --row-types workflow_engine/sql_pg/portal_semantic_row_types.sql
+
+      - name: Exograph generator drift check
+        run: |
+          goliath-exograph-gen --catalog schemas/semantic/catalog.json --out exo --check
 
       - name: Fetch Exograph (pinned linux-x86_64)
         run: python3 scripts/fetch_third_party.py
@@ -134,6 +150,8 @@ jobs:
             workflow_engine/tests/test_goliathapp_pg_schema_apply.py \
             workflow_engine/tests/test_worker_session_auth.py \
             workflow_engine/tests/test_semantic_layer.py \
+            workflow_engine/tests/test_semantic_relations.py \
+            workflow_engine/tests/test_exograph_gen.py \
             workflow_engine/tests/test_inv_module.py \
             workflow_engine/tests/test_portal_client.py \
             workflow_engine/tests/test_portal_session_nav.py \
@@ -153,6 +171,8 @@ jobs:
             workflow_engine/tests/test_meta_catalog_projection.py \
             workflow_engine/tests/test_wf_cfg_catalog_meta.py \
             workflow_engine/tests/test_platform_nav_seed.py \
+            workflow_engine/tests/test_portal_operator_views.py \
+            workflow_engine/tests/test_platform_views_dashboards_seed.py \
             workflow_engine/tests/test_portal_session_model_authoring.py \
             workflow_engine/tests/test_portal_layered_security.py \
             workflow_engine/tests/test_portal_invitations.py \

@@ -252,3 +252,131 @@ def test_validate_registry(semantic_env: dict[str, str]) -> None:
         semantic_env,
     )
     assert int(bad) == 0
+
+
+def test_reserved_limit_allowed_with_additional_properties_false(
+    semantic_env: dict[str, str],
+) -> None:
+    user_id = _create_user(semantic_env)
+    scope_id: int | None = None
+    for i in range(4):
+        _org_id, scope_id = _create_org(semantic_env, user_id, f"StrictOrg-{user_id}-{i}")
+    assert scope_id is not None
+    token = _open_session(semantic_env, user_id, scope_id=scope_id)
+
+    req_code = f"core.strict_no_limit_{uuid.uuid4().hex[:8]}"
+    strict_schema = json.dumps(
+        {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        }
+    )
+    _psql(
+        f"""
+        DO $do$
+        DECLARE
+          v_entity_id integer;
+          v_row_type regtype;
+        BEGIN
+          SELECT entity_id, row_type
+          INTO v_entity_id, v_row_type
+          FROM portal.semantic_request
+          WHERE request_code = 'core.list_organizations' AND version = '1';
+
+          CALL portal.sp_semantic_register_request(
+            p_request_code => '{req_code}',
+            p_version => '1',
+            p_namespace => 'core',
+            p_entity_id => v_entity_id,
+            p_target_kind => 'function',
+            p_target_name => 'portal.fn_semantic_core_list_organizations',
+            p_row_type => v_row_type::text,
+            p_params_schema => '{strict_schema}'::jsonb,
+            p_result_schema => '{{}}'::jsonb,
+            p_content_hash => 'test-strict-no-limit',
+            p_filter_template => NULL,
+            p_required_permission => 'core.organization.read',
+            p_max_rows => 500
+          );
+        END $do$;
+        """,
+        semantic_env,
+    )
+    try:
+        # Reserved `limit` succeeds even though additionalProperties=false and schema omits `limit`.
+        rows = _psql(
+            "SELECT count(*) FROM portal.sp_run_semantic_request("
+            f"'{token}', '{req_code}', '1', '{json.dumps({'limit': 2})}'::jsonb)",
+            semantic_env,
+        )
+        assert int(rows) == 2
+
+        # Unknown non-reserved param is still rejected with GS400.
+        _psql_expect_error(
+            "SELECT * FROM portal.sp_run_semantic_request("
+            f"'{token}', '{req_code}', '1', '{json.dumps({'bogus': 1})}'::jsonb)",
+            semantic_env,
+            "GS400",
+        )
+    finally:
+        _psql(
+            f"DELETE FROM portal.semantic_request WHERE request_code = '{req_code}'",
+            semantic_env,
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_limit",
+    [0, -1, 501, 1.5, None, "10", True],
+)
+def test_invalid_reserved_limit_rejected_gs400(
+    semantic_env: dict[str, str],
+    bad_limit: object,
+) -> None:
+    user_id = _create_user(semantic_env)
+    _org_id, scope_id = _create_org(semantic_env, user_id, f"BadLimOrg-{user_id}")
+    token = _open_session(semantic_env, user_id, scope_id=scope_id)
+    params = json.dumps({"limit": bad_limit})
+    _psql_expect_error(
+        "SELECT * FROM portal.sp_run_semantic_request("
+        f"'{token}', 'core.list_organizations', '1', '{params}'::jsonb)",
+        semantic_env,
+        "GS400",
+    )
+
+
+def test_semantic_attribute_meta_key_role_allowed(semantic_env: dict[str, str]) -> None:
+    attr_code = f"meta_object_id_{uuid.uuid4().hex[:6]}"
+    entity_id_str = _psql(
+        "SELECT id FROM portal.semantic_entity WHERE namespace = 'core' AND code = 'organization'",
+        semantic_env,
+    )
+    entity_id = int(entity_id_str)
+    _psql(
+        f"""
+        CALL portal.sp_semantic_register_attribute(
+          {entity_id},
+          '{attr_code}',
+          '{attr_code}',
+          'integer',
+          'meta_key',
+          ARRAY[]::text[],
+          'none'
+        );
+        """,
+        semantic_env,
+    )
+    try:
+        stored_role = _psql(
+            "SELECT role FROM portal.semantic_attribute "
+            f"WHERE entity_id = {entity_id} AND code = '{attr_code}'",
+            semantic_env,
+        )
+        assert stored_role == "meta_key"
+    finally:
+        _psql(
+            "DELETE FROM portal.semantic_attribute "
+            f"WHERE entity_id = {entity_id} AND code = '{attr_code}'",
+            semantic_env,
+        )

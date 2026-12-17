@@ -13,6 +13,7 @@ import {
   logPortalBridgeError,
   portalBridgeErrorMessage,
 } from "../portal/bridge";
+import { ExographConfigError, ExographRequestError } from "../portal/exograph";
 import {
   buildStepUpRequiredBody,
   resolvePortalForbiddenBody,
@@ -53,6 +54,14 @@ export function mapPortalError(err: unknown) {
   if (err instanceof KeyProviderSecurityError) {
     logPortalBridgeError("portal crypto key provider", err);
     return jsonError(503, "field encryption key provider unavailable");
+  }
+  if (err instanceof ExographConfigError) {
+    logPortalBridgeError("portal exograph config", err);
+    return jsonError(503, err.message);
+  }
+  if (err instanceof ExographRequestError) {
+    logPortalBridgeError("portal exograph request", err);
+    return jsonError(502, err.message);
   }
   if (err instanceof Error && err.message && !err.message.includes("internal error")) {
     const friendly = portalBridgeErrorMessage(err);

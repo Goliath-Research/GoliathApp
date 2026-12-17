@@ -19,6 +19,10 @@ PORTAL_GATEWAY_ROLES_SQL = SQL_PG / "database_gateway_roles.sql"
 NAV_TREE_LEGACY_FIXTURE = (
     SQL_PG / "test_fixtures" / "sp_session_operator_nav_tree_pre_node_path.sql"
 )
+META_TREE_CHILD_TYPES_LEGACY_FIXTURE = (
+    SQL_PG / "test_fixtures" / "portal_session_meta_tree_child_types_pre_branch_kind.sql"
+)
+PORTAL_META_TREE_CHILD_TYPES_SQL = SQL_PG / "portal_session_meta_tree_child_types.sql"
 
 
 def _pg_env() -> dict[str, str]:
@@ -179,6 +183,59 @@ def test_portal_rbac_api_survives_return_type_change() -> None:
         "SELECT organization_id FROM portal.sp_list_scopes(false) LIMIT 0",
         env,
     )
+
+
+def _routine_out_parameter_names(env: dict[str, str], routine_name: str) -> list[str]:
+    out = _psql(
+        f"""
+        SELECT p.parameter_name
+        FROM information_schema.routines r
+        JOIN information_schema.parameters p
+          ON p.specific_schema = r.specific_schema
+         AND p.specific_name = r.specific_name
+        WHERE r.specific_schema = 'portal'
+          AND r.routine_name = '{routine_name}'
+          AND p.parameter_mode = 'OUT'
+        ORDER BY p.ordinal_position
+        """,
+        env,
+    )
+    return [line for line in out.splitlines() if line]
+
+
+def test_portal_meta_tree_child_types_survives_return_type_change() -> None:
+    """Re-applying portal_session_meta_tree_child_types.sql after #171 OUT columns (production rehearsal)."""
+    env = _pg_test_env()
+    subprocess.run(["bash", str(APPLY_SH)], env=env, check=True)
+    subprocess.run(
+        ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(META_TREE_CHILD_TYPES_LEGACY_FIXTURE)],
+        env=env,
+        check=True,
+    )
+    legacy_out = _routine_out_parameter_names(env, "sp_session_meta_tree_child_types")
+    assert legacy_out == ["class_name", "link_name"]
+
+    subprocess.run(
+        ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(PORTAL_META_TREE_CHILD_TYPES_SQL)],
+        env=env,
+        check=True,
+    )
+    subprocess.run(
+        ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(PORTAL_GATEWAY_ROLES_SQL)],
+        env=env,
+        check=True,
+    )
+    upgraded_out = _routine_out_parameter_names(env, "sp_session_meta_tree_child_types")
+    assert upgraded_out == ["class_name", "link_name", "branch_kind", "min_card", "max_card"]
+    can_exec = _psql(
+        "SELECT has_function_privilege("
+        "'goliath_portal', "
+        "'portal.sp_session_meta_tree_child_types(text,text,integer)'::regprocedure, "
+        "'EXECUTE')",
+        env,
+    )
+    assert can_exec == "t"
+    subprocess.run(["bash", str(APPLY_SH)], env=env, check=True)
 
 
 def test_portal_session_nav_api_survives_return_type_change() -> None:

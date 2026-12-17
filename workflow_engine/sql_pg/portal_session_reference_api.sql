@@ -89,8 +89,8 @@ BEGIN
     PERFORM 1 FROM portal.fn_session_meta_require(p_session_token, 'meta.schema.read');
   ELSIF v_kind = 'study' THEN
     PERFORM portal.fn_session_require_any_nav(p_session_token, ARRAY['/app/workflows/runs']);
-  ELSIF v_kind IN ('semantic_namespace', 'semantic_entity', 'semantic_attribute', 'semantic_row_type',
-                   'semantic_target_function', 'semantic_template_target', 'permission') THEN
+  ELSIF v_kind IN ('semantic_namespace', 'semantic_entity', 'semantic_attribute', 'semantic_relation',
+                   'semantic_row_type', 'semantic_target_function', 'semantic_template_target', 'permission') THEN
     PERFORM portal.fn_session_require_any_nav(
       p_session_token,
       ARRAY['/app/semantic/namespaces', '/app/semantic/entities',
@@ -212,6 +212,18 @@ BEGIN
     JOIN portal.semantic_entity e ON e.id = a.entity_id
     WHERE a.code ILIKE v_q
     ORDER BY a.code
+    LIMIT v_limit;
+  ELSIF v_kind = 'semantic_relation' THEN
+    RETURN QUERY
+    SELECT rel.id::text,
+           src.namespace || '.' || src.code || '.' || rel.code,
+           rel.cardinality || ' -> ' || tgt.namespace || '.' || tgt.code
+    FROM portal.semantic_relation rel
+    JOIN portal.semantic_entity src ON src.id = rel.source_entity_id
+    JOIN portal.semantic_entity tgt ON tgt.id = rel.target_entity_id
+    WHERE rel.code ILIKE v_q OR rel.display_name ILIKE v_q
+       OR src.code ILIKE v_q OR tgt.code ILIKE v_q
+    ORDER BY src.namespace, src.code, rel.code
     LIMIT v_limit;
   ELSIF v_kind = 'semantic_row_type' THEN
     RETURN QUERY

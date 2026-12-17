@@ -87,4 +87,17 @@ describe("RecordDialog", () => {
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it("does not close on Escape while a tree context menu is open", () => {
+    const onClose = vi.fn();
+    render(
+      <RecordDialog open title="Edit dashboard" onClose={onClose}>
+        <div className="g-tree-menu" role="menu">
+          <button type="button">Add child</button>
+        </div>
+      </RecordDialog>,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

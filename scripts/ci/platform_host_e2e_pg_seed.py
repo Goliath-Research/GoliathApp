@@ -255,6 +255,8 @@ def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
         "meta.object.write",
         "platform.model.author",
         "platform.security.admin",
+        "inv.read",
+        "core.organization.read",
     ):
         perm_id = _psql(
             f"""SELECT "ID" FROM "RBAC"."Permissions" WHERE "Name" = '{perm}' LIMIT 1""",
@@ -284,9 +286,33 @@ def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
     return role_id
 
 
+def _seed_semantic_catalog(env: dict[str, str]) -> None:
+    """Official semantic catalog seed (restore_drill_verify / database-population.md)."""
+    script = REPO / "workflow_engine" / "sql_pg" / "seed_semantic_catalog.py"
+    subprocess.run([sys.executable, str(script)], env=env, check=True)
+
+
+def _seed_action_catalog(env: dict[str, str]) -> None:
+    """Official catalog seed (same as restore_drill_verify / database-population.md)."""
+    script = REPO / "workflow_engine" / "sql_pg" / "seed_action_catalog.py"
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-q", str(REPO / "workflow_engine")],
+        check=True,
+    )
+    subprocess.run([sys.executable, str(script), "--use-db"], env=env, check=True)
+
+
 def main() -> int:
     env = _env()
     subprocess.run(["bash", str(APPLY_SH)], env=env, check=True)
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-q", str(REPO / "workflow_engine")],
+        check=True,
+    )
+    _seed_semantic_catalog(env)
+    _seed_action_catalog(env)
+    _psql("SELECT portal.sp_wf_step_tree_ensure_catalog()", env)
+    _psql("SELECT portal.sp_dashboard_tree_ensure_catalog()", env)
     escaped = PORTAL_TEST_PASSWORD.replace("'", "''")
     _psql(f"ALTER ROLE goliath_portal WITH LOGIN PASSWORD '{escaped}'", env)
     _psql("SELECT portal.sp_nav_ensure_meta_catalog()", env)

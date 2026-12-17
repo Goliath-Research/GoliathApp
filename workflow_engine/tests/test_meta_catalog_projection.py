@@ -164,12 +164,21 @@ def test_semantic_catalog_is_in_meta(editor_env: dict[str, str]) -> None:
     env = editor_env
     kinds = _psql("""SELECT kind FROM "Meta".catalog_kind WHERE kind LIKE 'semantic.%'""", env).splitlines()
     assert sorted(kinds) == sorted(
-        ["semantic.action_binding", "semantic.attribute", "semantic.entity", "semantic.nav_binding", "semantic.namespace", "semantic.request"]
+        [
+            "semantic.action_binding",
+            "semantic.attribute",
+            "semantic.entity",
+            "semantic.nav_binding",
+            "semantic.namespace",
+            "semantic.relation",
+            "semantic.request",
+        ]
     )
     for rel, kind in (
         ("portal.semantic_namespace", "semantic.namespace"),
         ("portal.semantic_entity", "semantic.entity"),
         ("portal.semantic_attribute", "semantic.attribute"),
+        ("portal.semantic_relation", "semantic.relation"),
         ("portal.semantic_request", "semantic.request"),
         ("portal.semantic_action_binding", "semantic.action_binding"),
     ):

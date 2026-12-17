@@ -12,6 +12,8 @@ SELECT "Meta".sp_catalog_register_kind('semantic.entity', 'platform/semantic/Ent
   'portal.semantic_entity', ARRAY['id'], ARRAY['namespace', 'code'], p_refresh_views => false);
 SELECT "Meta".sp_catalog_register_kind('semantic.attribute', 'platform/semantic/Attribute', 'platform/Entity',
   'portal.semantic_attribute', ARRAY['id'], ARRAY['code'], p_refresh_views => false);
+SELECT "Meta".sp_catalog_register_kind('semantic.relation', 'platform/semantic/Relation', 'platform/Entity',
+  'portal.semantic_relation', ARRAY['id'], ARRAY['namespace', 'code'], p_refresh_views => false);
 SELECT "Meta".sp_catalog_register_kind('semantic.request', 'platform/semantic/Request', 'platform/Entity',
   'portal.semantic_request', ARRAY['id'], ARRAY['request_code', 'version'], p_refresh_views => false);
 SELECT "Meta".sp_catalog_register_kind('semantic.action_binding', 'platform/semantic/ActionBinding', 'platform/Entity',
@@ -21,7 +23,7 @@ SELECT "Meta".sp_catalog_register_kind('semantic.nav_binding', 'platform/semanti
 SELECT "Meta".sp_catalog_refresh_views();
 
 SELECT m.* FROM unnest(ARRAY[
-  'semantic.namespace', 'semantic.entity', 'semantic.attribute',
+  'semantic.namespace', 'semantic.entity', 'semantic.attribute', 'semantic.relation',
   'semantic.request', 'semantic.action_binding', 'semantic.nav_binding'
 ]) WITH ORDINALITY k(kind, ord)
 CROSS JOIN LATERAL "Meta".sp_catalog_migrate(k.kind) m
