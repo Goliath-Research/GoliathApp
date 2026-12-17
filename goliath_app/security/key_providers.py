@@ -13,7 +13,7 @@ import json
 import os
 from pathlib import Path
 import secrets
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
 from urllib import request as urllib_request
 
 
@@ -31,12 +31,15 @@ class WrappedKeyResult:
     kek_version: str
 
 
-def is_production_env() -> bool:
+def is_production_env(env: Optional[Mapping[str, str]] = None) -> bool:
+    """Return True when production key/secret provider policy must be enforced."""
+    source = env if env is not None else os.environ
     for var in ("GOLIATH_ENV", "NODE_ENV", "APP_ENV"):
-        val = os.environ.get(var, "").strip().lower()
+        val = str(source.get(var, "") or "").strip().lower()
         if val in ("prod", "production"):
             return True
-    return False
+    real_data = str(source.get("GOLIATH_REAL_DATA_TARGET", "") or "").strip().lower()
+    return real_data in ("1", "true", "yes")
 
 
 _is_production_env = is_production_env
@@ -85,8 +88,13 @@ class LocalKeyProvider(KeyProvider):
 
     provider_kind = "local"
 
-    def __init__(self, key_file_path: str | Path) -> None:
-        if is_production_env():
+    def __init__(
+        self,
+        key_file_path: str | Path,
+        *,
+        env: Optional[Mapping[str, str]] = None,
+    ) -> None:
+        if is_production_env(env):
             raise KeyProviderSecurityError(
                 "LocalKeyProvider is prohibited in production environments; configure a production KeyProvider"
             )

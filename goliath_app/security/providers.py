@@ -109,8 +109,13 @@ class LocalSecretProvider(SecretProvider):
 
     provider_kind = "local"
 
-    def __init__(self, store_path: str | Path) -> None:
-        if is_production_env():
+    def __init__(
+        self,
+        store_path: str | Path,
+        *,
+        env: Optional[Mapping[str, str]] = None,
+    ) -> None:
+        if is_production_env(env):
             raise SecretProviderError(
                 "LocalSecretProvider is prohibited in production environments; configure OpenBao"
             )
@@ -244,9 +249,13 @@ def secret_provider_kinds() -> dict[str, ProviderRegistration]:
     return dict(_SECRET_PROVIDERS)
 
 
-def enforce_provider_policy(registration: ProviderRegistration) -> None:
+def enforce_provider_policy(
+    registration: ProviderRegistration,
+    *,
+    env: Optional[Mapping[str, str]] = None,
+) -> None:
     """G8: production refuses providers that are not production-approved (always ``local``)."""
-    if is_production_env() and not registration.production_allowed:
+    if is_production_env(env) and not registration.production_allowed:
         raise KeyProviderSecurityError(
             f"provider {registration.kind!r} is not allowed in production; configure OpenBao "
             "(GOLIATH_KEY_PROVIDER=openbao) or another production-approved provider"
@@ -261,7 +270,7 @@ def _resolve(table: dict[str, ProviderRegistration], env_name: str, env: Mapping
         raise KeyProviderSecurityError(
             f"unknown provider kind {chosen!r} in {env_name}; registered: {', '.join(sorted(table))}"
         )
-    enforce_provider_policy(reg)
+    enforce_provider_policy(reg, env=env)
     return reg.builder(env)
 
 
@@ -287,11 +296,11 @@ def _required(env: Mapping[str, str], name: str) -> str:
 def _local_key_factory(env: Mapping[str, str]) -> KeyProvider:
     from .key_providers import LocalKeyProvider
 
-    return LocalKeyProvider(_required(env, "GOLIATH_LOCAL_KEK_FILE"))
+    return LocalKeyProvider(_required(env, "GOLIATH_LOCAL_KEK_FILE"), env=env)
 
 
 def _local_secret_factory(env: Mapping[str, str]) -> SecretProvider:
-    return LocalSecretProvider(_required(env, "GOLIATH_LOCAL_SECRET_FILE"))
+    return LocalSecretProvider(_required(env, "GOLIATH_LOCAL_SECRET_FILE"), env=env)
 
 
 def _openbao_key_factory(env: Mapping[str, str]) -> KeyProvider:

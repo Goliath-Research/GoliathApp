@@ -12,8 +12,21 @@ from .envelope import (
     encrypt_restricted_fields,
     is_encrypted_envelope,
 )
-from .key_providers import KeyProvider
+from .key_providers import KeyProvider, KeyProviderSecurityError, is_production_env
 from .providers import key_provider_from_env
+
+
+def _assert_key_provider_allowed(
+    provider: KeyProvider,
+    env: Optional[Mapping[str, str]] = None,
+) -> None:
+    """Fail closed if a local dev KeyProvider is supplied when running in production mode."""
+    kind = str(getattr(provider, "provider_kind", "") or "").strip().lower()
+    if is_production_env(env) and kind == "local":
+        raise KeyProviderSecurityError(
+            "LocalKeyProvider is prohibited in production environments; configure OpenBao "
+            "(GOLIATH_KEY_PROVIDER=openbao) or another production-approved KeyProvider"
+        )
 
 
 def _query_rows(conn: Any, sql: str, params: Sequence[Any]) -> list[tuple[Any, ...]]:
@@ -91,6 +104,7 @@ def meta_obj_insert_encrypted(
 
     if restricted_fields and _has_plaintext_restricted(payload, restricted_fields):
         provider = key_provider if key_provider is not None else key_provider_from_env(env)
+        _assert_key_provider_allowed(provider, env)
         data_key_id = f"dk-{uuid.uuid4()}"
         dek = os.urandom(32)
         wrapped = provider.wrap_key(dek, aad=data_key_id.encode("utf-8"))
@@ -149,6 +163,7 @@ def meta_obj_update_encrypted(
 
     if class_name and restricted_fields and _has_plaintext_restricted(payload, restricted_fields):
         provider = key_provider if key_provider is not None else key_provider_from_env(env)
+        _assert_key_provider_allowed(provider, env)
         data_key_id = f"dk-{uuid.uuid4()}"
         dek = os.urandom(32)
         wrapped = provider.wrap_key(dek, aad=data_key_id.encode("utf-8"))
@@ -246,6 +261,7 @@ def meta_obj_get_decrypted(
                 provider = key_provider_for_kind(str(rec_kind))
             else:
                 provider = key_provider_from_env(env, kind=str(rec_kind))
+            _assert_key_provider_allowed(provider, env)
             key = provider.unwrap_key(
                 str(rec_wrapped),
                 kek_version=str(rec_ver),
