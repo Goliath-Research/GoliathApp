@@ -4,8 +4,24 @@
   --g-fg-muted: #57534e;
   --g-bg: #fafaf9;
   --g-bg-elevated: #ffffff;
+  --g-surface-subtle: #f5f5f4;
   --g-border: #d6d3d1;
+  --g-border-strong: #a8a29e;
   --g-accent: #0f766e;
+  --g-accent-hover: #115e59;
+  --g-accent-active: #134e4a;
+  --g-accent-fg: #ffffff;
+  --g-accent-soft: #e6f4f1;
+  --g-accent-soft-strong: #cceae4;
+  --g-accent-ink: #0f5f59;
+  --g-hover: var(--g-accent-soft);
+  --g-selected: var(--g-accent-soft-strong);
+  --g-danger: #b91c1c;
+  --g-danger-hover: #991b1b;
+  --g-danger-fg: #ffffff;
+  --g-danger-soft: #fef2f2;
+  --g-ring: color-mix(in srgb, var(--g-accent) 40%, transparent);
+  --g-shadow-sm: 0 1px 2px rgb(28 25 23 / 0.06);
   --g-badge-gap: 0.5rem;
   --g-font: system-ui, sans-serif;
   /* Workflow designer nodes keep a light fill and dark captions in every
@@ -26,8 +42,23 @@
     --g-fg-muted: #a8a29e;
     --g-bg: #0c0a09;
     --g-bg-elevated: #1c1917;
+    --g-surface-subtle: #171412;
     --g-border: #44403c;
+    --g-border-strong: #57534e;
     --g-accent: #2dd4bf;
+    --g-accent-hover: #5eead4;
+    --g-accent-active: #14b8a6;
+    --g-accent-fg: #042f2e;
+    --g-accent-soft: #112a29;
+    --g-accent-soft-strong: #153b39;
+    --g-accent-ink: #5eead4;
+    --g-hover: var(--g-accent-soft);
+    --g-selected: var(--g-accent-soft-strong);
+    --g-danger: #f87171;
+    --g-danger-hover: #fca5a5;
+    --g-danger-fg: #450a0a;
+    --g-danger-soft: #2a1414;
+    --g-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
   }
 }
 
