@@ -4,7 +4,8 @@
 # pg_dump refuses to dump a server newer than itself.
 set -euo pipefail
 
-major="${1:?usage: install_postgresql_client.sh <major-version>}"
+raw_ver="${1:?usage: install_postgresql_client.sh <version>}"
+major="${raw_ver%%.*}"
 
 sudo apt-get update
 sudo apt-get install -y postgresql-common
