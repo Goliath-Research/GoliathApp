@@ -105,3 +105,89 @@ def test_configure_rejects_unknown_password_authentication(tmp_path: Path) -> No
     with pytest.raises(AssertionError, match="must be password or scram-sha-256"):
         _run_configure(tmp_path, GOLIATH_PG_ISSUER_HOST="db.internal.example",
                        GOLIATH_PG_PASSWORD_AUTHENTICATION="md5")
+
+
+# --- snapshot.sh against fake `bao` and `aws` CLIs (no server needed) -------------------
+
+_FAKE_BAO_SNAP = r"""#!/usr/bin/env bash
+if [ "$1 $2 $3 $4" = "operator raft snapshot save" ]; then
+  printf 'fake-raft-snapshot' > "$5"
+  exit 0
+fi
+exit 1
+"""
+
+_FAKE_AWS = r"""#!/usr/bin/env bash
+echo "$*" >> "$FAKE_AWS_LOG"
+exit 0
+"""
+
+
+def _run_snapshot(tmp_path: Path, **env_over: str) -> tuple[int, str, Path, list[str]]:
+    import os
+    import subprocess
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    fake_bao = bindir / "bao"
+    fake_bao.write_text(_FAKE_BAO_SNAP, encoding="utf-8")
+    fake_bao.chmod(0o755)
+    fake_aws = bindir / "aws"
+    fake_aws.write_text(_FAKE_AWS, encoding="utf-8")
+    fake_aws.chmod(0o755)
+
+    token = tmp_path / "backup.token"
+    token.write_text("not-a-real-token", encoding="utf-8")
+    snap_dir = tmp_path / "snaps"
+    aws_log = tmp_path / "aws.log"
+    aws_log.write_text("", encoding="utf-8")
+
+    env = {
+        "PATH": f"{bindir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "BAO_ADDR": "https://goliath-openbao-1.internal:8200",
+        "BAO_CACERT": str(tmp_path / "ca.crt"),
+        "BAO_TOKEN_FILE": str(token),
+        "SNAPSHOT_DIR": str(snap_dir),
+        "FAKE_AWS_LOG": str(aws_log),
+        **env_over,
+    }
+    proc = subprocess.run(["bash", str(DEPLOY / "snapshot.sh")], env=env, capture_output=True, text=True)
+    return proc.returncode, proc.stderr, snap_dir, aws_log.read_text(encoding="utf-8").splitlines()
+
+
+def test_snapshot_local_only_creates_snap_and_sha256(tmp_path: Path) -> None:
+    rc, stderr, snap_dir, aws_calls = _run_snapshot(tmp_path)
+    assert rc == 0, stderr
+    assert list(snap_dir.glob("raft-*.snap"))
+    assert list(snap_dir.glob("raft-*.snap.sha256"))
+    assert aws_calls == []
+
+
+def test_snapshot_ships_offhost_raft_and_audit_via_https_s3(tmp_path: Path) -> None:
+    audit_log = tmp_path / "audit.log"
+    audit_log.write_text('{"type":"request"}\n', encoding="utf-8")
+    rc, stderr, snap_dir, aws_calls = _run_snapshot(
+        tmp_path,
+        OFFHOST_S3_URI="s3://goliath-openbao-backups/goliath-openbao-1/",
+        OFFHOST_AUDIT_S3_URI="s3://goliath-openbao-backups/goliath-openbao-1/audit/",
+        OFFHOST_S3_ENDPOINT="https://s3.us-east-1.myqnapcloud.io",
+        AUDIT_LOG_PATH=str(audit_log),
+    )
+    assert rc == 0, stderr
+    assert list(snap_dir.glob("audit-*.log.gz"))
+    assert list(snap_dir.glob("audit-*.log.gz.sha256"))
+    assert len(aws_calls) == 4
+    assert all(c.startswith("--endpoint-url https://s3.us-east-1.myqnapcloud.io s3 cp ") for c in aws_calls)
+    assert any("s3://goliath-openbao-backups/goliath-openbao-1/raft-" in c for c in aws_calls)
+    assert any("s3://goliath-openbao-backups/goliath-openbao-1/audit/audit-" in c for c in aws_calls)
+
+
+def test_snapshot_refuses_insecure_http_offhost_endpoint(tmp_path: Path) -> None:
+    rc, stderr, _snap_dir, aws_calls = _run_snapshot(
+        tmp_path,
+        OFFHOST_S3_URI="s3://goliath-openbao-backups/goliath-openbao-1",
+        OFFHOST_S3_ENDPOINT="http://insecure.example:9000",
+    )
+    assert rc == 2
+    assert "https://" in stderr
+    assert aws_calls == []
