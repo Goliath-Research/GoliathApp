@@ -15,11 +15,11 @@ permissions:
 
 jobs:
   restore-drill:
-    name: Rebuild & Restore Integrity Drill (PostgreSQL 18)
-    runs-on: ubuntu-latest
+    name: Rebuild & Restore Integrity Drill (PostgreSQL 19)
+    runs-on: ubuntu-26.04
     services:
       postgres:
-        image: postgres:18
+        image: postgres:19
         env:
           POSTGRES_PASSWORD: goliath_ci
           POSTGRES_DB: goliathapp_restore_drill
@@ -38,7 +38,7 @@ jobs:
           python-version: "3.14"
 
       - name: Install PostgreSQL client
-        run: bash scripts/ci/install_postgresql_client.sh "18"
+        run: bash scripts/ci/install_postgresql_client.sh "19"
 
       - name: Enable TLS on disposable PostgreSQL
         run: bash scripts/ci/enable_postgres_tls.sh "${{ job.services.postgres.id }}"

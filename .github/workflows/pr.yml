@@ -2,9 +2,8 @@ name: PR
 
 # Runs on every pull_request sync against main.
 #
-# PostgreSQL matrix: 18 matches production (Neon) and is required. 19 is a
-# non-blocking forward-compatibility signal (continue-on-error); promote it to
-# required by flipping `experimental` to false once it has been green for a while.
+# PostgreSQL matrix: 19 is the required primary target. 18.7 is kept only as a
+# non-blocking fallback when a managed provider (e.g., an existing Neon PG 18 project) cannot yet run PG 19.
 on:
   pull_request:
     branches:
@@ -20,16 +19,16 @@ on:
 
 jobs:
   pr:
-    name: ${{ matrix.postgres == '18' && 'pr' || format('pr (PostgreSQL {0}, non-blocking)', matrix.postgres) }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.postgres == '19' && 'pr' || format('pr (PostgreSQL {0}, secondary)', matrix.postgres) }}
+    runs-on: ubuntu-26.04
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - postgres: "18"
-            experimental: false
           - postgres: "19"
+            experimental: false
+          - postgres: "18.7"
             experimental: true
     services:
       postgres:
@@ -232,7 +231,7 @@ jobs:
           GOLIATH_REQUIRE_OPENBAO_TESTS: "1"
 
   product-manifest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
 
@@ -246,7 +245,7 @@ jobs:
           check-jsonschema --schemafile .goliath/product.schema.json .goliath/product.json
 
   docs:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v6
 
@@ -267,16 +266,16 @@ jobs:
         run: python3 scripts/validate_mermaid_docs.py
 
   frontend:
-    name: ${{ matrix.postgres == '18' && 'frontend' || format('frontend (PostgreSQL {0}, non-blocking)', matrix.postgres) }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.postgres == '19' && 'frontend' || format('frontend (PostgreSQL {0}, secondary)', matrix.postgres) }}
+    runs-on: ubuntu-26.04
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - postgres: "18"
-            experimental: false
           - postgres: "19"
+            experimental: false
+          - postgres: "18.7"
             experimental: true
     services:
       postgres:

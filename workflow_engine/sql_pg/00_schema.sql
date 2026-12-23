@@ -1,6 +1,6 @@
 /*
   GoliathApp wf schema - PostgreSQL (core definition + runtime tables).
-  Deploy first. Requires PostgreSQL 15+ (17+ recommended; PG 18+ on Azure).
+  Targets PostgreSQL 19 (fallback minimum: PostgreSQL 18.7 when a managed host does not yet offer PG 19).
   Uses pg_catalog sha256(bytea) — no pgcrypto extension required on Azure Flexible Server.
 */
 
