@@ -22,7 +22,7 @@ RETURNS text
 LANGUAGE sql
 IMMUTABLE
 AS $$
-  SELECT md5(doc::text);
+  SELECT encode(sha256(convert_to(doc::text, 'UTF8')), 'hex');
 $$;
 
 DO $drop$
@@ -934,7 +934,7 @@ BEGIN
   v_doc := jsonb_set(COALESCE(v_doc, '{}'::jsonb), '{cfgStudyGroups}', v_groups, true);
   UPDATE cfg.study
   SET document_json = v_doc,
-      content_hash = md5(v_doc::text),
+      content_hash = cfg._content_hash(v_doc),
       updated_at_utc = (now())
   WHERE id = p_study_row_id;
 

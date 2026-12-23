@@ -242,3 +242,31 @@ REVOKE EXECUTE ON FUNCTION portal.fn_scope_organization_id(integer)
   FROM PUBLIC, goliath_portal, goliath_gateway;
 REVOKE EXECUTE ON FUNCTION portal.fn_meta_class_assert_editable(integer, integer, integer, text)
   FROM PUBLIC, goliath_portal, goliath_gateway;
+
+-- Defense-in-depth PostgreSQL Row-Level Security (RLS) on sensitive platform tables.
+-- Non-owner roles (goliath_portal, goliath_gateway, goliath_inv) see zero rows on direct
+-- table queries even if a SELECT grant is accidentally added; SECURITY DEFINER owner
+-- stored procedures remain unaffected.
+DO $$
+DECLARE
+  v_tbl text;
+  v_targets text[] := ARRAY[
+    '"Meta"."Objs"',
+    '"Meta"."ObjValues"',
+    'portal.data_key',
+    'portal.access_audit',
+    'cfg.credential',
+    'portal.restricted_blind_index'
+  ];
+BEGIN
+  FOREACH v_tbl IN ARRAY v_targets LOOP
+    IF to_regclass(v_tbl) IS NOT NULL THEN
+      EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', v_tbl);
+      EXECUTE format('DROP POLICY IF EXISTS p_goliath_deny_direct_non_owner ON %s', v_tbl);
+      EXECUTE format(
+        'CREATE POLICY p_goliath_deny_direct_non_owner ON %s FOR ALL USING (false) WITH CHECK (false)',
+        v_tbl
+      );
+    END IF;
+  END LOOP;
+END $$;

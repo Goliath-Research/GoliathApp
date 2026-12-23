@@ -17,8 +17,9 @@ listener "tcp" {
   cluster_address          = "127.0.0.1:8201"
   tls_cert_file            = "/etc/openbao/tls/server.crt"
   tls_key_file             = "/etc/openbao/tls/server.key"
-  tls_min_version          = "tls12"
-  tls_disable_client_certs = true
+  tls_min_version          = "tls13"
+  tls_client_ca_file       = "/etc/openbao/tls/client-ca.crt"
+  tls_require_and_verify_client_cert = true
   # Only /v1/sys/health is unauthenticated; telemetry and pprof stay off.
 }
 

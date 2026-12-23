@@ -21,6 +21,8 @@ export type OpenBaoKeyProviderConfig = {
   /** Or a file holding a scoped token. */
   tokenFile?: string;
   caCertFile?: string;
+  clientCertFile?: string;
+  clientKeyFile?: string;
   fetchImpl?: typeof fetch;
 };
 
@@ -50,6 +52,8 @@ export class OpenBaoTransitKeyProvider implements KeyProvider {
   private readonly mount: string;
   private readonly key: string;
   private readonly ca: string | undefined;
+  private readonly clientCert: string | undefined;
+  private readonly clientKey: string | undefined;
 
   constructor(private readonly config: OpenBaoKeyProviderConfig) {
     const addr = config.addr.trim();
@@ -59,9 +63,16 @@ export class OpenBaoTransitKeyProvider implements KeyProvider {
     if (!config.tokenFile && !((config.roleId || config.roleIdFile) && config.secretIdFile)) {
       throw new KeyProviderSecurityError("OpenBao needs AppRole (roleId/roleIdFile + secretIdFile) or a tokenFile");
     }
+    if (Boolean(config.clientCertFile) !== Boolean(config.clientKeyFile)) {
+      throw new KeyProviderSecurityError(
+        "mTLS requires both GOLIATH_OPENBAO_CLIENT_CERT and GOLIATH_OPENBAO_CLIENT_KEY",
+      );
+    }
     this.mount = (config.transitMount ?? "transit").replace(/^\/+|\/+$/g, "");
     this.key = config.transitKey ?? "goliath-kek";
     this.ca = config.caCertFile ? fs.readFileSync(config.caCertFile, "utf8") : undefined;
+    this.clientCert = config.clientCertFile ? fs.readFileSync(config.clientCertFile, "utf8") : undefined;
+    this.clientKey = config.clientKeyFile ? fs.readFileSync(config.clientKeyFile, "utf8") : undefined;
   }
 
   private async raw(method: string, path: string, body: unknown, token: string | null) {
@@ -78,7 +89,18 @@ export class OpenBaoTransitKeyProvider implements KeyProvider {
       text = await res.text();
     } else {
       ({ status, text } = await new Promise<{ status: number; text: string }>((resolve, reject) => {
-        const req = https.request(url, { method, headers, ca: this.ca, timeout: 10_000 }, (res) => {
+        const req = https.request(
+          url,
+          {
+            method,
+            headers,
+            ca: this.ca,
+            cert: this.clientCert,
+            key: this.clientKey,
+            rejectUnauthorized: true,
+            timeout: 10_000,
+          },
+          (res) => {
           let data = "";
           res.setEncoding("utf8");
           res.on("data", (chunk: string) => (data += chunk));
@@ -208,5 +230,7 @@ export function openBaoKeyProviderFromEnv(env: NodeJS.ProcessEnv = process.env):
     secretIdFile: get("GOLIATH_OPENBAO_SECRET_ID_FILE"),
     tokenFile: get("GOLIATH_OPENBAO_TOKEN_FILE"),
     caCertFile: get("GOLIATH_OPENBAO_CACERT"),
+    clientCertFile: get("GOLIATH_OPENBAO_CLIENT_CERT"),
+    clientKeyFile: get("GOLIATH_OPENBAO_CLIENT_KEY"),
   });
 }

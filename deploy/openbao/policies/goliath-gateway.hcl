@@ -14,14 +14,11 @@ path "goliath-kv/data/goliath/apps/+/storage/*" {
   capabilities = ["read"]
 }
 
-# Shared long-term store (myQNAPcloud One): account keys plus the reference and PHI
-# bucket entries, referenced as kv:goliath/shared/storage/myqnapcloud-one[/reference|/phi].
+# Shared long-term store (myQNAPcloud One): scoped bucket subpaths only
+# (reference and PHI buckets, referenced as kv:goliath/shared/storage/myqnapcloud-one/<bucket>).
+# Parent account path is intentionally excluded to enforce least privilege.
 # Workers never hold these keys; every hand-out goes through POST /v1/workers/storage/credentials,
 # which writes the credential_issue row to portal.storage_access_audit first.
-path "goliath-kv/data/goliath/shared/storage/myqnapcloud-one" {
-  capabilities = ["read"]
-}
-
 path "goliath-kv/data/goliath/shared/storage/myqnapcloud-one/*" {
   capabilities = ["read"]
 }

@@ -4,6 +4,8 @@ Configuration (environment; secrets are read from files, never from variables):
 
 ``GOLIATH_OPENBAO_ADDR``             https://bao.example:8200 (https required)
 ``GOLIATH_OPENBAO_CACERT``           CA bundle that signed the OpenBao listener certificate
+``GOLIATH_OPENBAO_CLIENT_CERT``      optional mTLS client certificate (must pair with CLIENT_KEY)
+``GOLIATH_OPENBAO_CLIENT_KEY``       optional mTLS client private key (must pair with CLIENT_CERT)
 ``GOLIATH_OPENBAO_NAMESPACE``        optional namespace
 ``GOLIATH_OPENBAO_AUTH``             ``approle`` (default) or ``token``
 ``GOLIATH_OPENBAO_ROLE_ID``          AppRole role id (not secret on its own)
@@ -75,6 +77,8 @@ def _is_loopback(host: str) -> bool:
 class OpenBaoConfig:
     addr: str
     ca_cert: Optional[str] = None
+    client_cert: Optional[str] = None
+    client_key: Optional[str] = None
     namespace: Optional[str] = None
     auth_method: str = "approle"
     role_id: Optional[str] = None
@@ -108,6 +112,10 @@ class OpenBaoConfig:
             )
         if self.auth_method == "token" and not self.token_file:
             raise KeyProviderSecurityError("token auth needs GOLIATH_OPENBAO_TOKEN_FILE")
+        if bool(self.client_cert) != bool(self.client_key):
+            raise KeyProviderSecurityError(
+                "mTLS requires both GOLIATH_OPENBAO_CLIENT_CERT and GOLIATH_OPENBAO_CLIENT_KEY"
+            )
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "OpenBaoConfig":
@@ -120,6 +128,8 @@ class OpenBaoConfig:
         return cls(
             addr=addr.rstrip("/"),
             ca_cert=get("GOLIATH_OPENBAO_CACERT") or None,
+            client_cert=get("GOLIATH_OPENBAO_CLIENT_CERT") or None,
+            client_key=get("GOLIATH_OPENBAO_CLIENT_KEY") or None,
             namespace=get("GOLIATH_OPENBAO_NAMESPACE") or None,
             auth_method=get("GOLIATH_OPENBAO_AUTH", "approle").lower(),
             role_id=get("GOLIATH_OPENBAO_ROLE_ID") or None,
@@ -150,6 +160,11 @@ class OpenBaoClient:
         self._ssl_context = ssl.create_default_context(cafile=config.ca_cert) if config.ca_cert else (
             ssl.create_default_context()
         )
+        if config.client_cert and config.client_key:
+            self._ssl_context.load_cert_chain(
+                certfile=config.client_cert,
+                keyfile=config.client_key,
+            )
 
     def _urllib_transport(
         self, method: str, url: str, body: Optional[bytes], headers: dict[str, str]

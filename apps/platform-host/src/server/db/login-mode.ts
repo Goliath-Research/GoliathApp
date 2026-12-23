@@ -20,6 +20,8 @@ export type OpenBaoDbAuth = "approle" | "token";
 export type OpenBaoDbConfig = {
   addr: string;
   caCertFile?: string;
+  clientCertFile?: string;
+  clientKeyFile?: string;
   namespace?: string;
   auth: OpenBaoDbAuth;
   roleId?: string;
@@ -100,9 +102,18 @@ export function openBaoDbConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Op
   ] as const) {
     if (!MOUNT_RE.test(value)) throw new DatabaseLoginPolicyError(`${name} is not a valid mount name`);
   }
+  const clientCertFile = get("GOLIATH_OPENBAO_CLIENT_CERT");
+  const clientKeyFile = get("GOLIATH_OPENBAO_CLIENT_KEY");
+  if (Boolean(clientCertFile) !== Boolean(clientKeyFile)) {
+    throw new DatabaseLoginPolicyError(
+      "mTLS requires both GOLIATH_OPENBAO_CLIENT_CERT and GOLIATH_OPENBAO_CLIENT_KEY",
+    );
+  }
   return {
     addr,
     caCertFile: get("GOLIATH_OPENBAO_CACERT"),
+    clientCertFile,
+    clientKeyFile,
     namespace: get("GOLIATH_OPENBAO_NAMESPACE"),
     auth,
     roleId,

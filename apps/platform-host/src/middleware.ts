@@ -3,9 +3,42 @@ import type { NextRequest } from "next/server";
 import { PRODUCT_ID_HEADER } from "@/server/product/request-product";
 import { resolveProductIdFromHost } from "@/server/product/resolve";
 import { buildSecurityHeaders, createCspNonce } from "@/server/http/security-headers";
+import {
+  checkBodySizeLimit,
+  checkCsrfOrigin,
+  DEFAULT_PORTAL_AUTH_RATE_LIMIT_BURST,
+  DEFAULT_PORTAL_MAX_BODY_BYTES,
+  DEFAULT_PORTAL_RATE_LIMIT_BURST,
+  DEFAULT_PORTAL_RATE_LIMIT_RPS,
+  extractPortalClientIp,
+  SlidingTokenBucket,
+} from "@/server/http/request-guards";
 
 const SESSION_COOKIE_NAME =
   process.env.GOLIATH_PLATFORM_SESSION_COOKIE?.trim() || "goliath_platform_session";
+
+function parsePositiveNumber(raw: string | undefined, fallback: number): number {
+  if (!raw?.trim()) return fallback;
+  const parsed = Number(raw.trim());
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+const PORTAL_MAX_BODY_BYTES = parsePositiveNumber(
+  process.env.GOLIATH_PORTAL_MAX_BODY_BYTES,
+  DEFAULT_PORTAL_MAX_BODY_BYTES,
+);
+const PORTAL_RATE_RPS = parsePositiveNumber(
+  process.env.GOLIATH_PORTAL_RATE_LIMIT_RPS,
+  DEFAULT_PORTAL_RATE_LIMIT_RPS,
+);
+const generalLimiter = new SlidingTokenBucket(
+  PORTAL_RATE_RPS,
+  parsePositiveNumber(process.env.GOLIATH_PORTAL_RATE_LIMIT_BURST, DEFAULT_PORTAL_RATE_LIMIT_BURST),
+);
+const authLimiter = new SlidingTokenBucket(
+  Math.min(PORTAL_RATE_RPS, 10),
+  parsePositiveNumber(process.env.GOLIATH_PORTAL_AUTH_RATE_LIMIT_BURST, DEFAULT_PORTAL_AUTH_RATE_LIMIT_BURST),
+);
 
 function sessionMaxAgeSeconds(): number {
   const maxAge = Number(process.env.GOLIATH_PLATFORM_SESSION_MAX_AGE_SECONDS ?? "1800");
@@ -25,9 +58,44 @@ function applySecurityHeaders(response: NextResponse, pathname: string, nonce: s
  * DB idle extension still happens in requirePortalSession via sp_session_touch.
  */
 export function middleware(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+  const getHeader = (name: string) => request.headers.get(name);
+  const nonce = createCspNonce();
+
+  const clientIp = extractPortalClientIp(getHeader);
+  const isAuthPath = pathname === "/login" || pathname.startsWith("/api/auth/");
+  const rateCheck = (isAuthPath ? authLimiter : generalLimiter).allow(
+    `${isAuthPath ? "auth" : "gen"}:${clientIp}`,
+  );
+  if (!rateCheck.allowed) {
+    const res = NextResponse.json(
+      { error: "rate limit exceeded", retryAfterSeconds: rateCheck.retryAfterSeconds },
+      { status: 429 },
+    );
+    res.headers.set("Retry-After", String(rateCheck.retryAfterSeconds));
+    return applySecurityHeaders(res, pathname, nonce);
+  }
+
+  const sizeCheck = checkBodySizeLimit(request.method, getHeader, PORTAL_MAX_BODY_BYTES);
+  if (!sizeCheck.allowed) {
+    return applySecurityHeaders(
+      NextResponse.json({ error: sizeCheck.error }, { status: sizeCheck.status }),
+      pathname,
+      nonce,
+    );
+  }
+
+  const csrfCheck = checkCsrfOrigin(request.method, pathname, getHeader);
+  if (!csrfCheck.allowed) {
+    return applySecurityHeaders(
+      NextResponse.json({ error: csrfCheck.error }, { status: csrfCheck.status }),
+      pathname,
+      nonce,
+    );
+  }
+
   const host = request.headers.get("host")?.split(":")[0] ?? "";
   const productId = resolveProductIdFromHost(host);
-  const nonce = createCspNonce();
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set(PRODUCT_ID_HEADER, productId);
   requestHeaders.set("x-nonce", nonce);
@@ -36,7 +104,7 @@ export function middleware(request: NextRequest) {
   if (!token) {
     return applySecurityHeaders(
       NextResponse.next({ request: { headers: requestHeaders } }),
-      request.nextUrl.pathname,
+      pathname,
       nonce,
     );
   }
@@ -50,7 +118,7 @@ export function middleware(request: NextRequest) {
     path: "/",
     maxAge: sessionMaxAgeSeconds(),
   });
-  return applySecurityHeaders(response, request.nextUrl.pathname, nonce);
+  return applySecurityHeaders(response, pathname, nonce);
 }
 
 export const config = {

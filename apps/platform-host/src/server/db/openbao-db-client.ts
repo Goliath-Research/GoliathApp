@@ -85,12 +85,18 @@ function readSecretFile(file: string, what: string): string {
 function nodeTransport(config: OpenBaoDbConfig): OpenBaoTransport {
   // Strict TLS: rejectUnauthorized is never relaxed; a configured CA replaces the system roots.
   const ca = config.caCertFile ? fs.readFileSync(config.caCertFile, "utf8") : undefined;
+  const cert = config.clientCertFile ? fs.readFileSync(config.clientCertFile, "utf8") : undefined;
+  const key = config.clientKeyFile ? fs.readFileSync(config.clientKeyFile, "utf8") : undefined;
   return ({ method, url, headers, body }) =>
     new Promise((resolve, reject) => {
       const isHttps = url.startsWith("https://");
       const opts: https.RequestOptions = { method, headers, timeout: config.timeoutMs };
       if (isHttps) {
         opts.ca = ca;
+        if (cert && key) {
+          opts.cert = cert;
+          opts.key = key;
+        }
         opts.rejectUnauthorized = true;
       }
       const req = (isHttps ? https : http).request(url, opts, (res) => {
