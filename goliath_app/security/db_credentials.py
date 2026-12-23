@@ -84,7 +84,7 @@ def database_logins_from_env(env: Optional[Mapping[str, str]] = None) -> Optiona
     env = env if env is not None else os.environ
     role = (env.get("GOLIATH_DB_CREDENTIAL_ROLE") or "").strip()
     if not role:
-        if is_production_env() and (env.get("GOLIATH_REQUIRE_ISSUED_DB_LOGIN") or "").strip() in ("1", "true"):
+        if is_production_env(env) and (env.get("GOLIATH_REQUIRE_ISSUED_DB_LOGIN") or "").strip() in ("1", "true"):
             raise DatabaseLoginPolicyError(
                 "GOLIATH_REQUIRE_ISSUED_DB_LOGIN is set but GOLIATH_DB_CREDENTIAL_ROLE is not"
             )
@@ -106,7 +106,7 @@ WHERE r.rolname = current_user
 def enforce_non_owner_login(conn: Any, env: Optional[Mapping[str, str]] = None) -> None:
     """Refuse superuser or schema-owner logins in production (G2)."""
     env = env if env is not None else os.environ
-    if not is_production_env():
+    if not is_production_env(env):
         return
     if (env.get("GOLIATH_ALLOW_OWNER_DB_LOGIN") or "").strip() in ("1", "true"):
         _LOG.warning("GOLIATH_ALLOW_OWNER_DB_LOGIN is set: owner database logins are allowed")

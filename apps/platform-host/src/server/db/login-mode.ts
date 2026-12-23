@@ -23,6 +23,7 @@ export type OpenBaoDbConfig = {
   namespace?: string;
   auth: OpenBaoDbAuth;
   roleId?: string;
+  roleIdFile?: string;
   secretIdFile?: string;
   approleMount: string;
   tokenFile?: string;
@@ -66,7 +67,7 @@ export function openBaoDbConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Op
     if (!truthy(env.GOLIATH_OPENBAO_ALLOW_INSECURE_HTTP)) {
       throw new DatabaseLoginPolicyError("GOLIATH_OPENBAO_ADDR must use https://");
     }
-    if (isProductionEnvironment()) {
+    if (isProductionEnvironment(env)) {
       throw new DatabaseLoginPolicyError("OpenBao over plain http is refused in production");
     }
     if (!isLoopbackHost(url.hostname)) {
@@ -80,11 +81,12 @@ export function openBaoDbConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Op
     throw new DatabaseLoginPolicyError("GOLIATH_OPENBAO_AUTH must be approle or token");
   }
   const roleId = get("GOLIATH_OPENBAO_ROLE_ID");
+  const roleIdFile = get("GOLIATH_OPENBAO_ROLE_ID_FILE");
   const secretIdFile = get("GOLIATH_OPENBAO_SECRET_ID_FILE");
   const tokenFile = get("GOLIATH_OPENBAO_TOKEN_FILE");
-  if (auth === "approle" && !(roleId && secretIdFile)) {
+  if (auth === "approle" && !((roleId || roleIdFile) && secretIdFile)) {
     throw new DatabaseLoginPolicyError(
-      "AppRole auth needs GOLIATH_OPENBAO_ROLE_ID and GOLIATH_OPENBAO_SECRET_ID_FILE",
+      "AppRole auth needs GOLIATH_OPENBAO_ROLE_ID and GOLIATH_OPENBAO_SECRET_ID_FILE (or GOLIATH_OPENBAO_ROLE_ID_FILE)",
     );
   }
   if (auth === "token" && !tokenFile) {
@@ -104,6 +106,7 @@ export function openBaoDbConfigFromEnv(env: NodeJS.ProcessEnv = process.env): Op
     namespace: get("GOLIATH_OPENBAO_NAMESPACE"),
     auth,
     roleId,
+    roleIdFile,
     secretIdFile,
     approleMount,
     tokenFile,

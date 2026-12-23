@@ -36,7 +36,7 @@ def is_production_env(env: Optional[Mapping[str, str]] = None) -> bool:
     source = env if env is not None else os.environ
     for var in ("GOLIATH_ENV", "NODE_ENV", "APP_ENV"):
         val = str(source.get(var, "") or "").strip().lower()
-        if val in ("prod", "production"):
+        if val in ("prod", "production") or val.endswith(("-prod", "_prod", "-production", "_production")):
             return True
     real_data = str(source.get("GOLIATH_REAL_DATA_TARGET", "") or "").strip().lower()
     return real_data in ("1", "true", "yes")

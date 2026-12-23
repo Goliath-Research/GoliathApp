@@ -41,6 +41,8 @@ def test_production_env_defaults_fail_closed_without_openbao(monkeypatch: pytest
         monkeypatch.delenv(var, raising=False)
 
     assert is_production_env({"GOLIATH_ENV": "production"}) is True
+    assert is_production_env({"GOLIATH_ENV": "goliath-prod"}) is True
+    assert is_production_env({"GOLIATH_ENV": "omics_production"}) is True
     assert is_production_env({"NODE_ENV": "production"}) is True
     assert is_production_env({"APP_ENV": "prod"}) is True
     assert is_production_env({"GOLIATH_REAL_DATA_TARGET": "1"}) is True
@@ -92,3 +94,51 @@ def test_local_key_and_secret_providers_are_refused_via_explicit_env(tmp_path: P
 
         with pytest.raises(KeyProviderSecurityError, match="prohibited in production"):
             _assert_key_provider_allowed(dev_provider, env=prod_env)
+
+
+def test_openbao_role_id_file_supported_and_device_adapters_fail_closed_in_prod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from goliath_app.device_adapter.ha_adapter import HomeAssistantAdapterConfig, HomeAssistantDeviceAdapter
+    from goliath_app.device_adapter.mqtt_adapter import MqttAdapterConfig, MqttDeviceAdapter
+    from goliath_app.device_adapter.secrets import SecretRef
+    from goliath_app.security.openbao import OpenBaoConfig
+
+    role_file = tmp_path / "role_id"
+    secret_file = tmp_path / "secret_id"
+    role_file.write_text("docker-role-id\n", encoding="utf-8")
+    secret_file.write_text("docker-secret-id\n", encoding="utf-8")
+
+    cfg = OpenBaoConfig.from_env(
+        {
+            "GOLIATH_ENV": "goliath-prod",
+            "GOLIATH_OPENBAO_ADDR": "https://bao.example:8200",
+            "GOLIATH_OPENBAO_AUTH": "approle",
+            "GOLIATH_OPENBAO_ROLE_ID_FILE": str(role_file),
+            "GOLIATH_OPENBAO_SECRET_ID_FILE": str(secret_file),
+        }
+    )
+    assert cfg.role_id is None
+    assert cfg.role_id_file == str(role_file)
+
+    monkeypatch.setenv("GOLIATH_ENV", "goliath-prod")
+    with pytest.raises(KeyProviderSecurityError, match="verify_tls=False"):
+        HomeAssistantDeviceAdapter(
+            HomeAssistantAdapterConfig(
+                adapter_id="ha1",
+                organization_key="org",
+                device_key="dev",
+                token_ref=SecretRef(env_name="HA_TOK"),
+                verify_tls=False,
+            )
+        )
+    with pytest.raises(KeyProviderSecurityError, match="tls_insecure=True"):
+        MqttDeviceAdapter(
+            MqttAdapterConfig(
+                adapter_id="mq1",
+                organization_key="org",
+                device_key="dev",
+                use_tls=True,
+                tls_insecure=True,
+            )
+        )

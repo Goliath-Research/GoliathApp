@@ -14,8 +14,9 @@ export type OpenBaoKeyProviderConfig = {
   transitMount?: string;
   transitKey?: string;
   namespace?: string;
-  /** AppRole: role id plus a file holding the secret id. */
+  /** AppRole: role id (or roleIdFile) plus a file holding the secret id. */
   roleId?: string;
+  roleIdFile?: string;
   secretIdFile?: string;
   /** Or a file holding a scoped token. */
   tokenFile?: string;
@@ -55,8 +56,8 @@ export class OpenBaoTransitKeyProvider implements KeyProvider {
     if (!addr.startsWith("https://")) {
       throw new KeyProviderSecurityError("OpenBao address must use https://");
     }
-    if (!config.tokenFile && !(config.roleId && config.secretIdFile)) {
-      throw new KeyProviderSecurityError("OpenBao needs AppRole (roleId + secretIdFile) or a tokenFile");
+    if (!config.tokenFile && !((config.roleId || config.roleIdFile) && config.secretIdFile)) {
+      throw new KeyProviderSecurityError("OpenBao needs AppRole (roleId/roleIdFile + secretIdFile) or a tokenFile");
     }
     this.mount = (config.transitMount ?? "transit").replace(/^\/+|\/+$/g, "");
     this.key = config.transitKey ?? "goliath-kek";
@@ -101,8 +102,9 @@ export class OpenBaoTransitKeyProvider implements KeyProvider {
       this.tokenExpiresAt = Number.POSITIVE_INFINITY;
       return this.token;
     }
+    const roleId = this.config.roleId ?? readSecretFile(String(this.config.roleIdFile), "OpenBao AppRole role id");
     const secretId = readSecretFile(String(this.config.secretIdFile), "OpenBao AppRole secret id");
-    const { status, doc } = await this.raw("POST", "auth/approle/login", { role_id: this.config.roleId, secret_id: secretId }, null);
+    const { status, doc } = await this.raw("POST", "auth/approle/login", { role_id: roleId, secret_id: secretId }, null);
     const token = doc?.auth?.client_token;
     if (status !== 200 || !token) {
       throw new KeyProviderSecurityError(`OpenBao AppRole login failed (HTTP ${status})`);
@@ -193,7 +195,7 @@ export function openBaoKeyProviderFromEnv(env: NodeJS.ProcessEnv = process.env):
   if (!addr) {
     throw new KeyProviderSecurityError("GOLIATH_OPENBAO_ADDR is required for the openbao provider");
   }
-  if (isProductionEnvironment() && !addr.startsWith("https://")) {
+  if (isProductionEnvironment(env) && !addr.startsWith("https://")) {
     throw new KeyProviderSecurityError("OpenBao address must use https:// in production");
   }
   return new OpenBaoTransitKeyProvider({
@@ -202,6 +204,7 @@ export function openBaoKeyProviderFromEnv(env: NodeJS.ProcessEnv = process.env):
     transitMount: get("GOLIATH_OPENBAO_TRANSIT_MOUNT"),
     transitKey: get("GOLIATH_OPENBAO_TRANSIT_KEY"),
     roleId: get("GOLIATH_OPENBAO_ROLE_ID"),
+    roleIdFile: get("GOLIATH_OPENBAO_ROLE_ID_FILE"),
     secretIdFile: get("GOLIATH_OPENBAO_SECRET_ID_FILE"),
     tokenFile: get("GOLIATH_OPENBAO_TOKEN_FILE"),
     caCertFile: get("GOLIATH_OPENBAO_CACERT"),

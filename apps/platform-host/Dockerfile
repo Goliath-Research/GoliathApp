@@ -28,6 +28,8 @@ COPY workflow_engine/domain /app/py/workflow_engine/domain
 COPY workflow_engine/contract /app/py/workflow_engine/contract
 COPY goliath_app /app/py/goliath_app
 ENV GOLIATH_COMPILER_ROOT=/app/py
+RUN chown -R node:node /app
+USER node
 EXPOSE 3400
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -qO- "http://127.0.0.1:3400/api/health" | grep -q '"status":"ok"' || exit 1

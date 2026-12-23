@@ -68,7 +68,10 @@ export function buildBaselineSecurityHeaders(isProduction: boolean): Array<{ key
 
 export function buildSecurityHeaders(options: SecurityHeadersOptions): Record<string, string> {
   const isProduction = options.isProduction ?? process.env.NODE_ENV === "production";
-  const enforceCsp = options.enforceCsp ?? process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE === "1";
+  const cspEnv = process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE;
+  // Enforce CSP by default in production; allow explicit "0" opt-out only if needed.
+  const enforceCsp =
+    options.enforceCsp ?? (cspEnv !== undefined ? cspEnv === "1" : isProduction);
   const nonce = options.nonce ?? createCspNonce();
 
   const result: Record<string, string> = {};

@@ -39,14 +39,22 @@ export interface KeyProvider {
   rewrapKey?(wrappedKeyB64: string, kekVersion: string, dataKeyId?: string, aad?: Buffer): Promise<WrappedKeyResult>;
 }
 
-export function isProductionEnvironment(): boolean {
+export function isProductionEnvironment(env: NodeJS.ProcessEnv = process.env): boolean {
   for (const key of ["GOLIATH_ENV", "NODE_ENV", "APP_ENV"]) {
-    const val = (process.env[key] ?? "").trim().toLowerCase();
-    if (val === "prod" || val === "production") {
+    const val = (env[key] ?? "").trim().toLowerCase();
+    if (
+      val === "prod" ||
+      val === "production" ||
+      val.endsWith("-prod") ||
+      val.endsWith("_prod") ||
+      val.endsWith("-production") ||
+      val.endsWith("_production")
+    ) {
       return true;
     }
   }
-  return false;
+  const realData = (env.GOLIATH_REAL_DATA_TARGET ?? "").trim().toLowerCase();
+  return realData === "1" || realData === "true" || realData === "yes";
 }
 
 type LocalKeyFileState = {

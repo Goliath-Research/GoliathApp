@@ -19,6 +19,7 @@ from pydantic import ConfigDict, Field
 from goliath_app.device_adapter.base import DeviceAdapterBase, DeviceAdapterConfig
 from goliath_app.device_adapter.contract import DeviceNormalizedEvent, SafetyDecision
 from goliath_app.device_adapter.secrets import SecretRef, read_secret_ref
+from goliath_app.security.key_providers import KeyProviderSecurityError, is_production_env
 
 
 class HomeAssistantAdapterConfig(DeviceAdapterConfig):
@@ -44,6 +45,10 @@ class HomeAssistantAdapterConfig(DeviceAdapterConfig):
 class HomeAssistantDeviceAdapter(DeviceAdapterBase):
     def __init__(self, cfg: HomeAssistantAdapterConfig) -> None:
         super().__init__(cfg)
+        if not cfg.verify_tls and is_production_env():
+            raise KeyProviderSecurityError(
+                "HomeAssistantAdapterConfig(verify_tls=False) is refused in production"
+            )
         self._ha = cfg
         self._msg_id = 1
 

@@ -16,7 +16,44 @@ describe("security-headers", () => {
     expect(a).not.toEqual(b);
   });
 
-  it("emits report-only CSP by default and enforces when opted in", () => {
+  it("enforces CSP by default in production and honors explicit opt-out", () => {
+    const prev = process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE;
+    delete process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE;
+    try {
+      const prodDefault = buildSecurityHeaders({
+        pathname: "/app",
+        nonce: "nonce123",
+        isProduction: true,
+      });
+      expect(prodDefault[CSP_HEADER_ENFORCE]).toEqual(buildContentSecurityPolicy("nonce123", true));
+      expect(prodDefault[CSP_HEADER_REPORT_ONLY]).toBeUndefined();
+
+      const devDefault = buildSecurityHeaders({
+        pathname: "/app",
+        nonce: "nonce123",
+        isProduction: false,
+      });
+      expect(devDefault[CSP_HEADER_REPORT_ONLY]).toContain("'nonce-nonce123'");
+      expect(devDefault[CSP_HEADER_ENFORCE]).toBeUndefined();
+
+      process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE = "0";
+      const prodOptOut = buildSecurityHeaders({
+        pathname: "/app",
+        nonce: "nonce123",
+        isProduction: true,
+      });
+      expect(prodOptOut[CSP_HEADER_REPORT_ONLY]).toContain("frame-ancestors 'none'");
+      expect(prodOptOut[CSP_HEADER_ENFORCE]).toBeUndefined();
+    } finally {
+      if (prev === undefined) {
+        delete process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE;
+      } else {
+        process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE = prev;
+      }
+    }
+  });
+
+  it("emits report-only CSP when enforceCsp is false and enforces when true", () => {
     const reportOnly = buildSecurityHeaders({
       pathname: "/app",
       nonce: "nonce123",

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from goliath_app.device_adapter.base import DeviceAdapterBase, DeviceAdapterConfig
 from goliath_app.device_adapter.contract import DeviceNormalizedEvent, SafetyDecision
 from goliath_app.device_adapter.secrets import SecretRef, read_secret_ref
+from goliath_app.security.key_providers import KeyProviderSecurityError, is_production_env
 
 
 class MqttTopicRule(BaseModel):
@@ -46,6 +47,10 @@ class MqttAdapterConfig(DeviceAdapterConfig):
 class MqttDeviceAdapter(DeviceAdapterBase):
     def __init__(self, cfg: MqttAdapterConfig) -> None:
         super().__init__(cfg)
+        if cfg.tls_insecure and is_production_env():
+            raise KeyProviderSecurityError(
+                "MqttAdapterConfig(tls_insecure=True) is refused in production"
+            )
         self._mqtt_cfg = cfg
 
     def normalized_event_sources(self) -> tuple[str, ...]:

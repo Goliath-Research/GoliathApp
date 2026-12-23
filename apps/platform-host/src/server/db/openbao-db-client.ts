@@ -174,13 +174,14 @@ export class OpenBaoDbClient {
       const ttl = Number(doc?.data?.ttl ?? 0);
       return { token, expiresAtMs: ttl > 0 ? this.now() + ttl * 1000 : Number.POSITIVE_INFINITY, owned: false };
     }
+    const roleId = this.config.roleId ?? readSecretFile(String(this.config.roleIdFile), "OpenBao AppRole role id");
     const secretId = readSecretFile(String(this.config.secretIdFile), "OpenBao AppRole secret id");
     this.secrets.add(secretId);
     const startedAt = this.now();
     const { status, doc } = await this.raw(
       "POST",
       `auth/${this.config.approleMount}/login`,
-      { role_id: this.config.roleId, secret_id: secretId },
+      { role_id: roleId, secret_id: secretId },
       null,
     );
     const token = doc?.auth?.client_token;
@@ -240,13 +241,17 @@ export class OpenBaoDbClient {
   async revoke(login: IssuedDatabaseLogin): Promise<void> {
     if (login.revoked) return;
     const ownerToken = login.takeOwnerToken();
-    if (ownerToken) {
-      await this.revokeToken(ownerToken);
-      return;
+    try {
+      if (ownerToken) {
+        await this.revokeToken(ownerToken);
+        return;
+      }
+      const token = readSecretFile(String(this.config.tokenFile), "OpenBao token");
+      const { status, doc } = await this.raw("PUT", "sys/leases/revoke", { lease_id: login.leaseId }, token);
+      if (status !== 200 && status !== 204) this.fail("lease revoke", status, doc);
+    } finally {
+      this.secrets.delete(login.password);
     }
-    const token = readSecretFile(String(this.config.tokenFile), "OpenBao token");
-    const { status, doc } = await this.raw("PUT", "sys/leases/revoke", { lease_id: login.leaseId }, token);
-    if (status !== 200 && status !== 204) this.fail("lease revoke", status, doc);
   }
 
   private async revokeToken(token: string): Promise<void> {

@@ -94,4 +94,32 @@ describe("resolveDatabaseLoginMode", () => {
       },
     });
   });
+
+  it("supports GOLIATH_OPENBAO_ROLE_ID_FILE and detects *-prod env names", () => {
+    const mode = resolveDatabaseLoginMode({
+      GOLIATH_ENV: "goliath-prod",
+      GOLIATH_OPENBAO_ADDR: "https://bao.example:8200",
+      GOLIATH_OPENBAO_AUTH: "approle",
+      GOLIATH_OPENBAO_ROLE_ID_FILE: "/run/secrets/role-id",
+      GOLIATH_OPENBAO_SECRET_ID_FILE: "/run/secrets/secret-id",
+      GOLIATH_DB_CREDENTIAL_ROLE: "goliath-portal",
+      GOLIATH_REQUIRE_ISSUED_DB_LOGIN: "1",
+    });
+    expect(mode.kind).toBe("issued");
+    if (mode.kind === "issued") {
+      expect(mode.openbao.roleId).toBeUndefined();
+      expect(mode.openbao.roleIdFile).toBe("/run/secrets/role-id");
+    }
+
+    expect(() =>
+      resolveDatabaseLoginMode({
+        GOLIATH_ENV: "goliath-prod",
+        GOLIATH_OPENBAO_ADDR: "http://127.0.0.1:8200",
+        GOLIATH_OPENBAO_ALLOW_INSECURE_HTTP: "1",
+        GOLIATH_OPENBAO_ROLE_ID_FILE: "/run/secrets/role-id",
+        GOLIATH_OPENBAO_SECRET_ID_FILE: "/run/secrets/secret-id",
+        GOLIATH_DB_CREDENTIAL_ROLE: "goliath-portal",
+      }),
+    ).toThrow(/refused in production/);
+  });
 });

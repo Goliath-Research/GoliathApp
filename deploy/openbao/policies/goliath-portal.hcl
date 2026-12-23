@@ -14,3 +14,7 @@ path "transit/decrypt/goliath-kek" {
 path "transit/keys/goliath-kek" {
   capabilities = ["read"]
 }
+
+path "sys/leases/revoke" {
+  capabilities = ["update"]
+}

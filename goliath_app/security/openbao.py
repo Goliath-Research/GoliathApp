@@ -7,6 +7,7 @@ Configuration (environment; secrets are read from files, never from variables):
 ``GOLIATH_OPENBAO_NAMESPACE``        optional namespace
 ``GOLIATH_OPENBAO_AUTH``             ``approle`` (default) or ``token``
 ``GOLIATH_OPENBAO_ROLE_ID``          AppRole role id (not secret on its own)
+``GOLIATH_OPENBAO_ROLE_ID_FILE``     file holding the AppRole role id (e.g., Docker secret)
 ``GOLIATH_OPENBAO_SECRET_ID_FILE``   file holding the AppRole secret id (0600)
 ``GOLIATH_OPENBAO_APPROLE_MOUNT``    default ``approle``
 ``GOLIATH_OPENBAO_TOKEN_FILE``       file holding a scoped token (``token`` auth)
@@ -77,6 +78,7 @@ class OpenBaoConfig:
     namespace: Optional[str] = None
     auth_method: str = "approle"
     role_id: Optional[str] = None
+    role_id_file: Optional[str] = None
     secret_id_file: Optional[str] = None
     approle_mount: str = "approle"
     token_file: Optional[str] = None
@@ -100,9 +102,9 @@ class OpenBaoConfig:
             raise KeyProviderSecurityError("GOLIATH_OPENBAO_ADDR must use https://")
         if self.auth_method not in ("approle", "token"):
             raise KeyProviderSecurityError("GOLIATH_OPENBAO_AUTH must be approle or token")
-        if self.auth_method == "approle" and not (self.role_id and self.secret_id_file):
+        if self.auth_method == "approle" and not ((self.role_id or self.role_id_file) and self.secret_id_file):
             raise KeyProviderSecurityError(
-                "AppRole auth needs GOLIATH_OPENBAO_ROLE_ID and GOLIATH_OPENBAO_SECRET_ID_FILE"
+                "AppRole auth needs GOLIATH_OPENBAO_ROLE_ID (or GOLIATH_OPENBAO_ROLE_ID_FILE) and GOLIATH_OPENBAO_SECRET_ID_FILE"
             )
         if self.auth_method == "token" and not self.token_file:
             raise KeyProviderSecurityError("token auth needs GOLIATH_OPENBAO_TOKEN_FILE")
@@ -121,6 +123,7 @@ class OpenBaoConfig:
             namespace=get("GOLIATH_OPENBAO_NAMESPACE") or None,
             auth_method=get("GOLIATH_OPENBAO_AUTH", "approle").lower(),
             role_id=get("GOLIATH_OPENBAO_ROLE_ID") or None,
+            role_id_file=get("GOLIATH_OPENBAO_ROLE_ID_FILE") or None,
             secret_id_file=get("GOLIATH_OPENBAO_SECRET_ID_FILE") or None,
             approle_mount=get("GOLIATH_OPENBAO_APPROLE_MOUNT", "approle"),
             token_file=get("GOLIATH_OPENBAO_TOKEN_FILE") or None,
@@ -184,11 +187,12 @@ class OpenBaoClient:
             ttl = int((doc.get("data") or {}).get("ttl") or 0)
             self._token_expires_at = time.time() + ttl if ttl > 0 else float("inf")
             return
+        role_id = self.config.role_id or _read_secret_file(str(self.config.role_id_file), "OpenBao AppRole role id")
         secret_id = _read_secret_file(str(self.config.secret_id_file), "OpenBao AppRole secret id")
         status, doc = self._raw(
             "POST",
             f"auth/{self.config.approle_mount}/login",
-            {"role_id": self.config.role_id, "secret_id": secret_id},
+            {"role_id": role_id, "secret_id": secret_id},
             None,
         )
         auth = doc.get("auth") or {}

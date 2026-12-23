@@ -1366,4 +1366,69 @@ BEGIN
 END;
 $$;
 
+-- Fail-closed guard: forbid plaintext secret material in cfg.credential.secret_json.
+-- Allowed rows:
+--   1. auth_mode = 'vault_ref' holding only non-secret vault reference metadata.
+--   2. Encrypted rows with secret_ciphertext_json->>'$goliath_enc' = 'v1', non-empty
+--      data_key_id, and redacted secret_json (no raw secret keys).
+--   3. Non-secret metadata-only rows containing none of the forbidden secret key names.
+CREATE OR REPLACE FUNCTION cfg.fn_cfg_credential_forbid_plaintext_secret()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = cfg, pg_temp
+AS $$
+DECLARE
+  v_forbidden_keys text[] := ARRAY[
+    'password',
+    'secret',
+    'secret_access_key',
+    'secretAccessKey',
+    'access_key_secret',
+    'token',
+    'api_key',
+    'apiKey',
+    'private_key',
+    'privateKey',
+    'client_secret',
+    'clientSecret',
+    'connection_string',
+    'connectionString',
+    'dsn'
+  ];
+  v_has_plaintext boolean := false;
+  v_is_encrypted boolean := false;
+BEGIN
+  IF NEW.secret_json IS NOT NULL AND jsonb_typeof(NEW.secret_json) = 'object' THEN
+    SELECT EXISTS (
+      SELECT 1
+      FROM unnest(v_forbidden_keys) AS k
+      WHERE NEW.secret_json ? k
+        AND NULLIF(btrim(COALESCE(NEW.secret_json ->> k, '')), '') IS NOT NULL
+    )
+    INTO v_has_plaintext;
+  END IF;
+
+  IF v_has_plaintext THEN
+    v_is_encrypted := (
+      NEW.secret_ciphertext_json IS NOT NULL
+      AND COALESCE(NEW.secret_ciphertext_json ->> '$goliath_enc', '') = 'v1'
+      AND NULLIF(btrim(COALESCE(NEW.data_key_id, '')), '') IS NOT NULL
+    );
+    RAISE EXCEPTION
+      'Refusing plaintext secret material in cfg.credential.secret_json (credential=%, encrypted=%). Store secrets via OpenBao vault_ref or cfg.cfg_repo_upsert_encrypted_credential().',
+      NEW.name, v_is_encrypted
+      USING ERRCODE = 'GS400';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_cfg_credential_forbid_plaintext_secret ON cfg.credential;
+CREATE TRIGGER trg_cfg_credential_forbid_plaintext_secret
+  BEFORE INSERT OR UPDATE ON cfg.credential
+  FOR EACH ROW
+  EXECUTE FUNCTION cfg.fn_cfg_credential_forbid_plaintext_secret();
+
 COMMIT;

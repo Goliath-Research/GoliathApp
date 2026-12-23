@@ -674,6 +674,7 @@ CREATE OR REPLACE FUNCTION cfg.cfg_repo_get_credential_secret(
 RETURNS TABLE(id bigint, name text, version text, provider text, auth_mode text, secret_json jsonb)
 LANGUAGE plpgsql
 SECURITY DEFINER
+SET search_path = cfg, pg_temp
 AS $$
 BEGIN
   RETURN QUERY
