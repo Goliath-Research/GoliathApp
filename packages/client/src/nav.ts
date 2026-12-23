@@ -1,6 +1,45 @@
 import type { PlatformObjectKind, PresentationKind } from "@goliath/ui";
 import { PLATFORM_GENERIC_KIND, PLATFORM_OBJECT_KINDS } from "@goliath/ui";
 
+export enum NavAccessLevel {
+  None = "none",
+  Read = "read",
+  Write = "write",
+}
+
+export enum AccessEffect {
+  Allow = "allow",
+  Deny = "deny",
+}
+
+export enum MetaDeletePolicy {
+  HardDelete = "hard_delete",
+  SoftDelete = "soft_delete",
+  NoDelete = "no_delete",
+}
+
+export enum MetaObjectStatus {
+  Active = "active",
+  Deleted = "deleted",
+  Archived = "archived",
+}
+
+function makeEnumParser<T extends string>(enumObj: Record<string, T>, label: string) {
+  const allowed = new Set<string>(Object.values(enumObj));
+  return (raw: unknown): T => {
+    const val = typeof raw === "string" ? raw.trim() : String(raw ?? "").trim();
+    if (!allowed.has(val)) {
+      throw new Error(`Invalid ${label}: ${String(raw)}`);
+    }
+    return val as T;
+  };
+}
+
+export const parseNavAccessLevel = makeEnumParser(NavAccessLevel, "portal.nav_access_level");
+export const parseAccessEffect = makeEnumParser(AccessEffect, "portal.access_effect");
+export const parseMetaDeletePolicy = makeEnumParser(MetaDeletePolicy, "portal.meta_delete_policy");
+export const parseMetaObjectStatus = makeEnumParser(MetaObjectStatus, "portal.meta_object_status");
+
 /** Row from `portal.sp_session_operator_nav_tree` (via host BFF). */
 export type OperatorNavNode = {
   nodeId: number;
@@ -10,6 +49,9 @@ export type OperatorNavNode = {
   presentationKind: PresentationKind;
   /** Official `portal."NavTree"."NodePath"` (e.g. `/app/meta/classes`). */
   nodePath: string | null;
+  accessLevel?: NavAccessLevel;
+  canRead?: boolean;
+  canWrite?: boolean;
 };
 
 export function coercePresentationKind(raw: string): PresentationKind {

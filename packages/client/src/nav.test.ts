@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildOperatorNavTree } from "./nav.js";
+import {
+  AccessEffect,
+  MetaDeletePolicy,
+  MetaObjectStatus,
+  NavAccessLevel,
+  buildOperatorNavTree,
+  parseAccessEffect,
+  parseMetaDeletePolicy,
+  parseMetaObjectStatus,
+  parseNavAccessLevel,
+} from "./nav.js";
 import type { OperatorNavNode } from "./nav.js";
 
 describe("buildOperatorNavTree", () => {
@@ -12,6 +22,9 @@ describe("buildOperatorNavTree", () => {
         seq: 10,
         presentationKind: "config",
         nodePath: "/app",
+        accessLevel: NavAccessLevel.Write,
+        canRead: true,
+        canWrite: true,
       },
       {
         nodeId: 2,
@@ -20,6 +33,9 @@ describe("buildOperatorNavTree", () => {
         seq: 20,
         presentationKind: "meta_tree",
         nodePath: "/app/meta",
+        accessLevel: NavAccessLevel.Read,
+        canRead: true,
+        canWrite: false,
       },
       {
         nodeId: 3,
@@ -34,6 +50,16 @@ describe("buildOperatorNavTree", () => {
     expect(tree).toHaveLength(1);
     expect(tree[0]?.href).toBe("/app");
     expect(tree[0]?.children[0]?.href).toBe("/app/meta");
+    expect(tree[0]?.children[0]?.accessLevel).toBe(NavAccessLevel.Read);
     expect(tree[0]?.children[0]?.children[0]?.href).toBe("/app/meta/classes");
+  });
+
+  it("validates typed enum parsers and rejects unknown values", () => {
+    expect(parseNavAccessLevel("read")).toBe(NavAccessLevel.Read);
+    expect(parseAccessEffect("deny")).toBe(AccessEffect.Deny);
+    expect(parseMetaDeletePolicy("soft_delete")).toBe(MetaDeletePolicy.SoftDelete);
+    expect(parseMetaObjectStatus("deleted")).toBe(MetaObjectStatus.Deleted);
+    expect(() => parseMetaDeletePolicy("bogus")).toThrow(/meta_delete_policy/);
+    expect(() => parseNavAccessLevel("admin")).toThrow(/nav_access_level/);
   });
 });

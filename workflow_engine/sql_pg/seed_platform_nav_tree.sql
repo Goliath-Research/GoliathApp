@@ -321,6 +321,15 @@ BEGIN
 
   PERFORM nav_id FROM portal.sp_nav_backfill_meta(false);
 
+  IF to_regprocedure('portal.sp_nav_set_node_permissions(text,text,text,boolean)') IS NOT NULL THEN
+    PERFORM portal.sp_nav_set_node_permissions('/app', NULL, NULL, true);
+    PERFORM portal.sp_nav_set_node_permissions('/app/admin', 'platform.security.admin', 'platform.security.admin', true);
+    PERFORM portal.sp_nav_set_node_permissions('/app/admin/navigation', 'platform.security.admin', 'platform.model.architect', true);
+    PERFORM portal.sp_nav_set_node_permissions('/app/meta', 'meta.schema.read', 'platform.model.author', true);
+    PERFORM portal.sp_nav_set_node_permissions('/app/meta/objects', 'meta.object.read', 'meta.object.write', true);
+    PERFORM portal.sp_nav_set_node_permissions('/app/inv', 'inv.read', 'inv.stock.adjust', true);
+  END IF;
+
   IF v_role_id IS NOT NULL THEN
     FOR v_scope_id IN
       SELECT s."ScopeID"
@@ -335,6 +344,30 @@ BEGIN
       LOOP
         PERFORM portal.sp_grant_role_nav_node(v_role_id, v_node_id, v_scope_id);
       END LOOP;
+
+      IF to_regprocedure('portal.sp_set_role_nav_access(integer,integer,integer,portal.nav_access_level,portal.access_effect,boolean)') IS NOT NULL THEN
+        FOR v_node_id IN
+          SELECT n."ID"
+          FROM portal."NavTree" n
+          WHERE n."NodePath" IN (
+            '/app', '/app/admin', '/app/meta', '/app/workflows', '/app/semantic',
+            '/app/config', '/app/operations', '/app/views', '/app/inv'
+          )
+        LOOP
+          PERFORM portal.sp_set_role_nav_access(
+            v_role_id, v_node_id, v_scope_id,
+            'write'::portal.nav_access_level, 'allow'::portal.access_effect, true
+          );
+        END LOOP;
+
+        SELECT n."ID" INTO v_node_id FROM portal."NavTree" n WHERE n."NodePath" = '/app/admin/navigation';
+        IF v_node_id IS NOT NULL THEN
+          PERFORM portal.sp_set_role_nav_access(
+            v_role_id, v_node_id, v_scope_id,
+            'read'::portal.nav_access_level, 'allow'::portal.access_effect, true
+          );
+        END IF;
+      END IF;
     END LOOP;
   END IF;
 

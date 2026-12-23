@@ -1,4 +1,4 @@
-import type { OperatorNavNode } from "@goliath/client";
+import { NavAccessLevel, type OperatorNavNode } from "@goliath/client";
 import { isPlatformSemanticNamespace, type SemanticNavBindingMeta } from "@goliath/platform-ui";
 
 const SEMANTIC_ENTITIES_ROOT_ID = 900_000;
@@ -12,16 +12,19 @@ export function mergeSemanticNavNodes(
   baseNodes: OperatorNavNode[],
   bindings: readonly SemanticNavBindingMeta[],
 ): OperatorNavNode[] {
+  const nonPlatformBindings = bindings.filter(
+    (b) => b.namespace && b.entityCode && !isPlatformSemanticNamespace(b.namespace),
+  );
+  if (nonPlatformBindings.length === 0) {
+    return baseNodes;
+  }
+
   const existingPaths = new Set(
     baseNodes.map((n) => n.nodePath).filter((p): p is string => Boolean(p)),
   );
   const merged: OperatorNavNode[] = [...baseNodes];
 
-  const nonPlatformBindings = bindings.filter(
-    (b) => b.namespace && b.entityCode && !isPlatformSemanticNamespace(b.namespace),
-  );
-
-  // Ensure the generic Entities hub node exists in navigation.
+  // Ensure the generic Entities hub node exists in navigation only when bindings are visible.
   let entitiesRootId =
     merged.find((n) => n.nodePath === "/app/entities")?.nodeId ?? SEMANTIC_ENTITIES_ROOT_ID;
   if (!existingPaths.has("/app/entities")) {
@@ -32,6 +35,9 @@ export function mergeSemanticNavNodes(
       seq: 85,
       presentationKind: "semantic_entity",
       nodePath: "/app/entities",
+      accessLevel: NavAccessLevel.None,
+      canRead: false,
+      canWrite: false,
     });
     existingPaths.add("/app/entities");
   }
@@ -48,6 +54,9 @@ export function mergeSemanticNavNodes(
       seq: nextSeq,
       presentationKind: "semantic_entity",
       nodePath: targetPath,
+      accessLevel: NavAccessLevel.Read,
+      canRead: true,
+      canWrite: false,
     });
     nextSeq += 10;
   }

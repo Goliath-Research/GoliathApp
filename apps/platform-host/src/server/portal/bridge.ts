@@ -2,6 +2,16 @@ import "server-only";
 
 import type { PoolClient, QueryResultRow } from "pg";
 import {
+  AccessEffect,
+  MetaDeletePolicy,
+  MetaObjectStatus,
+  NavAccessLevel,
+  parseAccessEffect,
+  parseMetaDeletePolicy,
+  parseMetaObjectStatus,
+  parseNavAccessLevel,
+} from "@goliath/client";
+import {
   parseActionParamsSchemaToMeta,
   type EntityDashboardRefreshMode,
   type EntityDashboardTemplateConfig,
@@ -67,6 +77,9 @@ export type OperatorNavRow = {
   presentationKind: string;
   nodePath: string | null;
   navInfoName: string | null;
+  accessLevel: NavAccessLevel;
+  canRead: boolean;
+  canWrite: boolean;
 };
 
 export type MetaClassCatalogRow = {
@@ -674,7 +687,8 @@ export async function portalOperatorNavTree(sessionToken: string): Promise<Opera
   return withClient(async (client) => {
     try {
       const result = await client.query(
-        `SELECT node_id, parent_id, caption, seq, presentation_kind, node_path, nav_info_name
+        `SELECT node_id, parent_id, caption, seq, presentation_kind, node_path, nav_info_name,
+                access_level, can_read, can_write
          FROM portal.sp_session_operator_nav_tree($1)`,
         [sessionToken],
       );
@@ -686,6 +700,9 @@ export async function portalOperatorNavTree(sessionToken: string): Promise<Opera
         presentationKind: String(row.presentation_kind),
         nodePath: row.node_path == null ? null : String(row.node_path),
         navInfoName: row.nav_info_name == null ? null : String(row.nav_info_name),
+        accessLevel: parseNavAccessLevel(row.access_level ?? NavAccessLevel.None),
+        canRead: Boolean(row.can_read),
+        canWrite: Boolean(row.can_write),
       }));
     } catch (err) {
       mapPgPortalError(err);
@@ -974,13 +991,14 @@ export async function portalSessionMetaObjList(
   includeSubclasses: boolean,
   limit: number,
   offset: number,
+  includeDeleted = false,
 ): Promise<MetaObjectListRow[]> {
   return withClient(async (client) => {
     try {
       const result = await client.query(
         `SELECT obj_id, class_id, class_name, display_label, updated_at_utc
-         FROM portal.sp_session_meta_obj_list($1, $2, $3, $4, $5)`,
-        [sessionToken, className, includeSubclasses, limit, offset],
+         FROM portal.sp_session_meta_obj_list($1, $2, $3, $4, $5, $6)`,
+        [sessionToken, className, includeSubclasses, limit, offset, includeDeleted],
       );
       return result.rows.map((row) => ({
         objId: Number(row.obj_id),
@@ -998,13 +1016,14 @@ export async function portalSessionMetaObjList(
 export async function portalSessionMetaObjGet(
   sessionToken: string,
   objId: number,
+  includeDeleted = false,
 ): Promise<MetaObjectDocumentRow> {
   return withClient(async (client) => {
     try {
       const result = await client.query(
         `SELECT obj_id, class_id, class_name, document
-         FROM portal.sp_session_meta_obj_get($1, $2)`,
-        [sessionToken, objId],
+         FROM portal.sp_session_meta_obj_get($1, $2, $3)`,
+        [sessionToken, objId, includeDeleted],
       );
       const row = result.rows[0];
       if (!row) {
@@ -3199,4 +3218,184 @@ export async function openPortalWorkflowListenSubscription(): Promise<PortalList
     }
     return null;
   }
+}
+
+export async function portalSessionMetaObjDelete(
+  sessionToken: string,
+  objId: number,
+  reason: string | null = null,
+): Promise<{ objId: number; appliedPolicy: MetaDeletePolicy; status: MetaObjectStatus }> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT obj_id, applied_policy, status
+         FROM portal.sp_session_meta_obj_delete($1, $2, $3)`,
+        [sessionToken, objId, reason],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        throw new PortalMetaNotFoundError("meta object not found");
+      }
+      return {
+        objId: Number(row.obj_id),
+        appliedPolicy: parseMetaDeletePolicy(row.applied_policy),
+        status: parseMetaObjectStatus(row.status),
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionMetaObjRestore(
+  sessionToken: string,
+  objId: number,
+  reason: string | null = null,
+): Promise<{ objId: number; status: MetaObjectStatus }> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT obj_id, status
+         FROM portal.sp_session_meta_obj_restore($1, $2, $3)`,
+        [sessionToken, objId, reason],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        throw new PortalMetaNotFoundError("meta object not found");
+      }
+      return {
+        objId: Number(row.obj_id),
+        status: parseMetaObjectStatus(row.status),
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionMetaClassSetDeletePolicy(
+  sessionToken: string,
+  className: string,
+  policy: MetaDeletePolicy,
+): Promise<{
+  classId: number;
+  className: string;
+  ownDeletePolicy: MetaDeletePolicy | null;
+  effectiveDeletePolicy: MetaDeletePolicy;
+}> {
+  const validPolicy = parseMetaDeletePolicy(policy);
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT class_id, class_name, own_delete_policy, effective_delete_policy
+         FROM portal.sp_session_meta_class_set_delete_policy($1, $2, $3::portal.meta_delete_policy)`,
+        [sessionToken, className, validPolicy],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        throw new PortalMetaNotFoundError("meta class not found");
+      }
+      return {
+        classId: Number(row.class_id),
+        className: String(row.class_name),
+        ownDeletePolicy:
+          row.own_delete_policy == null ? null : parseMetaDeletePolicy(row.own_delete_policy),
+        effectiveDeletePolicy: parseMetaDeletePolicy(row.effective_delete_policy),
+      };
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionMetaLinkList(
+  sessionToken: string,
+  objId: number,
+): Promise<
+  Array<{
+    linkId: number;
+    metaLinkId: number;
+    linkName: string;
+    objId1: number;
+    objId2: number;
+    targetClassName: string;
+    targetStatus: MetaObjectStatus;
+  }>
+> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT link_id, meta_link_id, link_name, obj_id1, obj_id2, target_class_name, target_status
+         FROM portal.sp_session_meta_link_list($1, $2)`,
+        [sessionToken, objId],
+      );
+      return result.rows.map((row) => ({
+        linkId: Number(row.link_id),
+        metaLinkId: Number(row.meta_link_id),
+        linkName: String(row.link_name),
+        objId1: Number(row.obj_id1),
+        objId2: Number(row.obj_id2),
+        targetClassName: String(row.target_class_name),
+        targetStatus: parseMetaObjectStatus(row.target_status),
+      }));
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionMetaLinkCreate(
+  sessionToken: string,
+  objId1: number,
+  metaLinkId: number,
+  objId2: number,
+): Promise<number> {
+  return withClient(async (client) => {
+    try {
+      const result = await client.query(
+        `SELECT portal.sp_session_meta_link_create($1, $2, $3, $4) AS link_id`,
+        [sessionToken, objId1, metaLinkId, objId2],
+      );
+      return Number(result.rows[0]?.link_id);
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionMetaLinkDelete(
+  sessionToken: string,
+  linkId: number,
+): Promise<void> {
+  return withClient(async (client) => {
+    try {
+      await client.query(`SELECT portal.sp_session_meta_link_delete($1, $2)`, [sessionToken, linkId]);
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
+}
+
+export async function portalSessionSetRoleNavAccess(
+  sessionToken: string,
+  roleId: number,
+  nodeId: number,
+  accessLevel: NavAccessLevel,
+  effect: AccessEffect = AccessEffect.Allow,
+  inheritable = true,
+): Promise<void> {
+  const validAccess = parseNavAccessLevel(accessLevel);
+  const validEffect = parseAccessEffect(effect);
+  return withClient(async (client) => {
+    try {
+      await client.query(
+        `SELECT portal.sp_session_set_role_nav_access(
+           $1, $2, $3, $4::portal.nav_access_level, $5::portal.access_effect, $6
+         )`,
+        [sessionToken, roleId, nodeId, validAccess, validEffect, inheritable],
+      );
+    } catch (err) {
+      mapPgPortalError(err);
+    }
+  });
 }

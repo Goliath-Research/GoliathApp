@@ -224,3 +224,21 @@ REVOKE EXECUTE ON FUNCTION portal.sp_seed_operator_view(
 REVOKE EXECUTE ON FUNCTION portal.sp_seed_operator_dashboard(
   integer, text, text, jsonb, text, jsonb, integer
 ) FROM PUBLIC, goliath_portal, goliath_gateway;
+
+-- Enum types and internal nav-seed helpers added in platform_nav_rbac_and_meta_lifecycle.sql.
+GRANT USAGE ON TYPE
+  portal.meta_delete_policy,
+  portal.meta_object_status,
+  portal.nav_access_level,
+  portal.access_effect
+TO goliath_portal;
+
+REVOKE EXECUTE ON FUNCTION portal.sp_nav_set_node_permissions(text, text, text, boolean)
+  FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.sp_set_role_nav_access(
+  integer, integer, integer, portal.nav_access_level, portal.access_effect, boolean
+) FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.fn_scope_organization_id(integer)
+  FROM PUBLIC, goliath_portal, goliath_gateway;
+REVOKE EXECUTE ON FUNCTION portal.fn_meta_class_assert_editable(integer, integer, integer, text)
+  FROM PUBLIC, goliath_portal, goliath_gateway;

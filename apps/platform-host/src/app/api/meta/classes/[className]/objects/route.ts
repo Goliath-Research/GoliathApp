@@ -21,6 +21,7 @@ export async function GET(
     const token = await readSessionTokenOrThrow();
     const url = new URL(request.url);
     const includeSubclasses = url.searchParams.get("includeSubclasses") === "1";
+    const includeDeleted = url.searchParams.get("includeDeleted") === "1";
     const limit = Number.parseInt(url.searchParams.get("limit") ?? "50", 10);
     const offset = Number.parseInt(url.searchParams.get("offset") ?? "0", 10);
     const objects = await portalSessionMetaObjList(
@@ -29,6 +30,7 @@ export async function GET(
       includeSubclasses,
       Number.isFinite(limit) ? limit : 50,
       Number.isFinite(offset) ? offset : 0,
+      includeDeleted,
     );
     const response = NextResponse.json({ objects });
     return withSessionCookie(response, token);

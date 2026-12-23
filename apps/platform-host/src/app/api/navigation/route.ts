@@ -37,6 +37,9 @@ export async function GET() {
       seq: row.seq,
       presentationKind: coercePresentationKind(row.presentationKind),
       nodePath: row.nodePath,
+      accessLevel: row.accessLevel,
+      canRead: row.canRead,
+      canWrite: row.canWrite,
     }));
     const nodes = mergeSemanticNavNodes(baseNodes, navBindingsRes.bindings);
     const response = NextResponse.json({ nodes });

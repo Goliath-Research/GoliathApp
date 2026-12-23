@@ -177,6 +177,7 @@ SCRIPTS=(
   portal_semantic_guided_workflows.sql
   platform_entity_dashboard_templates.sql
   platform_security_contract.sql
+  platform_nav_rbac_and_meta_lifecycle.sql
   database_gateway_roles.sql
 )
 

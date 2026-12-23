@@ -15,7 +15,18 @@ export { validateClassIconOverrides, type OverrideRegistrationReport };
 export type { PlatformSessionSnapshot, SessionTransportErrorCode } from "./session.js";
 export { SessionTransportError } from "./session.js";
 export type { OperatorNavNode, OperatorNavTreeNode } from "./nav.js";
-export { buildOperatorNavTree, coercePresentationKind } from "./nav.js";
+export {
+  AccessEffect,
+  MetaDeletePolicy,
+  MetaObjectStatus,
+  NavAccessLevel,
+  buildOperatorNavTree,
+  coercePresentationKind,
+  parseAccessEffect,
+  parseMetaDeletePolicy,
+  parseMetaObjectStatus,
+  parseNavAccessLevel,
+} from "./nav.js";
 export { createPlatformBffClient, type PlatformBffClient, type PlatformBffClientOptions } from "./transport.js";
 export type { ChildHostExtension, ChildHostNavLeaf } from "./child-host.js";
 export type {
