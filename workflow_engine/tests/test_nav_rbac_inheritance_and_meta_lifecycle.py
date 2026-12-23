@@ -637,6 +637,18 @@ def test_meta_delete_policy_inheritance_soft_delete_restore_and_links(rbac_env: 
             (tok, child_obj, "Re-opened"),
         ).fetchone()
         assert rest_res == (child_obj, MetaObjectStatus.ACTIVE.value)
+        restored_cols = _psql(
+            f"""
+            SELECT "Status"::text || '|' ||
+                   COALESCE("DeletedAtUtc"::text, '') || '|' ||
+                   COALESCE("DeletedByUserID"::text, '') || '|' ||
+                   COALESCE("DeleteReason", '')
+            FROM "Meta"."Objs"
+            WHERE "ID" = {child_obj}
+            """,
+            env,
+        )
+        assert restored_cols == "active|||"
 
         hist_kinds = _psql(
             f"""
@@ -705,6 +717,8 @@ def test_meta_delete_policy_inheritance_soft_delete_restore_and_links(rbac_env: 
         assert by_purged[child2_obj][0] is True
         assert by_purged[child_obj][0] is False
         assert "no_delete" in by_purged[child_obj][1]
+        assert _psql(f'SELECT count(*) FROM "Meta"."Objs" WHERE "ID" = {child2_obj}', env) == "0"
+        assert _psql(f'SELECT count(*) FROM "Meta"."ObjValues" WHERE "ObjID" = {child2_obj}', env) == "0"
 
     # Ledger integrity & UTC timestamp invariants must remain clean.
     assert _psql("SELECT count(*) FROM portal.fn_ledger_verify_all()", env) == "0"

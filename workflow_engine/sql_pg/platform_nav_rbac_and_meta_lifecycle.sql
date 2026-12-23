@@ -494,6 +494,7 @@ BEGIN
     BEGIN
       DELETE FROM portal."ScopedMetaObjects" WHERE "ObjID" = v_id;
       DELETE FROM "Meta"."Links" WHERE "ObjID1" = v_id OR "ObjID2" = v_id;
+      DELETE FROM "Meta"."ObjValues" WHERE "ObjID" = v_id;
       DELETE FROM "Meta"."Objs" WHERE "ID" = v_id;
     EXCEPTION WHEN OTHERS THEN
       PERFORM set_config('goliath.meta_retention_purge_authorized', 'off', true);
@@ -1941,7 +1942,6 @@ DECLARE
   v_class_id integer;
   v_class_name text;
   v_cur_status portal.meta_object_status;
-  v_clean_reason text := NULLIF(btrim(COALESCE(p_reason, '')), '');
 BEGIN
   SELECT * INTO v_ctx FROM portal.fn_session_resolve(p_session_token) LIMIT 1;
   IF v_ctx.session_id IS NULL OR COALESCE(v_ctx.revoked, false) THEN
@@ -1981,7 +1981,7 @@ BEGIN
   SET "Status" = 'active'::portal.meta_object_status,
       "DeletedAtUtc" = NULL,
       "DeletedByUserID" = NULL,
-      "DeleteReason" = v_clean_reason
+      "DeleteReason" = NULL
   WHERE o."ID" = p_obj_id;
 
   IF to_regprocedure('portal.fn_access_audit_append(integer,integer,integer,integer,text,integer[],text,text)') IS NOT NULL THEN
