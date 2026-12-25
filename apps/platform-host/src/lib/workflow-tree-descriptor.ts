@@ -103,6 +103,9 @@ function mergeWorkflowStepParamSchema(
   if (creating) {
     delete properties.node_key;
     delete properties.node_type;
+    if (nodeType === "ACTION" && wfProps.action_name) {
+      properties.action_name = wfProps.action_name;
+    }
   }
   const required = new Set<string>();
   for (const field of ctx.fields) {
@@ -114,6 +117,9 @@ function mergeWorkflowStepParamSchema(
       if (key === "node_key" || (creating && key === "node_type")) continue;
       required.add(key);
     }
+  }
+  if (creating && nodeType === "ACTION") {
+    required.add("action_name");
   }
   const flattenedSchema: Record<string, unknown> = {
     ...flat,

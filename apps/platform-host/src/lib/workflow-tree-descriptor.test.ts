@@ -65,4 +65,35 @@ describe("createWorkflowTreeDescriptor", () => {
     expect(schema.fields.length).toBeGreaterThan(0);
     expect(schema.initialDocument).toEqual({});
   });
+
+  it("paramSchema for new ACTION step includes action_name reference field", async () => {
+    const loadMetaClass = vi.fn(async () => ({
+      className: "workflow/WfStepACTION",
+      fields: [],
+      flattenedSchema: { type: "object", properties: {} },
+      bundledSchema: {},
+      lineage: [],
+    }));
+    const catalogResolver: MetaCatalogResolver = { loadMetaClass, loadDataType: vi.fn() };
+    const descriptor = createWorkflowTreeDescriptor({
+      getSpec: () => ({
+        root_node_key: "root",
+        nodes: [{ node_key: "root", node_type: "SEQUENCE" }, { node_key: "sequence_1", node_type: "SEQUENCE" }],
+        edges: [{ parent_node_key: "root", child_node_key: "sequence_1", branch_kind: "SEQUENCE" }],
+      }),
+      setSpec: () => {},
+      getTemplates: () => ({}),
+      setTemplate: () => {},
+      catalogResolver,
+    });
+    const schema = await descriptor.paramSchema(
+      { key: "sequence_1", parentKey: "root", label: "Then", typeKey: "SEQUENCE" },
+      "ACTION",
+    );
+    const flat = schema.flattenedSchema as { properties?: Record<string, unknown>; required?: string[] };
+    expect(flat.properties?.action_name).toEqual(
+      expect.objectContaining({ type: "string", "x-goliath-ref": "action" }),
+    );
+    expect(flat.required).toContain("action_name");
+  });
 });

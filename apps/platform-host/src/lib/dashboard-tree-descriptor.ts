@@ -192,13 +192,16 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       const layout = opts.getLayout();
       const kind = (childTypeKey ?? node?.typeKey ?? "root") as DashboardNodeKind;
       const initial = node ? findNodeParams(layout, node.key) : {};
-      // Widget/filter dialogs use DashboardWidgetParamForm; skip Meta catalog round-trips that block the tree UI.
+      // New nodes use local static schemas so create dialogs are not blocked on Meta catalog loads (CI).
+      if (childTypeKey) {
+        return staticParamSchema(kind, {});
+      }
       if (kind.endsWith("_widget") || kind === "filter") {
         return staticParamSchema(kind, initial);
       }
-      if (opts.catalogResolver && (childTypeKey || node)) {
+      if (opts.catalogResolver && node) {
         try {
-          return await metaParamSchema(opts.catalogResolver, kind, childTypeKey ? null : node, layout);
+          return await metaParamSchema(opts.catalogResolver, kind, node, layout);
         } catch {
           /* fallback below */
         }
