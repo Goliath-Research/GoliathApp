@@ -408,6 +408,8 @@ def main() -> int:
     _grant_role_nav_tree(env, denied_role, scope_b)
     _grant_scoped(env, user_a, scope_b)
 
+    denied_role_id = denied_role
+
     out_dir = REPO / "apps" / "platform-host" / ".e2e"
     out_dir.mkdir(parents=True, exist_ok=True)
     env_file = out_dir / "ci.env"
@@ -418,6 +420,7 @@ def main() -> int:
                 f"GOLIATH_E2E_ACTIVE_ROLE_ID={god_role_id}",
                 f"GOLIATH_E2E_SCOPE_ID={scope_a}",
                 f"GOLIATH_E2E_DENIED_USER_ID={user_b}",
+                f"GOLIATH_E2E_DENIED_ROLE_ID={denied_role_id}",
                 f"GOLIATH_E2E_SCOPE_B_ID={scope_b}",
                 f"GOLIATH_E2E_DENIED_SCOPE_ID={scope_b}",
                 f"GOLIATH_PLATFORM_HOST_DEV_LOGIN=1",

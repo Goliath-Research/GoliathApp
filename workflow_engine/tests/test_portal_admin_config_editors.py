@@ -114,7 +114,7 @@ def author_token(editor_env: dict[str, str]) -> str:
     grant_organization_admin(psql, org_id, user_id)
     role_id = _author_role(env, user_id, scope_id)
     grant_role_nav_tree(psql, role_id, scope_id)
-    grant_role_platform_nav_permissions(psql, role_id)
+    grant_role_nav_gate_permissions(psql, role_id)
     return open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
 
 
@@ -143,7 +143,7 @@ def reader_token(editor_env: dict[str, str]) -> str:
         env,
     )
     grant_role_nav_tree(psql, role_id, scope_id)
-    grant_role_platform_nav_permissions(psql, role_id)
+    grant_role_nav_gate_permissions(psql, role_id)
     return open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
 
 

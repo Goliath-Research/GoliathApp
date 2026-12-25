@@ -35,9 +35,21 @@ export type DashboardTreeDescriptorOptions = {
   fetchViewOutputFields: (viewId: number) => Promise<Array<{ field: string; label: string }>>;
 };
 
+const META_CHILD_TYPES_FETCH_MS = 8_000;
+
 async function fetchMetaChildTypes(metaClass: string): Promise<TreeNodeTypeOption[]> {
   const q = new URLSearchParams({ class: metaClass });
-  const res = await fetch(`/api/portal/meta-tree/child-types?${q}`, { credentials: "same-origin" });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), META_CHILD_TYPES_FETCH_MS);
+  let res: Response;
+  try {
+    res = await fetch(`/api/portal/meta-tree/child-types?${q}`, {
+      credentials: "same-origin",
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   const body = (await res.json().catch(() => ({}))) as {
     types?: Array<{
       className: string;

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import {
   devLoginAllowed,
   devLoginSecret,
-  devLoginActiveRoleId,
+  resolveDevEstablishActiveRoleId,
   resolveDevEstablishUserId,
 } from "@/server/portal/env";
 import {
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
 
   const opened = await portalSessionOpen(userId, activeScopeId);
   if (activeScopeId != null) {
-    const activeRoleId = devLoginActiveRoleId();
+    const activeRoleId = resolveDevEstablishActiveRoleId(userId);
     if (activeRoleId != null) {
       await portalSetActiveRole(opened.sessionToken, activeRoleId);
     } else {

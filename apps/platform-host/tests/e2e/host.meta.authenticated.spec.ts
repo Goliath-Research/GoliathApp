@@ -77,6 +77,16 @@ test.describe("authenticated meta (CI postgres)", () => {
     };
     for (const field of fields.filter((f) => f.required)) {
       const row = page.getByTestId(`pi-row-${field.fieldName}`);
+      const refPicker = row.getByTestId(`pi-ref-${field.fieldName}`);
+      if ((await refPicker.count()) > 0) {
+        const select = refPicker.locator("select");
+        await expect(select).toBeVisible({ timeout: 15_000 });
+        await expect
+          .poll(async () => select.locator("option").count(), { timeout: 20_000 })
+          .toBeGreaterThan(1);
+        await select.selectOption({ index: 1 });
+        continue;
+      }
       const openNested = row.getByTestId(`pi-open-${field.fieldName}`);
       if ((await openNested.count()) > 0) {
         await openNested.click();
