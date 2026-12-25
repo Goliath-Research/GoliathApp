@@ -19,7 +19,11 @@ import type { MetaCatalogResolver } from "./metaCatalogResolver.js";
 import type { HierarchyPresentationRegistry } from "./metaHierarchyResolver.js";
 import type { ParsedFieldEditor } from "./parseFlattenedFieldSchema.js";
 import { parsePropertySchema, propertySchemaFromFlattened } from "./parseFlattenedFieldSchema.js";
-import { compileSchemaValidator, validationMessage } from "./schemaAjvValidate.js";
+import {
+  compileSchemaValidator,
+  validateDocumentClientSafe,
+  validationMessage,
+} from "./schemaAjvValidate.js";
 import { resolveFieldEditorDetailed } from "./resolveFieldEditor.js";
 import { ReferencePicker } from "./ReferencePicker.js";
 
@@ -1044,7 +1048,15 @@ function validateSubSchema(schema: Record<string, unknown>, document: Record<str
     const ok = validate(document);
     return ok ? null : validationMessage(validate.errors);
   } catch (e) {
-    return e instanceof Error ? e.message : "schema validation error";
+    const message = e instanceof Error ? e.message : "schema validation error";
+    if (
+      typeof window !== "undefined" &&
+      (message.includes("Content Security Policy") || message.includes("unsafe-eval"))
+    ) {
+      const err = validateDocumentClientSafe(schema, document);
+      return err;
+    }
+    return message;
   }
 }
 

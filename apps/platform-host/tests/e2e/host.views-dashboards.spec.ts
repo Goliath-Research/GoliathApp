@@ -61,10 +61,12 @@ test.describe("views and dashboards editors", () => {
     await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible({ timeout: 30_000 });
     const dashListRes = await page.request.get("/api/portal/dashboards");
     expect(dashListRes.ok()).toBeTruthy();
-    const dashList = (await dashListRes.json()) as { dashboards?: Array<{ id: number; title?: string }> };
+    const dashList = (await dashListRes.json()) as {
+      dashboards?: Array<{ dashboardId: number; title?: string }>;
+    };
     const dashRow = (dashList.dashboards ?? []).find((d) => d.title === dashTitle);
-    expect(dashRow?.id).toBeTruthy();
-    const dashId = dashRow!.id;
+    expect(dashRow?.dashboardId).toBeTruthy();
+    const dashId = dashRow!.dashboardId;
 
     await expect
       .poll(
