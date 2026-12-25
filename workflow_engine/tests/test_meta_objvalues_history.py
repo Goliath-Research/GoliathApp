@@ -14,8 +14,11 @@ import pytest
 
 from goliath_app.portal.connection import build_portal_conninfo
 from workflow_engine.tests.helpers.portal_session_test_helpers import (
+    god_architect_role_id,
+    grant_god_architect_to_user,
     grant_organization_admin,
     grant_role_nav_tree,
+    grant_role_platform_nav_permissions,
     open_session_token,
 )
 
@@ -199,7 +202,12 @@ def test_session_writes_are_attributed_and_history_is_scoped(history_env: dict[s
             VALUES ({user_id}, {role_id}, 'SCOPED', {scope_id}, true, now())"""
     )
     grant_role_nav_tree(psql, role_id, scope_id)
-    token = open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
+    grant_role_platform_nav_permissions(psql, role_id)
+    grant_god_architect_to_user(psql, user_id)
+    god_role = god_architect_role_id(psql)
+    grant_role_nav_tree(psql, god_role, scope_id)
+    grant_role_platform_nav_permissions(psql, god_role)
+    token = open_session_token(psql, user_id, scope_id=scope_id, role_id=god_role)
 
     with psycopg.connect(build_portal_conninfo(), autocommit=True) as conn:
         obj_id = int(_one(
@@ -235,6 +243,7 @@ def test_session_writes_are_attributed_and_history_is_scoped(history_env: dict[s
                 VALUES ({other}, {role_id}, 'SCOPED', {other_scope}, true, now())"""
         )
         grant_role_nav_tree(psql, role_id, other_scope)
+        grant_role_platform_nav_permissions(psql, role_id)
         other_token = open_session_token(psql, other, scope_id=other_scope, role_id=role_id)
         with pytest.raises(psycopg.Error):
             conn.execute("SELECT * FROM portal.sp_session_meta_obj_history(%s, %s)", (other_token, obj_id))

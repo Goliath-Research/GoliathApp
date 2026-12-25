@@ -13,10 +13,17 @@ import pytest
 
 from goliath_app.portal import PortalClient
 from goliath_app.portal.connection import build_portal_conninfo
-from workflow_engine.tests.helpers.portal_session_test_helpers import ensure_active_role
+from workflow_engine.tests.helpers.portal_session_test_helpers import (
+    ensure_active_role,
+    god_architect_role_id,
+    grant_god_architect_to_user,
+    grant_role_nav_tree,
+    grant_role_platform_nav_permissions,
+)
 
 SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
 APPLY_SH = SQL_PG / "apply_schema.sh"
+NAV_SEED = SQL_PG / "seed_platform_nav_tree.sql"
 PORTAL_TEST_PASSWORD = "portal_session_meta_test_pw"
 
 META_PERMISSIONS = (
@@ -102,6 +109,10 @@ def _grant_meta_permissions(
         """,
         env,
     )
+    if scope_id is not None:
+        psql = lambda sql: _psql(sql, env)  # noqa: E731
+        grant_role_nav_tree(psql, role_id, scope_id)
+        grant_role_platform_nav_permissions(psql, role_id)
     return role_id
 
 
@@ -205,6 +216,21 @@ def _open_session_scoped(
     return opened.session_token
 
 
+def _open_session_portal_platform_writer(
+    portal_client: PortalClient,
+    portal_meta_env: dict[str, str],
+    user_id: int,
+    scope_id: int,
+) -> str:
+    """portal/* and platform/* instance writes require God Architect as the active role."""
+    psql = lambda sql: _psql(sql, portal_meta_env)  # noqa: E731
+    grant_god_architect_to_user(psql, user_id)
+    god_role = god_architect_role_id(psql)
+    grant_role_nav_tree(psql, god_role, scope_id)
+    grant_role_platform_nav_permissions(psql, god_role)
+    return _open_session_scoped(portal_client, user_id, scope_id=scope_id, role_id=god_role)
+
+
 @pytest.fixture(scope="module")
 def portal_meta_env() -> dict[str, str]:
     from shutil import which
@@ -220,6 +246,8 @@ def portal_meta_env() -> dict[str, str]:
     escaped = PORTAL_TEST_PASSWORD.replace("'", "''")
     _psql(f"ALTER ROLE goliath_portal WITH LOGIN PASSWORD '{escaped}'", env)
     _psql("SELECT portal.sp_nav_ensure_meta_catalog()", env)
+    subprocess.run(["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(NAV_SEED)], env=env, check=True)
+    _psql("SELECT portal.sp_sync_god_architect_operator_entitlements()", env)
     return env
 
 
@@ -357,7 +385,7 @@ def test_session_meta_obj_insert_get_roundtrip(
     user_id = _create_user(portal_meta_env, "MetaRoundtrip")
     scope_id = _create_org_scope(portal_meta_env, f"MetaOrg-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_id)
-    token = _open_session_scoped(portal_client, user_id, scope_id=scope_id)
+    token = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_id)
     doc = {"Caption": "RoundTripNode", "Seq": 42}
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(conninfo, token, doc)
@@ -379,7 +407,7 @@ def test_session_meta_obj_list_returns_scoped_instances(
     user_id = _create_user(portal_meta_env, "MetaList")
     scope_id = _create_org_scope(portal_meta_env, f"MetaList-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_id)
-    token = _open_session_scoped(portal_client, user_id, scope_id=scope_id)
+    token = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_id)
     doc = {"Caption": "ListedNode", "Seq": 11}
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(conninfo, token, doc)
@@ -404,7 +432,7 @@ def test_session_meta_obj_rejects_unknown_field(
     user_id = _create_user(portal_meta_env, "MetaBadKey")
     scope_id = _create_org_scope(portal_meta_env, f"MetaBad-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_id)
-    token = _open_session_scoped(portal_client, user_id, scope_id=scope_id)
+    token = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_id)
     conninfo = build_portal_conninfo()
     with psycopg.connect(conninfo) as conn:
         with pytest.raises(psycopg.Error) as excinfo:
@@ -458,7 +486,9 @@ def test_session_meta_obj_read_denied_without_active_scope(
     user_id = _create_user(portal_meta_env, "MetaReadNoScope")
     scope_id = _create_org_scope(portal_meta_env, f"MetaReadNs-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_id)
-    token_scoped = _open_session_scoped(portal_client, user_id, scope_id=scope_id)
+    token_scoped = _open_session_portal_platform_writer(
+        portal_client, portal_meta_env, user_id, scope_id
+    )
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(conninfo, token_scoped, {"Caption": "ScopeRead", "Seq": 3})
     token_null_scope = _open_session_scoped(portal_client, user_id, scope_id=None)
@@ -480,7 +510,7 @@ def test_session_meta_obj_cross_scope_read_denied(
     scope_b = _create_org_scope(portal_meta_env, f"MetaScopeB-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_a)
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_b)
-    token_a = _open_session_scoped(portal_client, user_id, scope_id=scope_a)
+    token_a = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_a)
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(conninfo, token_a, {"Caption": "TenantA", "Seq": 9})
     token_b = _open_session_scoped(portal_client, user_id, scope_id=scope_b)
@@ -497,7 +527,7 @@ def test_session_meta_obj_cross_scope_update_denied(
     scope_b = _create_org_scope(portal_meta_env, f"MetaUpdB-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_a)
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_b)
-    token_a = _open_session_scoped(portal_client, user_id, scope_id=scope_a)
+    token_a = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_a)
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(conninfo, token_a, {"Caption": "UpdA", "Seq": 4})
     token_b = _open_session_scoped(portal_client, user_id, scope_id=scope_b)
@@ -514,7 +544,9 @@ def test_session_meta_obj_writer_without_schema_read_indistinguishable_patch(
     scope_b = _create_org_scope(portal_meta_env, f"MetaWnsB-{user_id}")
     admin_id = _create_user(portal_meta_env, "MetaWriterAdmin")
     _grant_meta_permissions_scoped(portal_meta_env, admin_id, scope_a)
-    admin_token = _open_session_scoped(portal_client, admin_id, scope_id=scope_a)
+    admin_token = _open_session_portal_platform_writer(
+        portal_client, portal_meta_env, admin_id, scope_a
+    )
     conninfo = build_portal_conninfo()
     in_scope_id = _meta_obj_insert(conninfo, admin_token, {"Caption": "InScope", "Seq": 2})
     _grant_meta_permissions_scoped(
@@ -575,7 +607,7 @@ def test_session_meta_obj_not_found_indistinguishable_get_and_update(
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_a)
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_b)
     token_b = _open_session_scoped(portal_client, user_id, scope_id=scope_b)
-    token_a = _open_session_scoped(portal_client, user_id, scope_id=scope_a)
+    token_a = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_a)
     conninfo = build_portal_conninfo()
     cross_scope_id = _meta_obj_insert(conninfo, token_a, {"Caption": "Hidden", "Seq": 1})
     never_allocated_id = int(
@@ -624,7 +656,7 @@ def test_session_meta_obj_strips_forged_tenancy_metadata(
     scope_a = _create_org_scope(portal_meta_env, f"MetaForgeA-{user_id}")
     scope_b = _create_org_scope(portal_meta_env, f"MetaForgeB-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_a)
-    token_a = _open_session_scoped(portal_client, user_id, scope_id=scope_a)
+    token_a = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_a)
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(
         conninfo,
@@ -680,9 +712,12 @@ def test_session_meta_obj_permission_revocation_denies_read(
     user_id = _create_user(portal_meta_env, "MetaRevokeObj")
     scope_id = _create_org_scope(portal_meta_env, f"MetaRevObj-{user_id}")
     role_id = _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_id)
-    token = _open_session_scoped(portal_client, user_id, scope_id=scope_id)
+    insert_token = _open_session_portal_platform_writer(
+        portal_client, portal_meta_env, user_id, scope_id
+    )
     conninfo = build_portal_conninfo()
-    obj_id = _meta_obj_insert(conninfo, token, {"Caption": "RevokeMe", "Seq": 8})
+    obj_id = _meta_obj_insert(conninfo, insert_token, {"Caption": "RevokeMe", "Seq": 8})
+    token = _open_session_scoped(portal_client, user_id, scope_id=scope_id, role_id=role_id)
     _psql(
         f'UPDATE "RBAC"."UserRoleGrants" SET "Active" = false '
         f'WHERE "UserID" = {user_id} AND "RoleID" = {role_id}',

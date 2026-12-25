@@ -33,11 +33,42 @@ def grant_role_nav_tree(psql: Callable[[str], str], role_id: int, scope_id: int)
           FOR v_node IN
             SELECT n."ID" FROM portal."NavTree" n WHERE n."NodePath" LIKE '/app%'
           LOOP
-            PERFORM portal.sp_grant_role_nav_node({role_id}, v_node, {scope_id});
+            PERFORM portal.sp_set_role_nav_access(
+              {role_id},
+              v_node,
+              {scope_id},
+              'write'::portal.nav_access_level,
+              'allow'::portal.access_effect,
+              true
+            );
           END LOOP;
         END $grant$;
         """
     )
+
+
+def grant_role_platform_nav_permissions(psql: Callable[[str], str], role_id: int) -> None:
+    """NavTree Required*Permission gates need platform.nav.* on the active role."""
+    psql(
+        f"""
+        INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
+        SELECT {role_id}, p."ID"
+        FROM "RBAC"."Permissions" p
+        WHERE p."Name" LIKE 'platform.nav%'
+          AND NOT EXISTS (
+            SELECT 1 FROM "RBAC"."Role_Permissions" rp
+            WHERE rp."RoleID" = {role_id} AND rp."PermissionID" = p."ID"
+          )
+        """
+    )
+
+
+def god_architect_role_id(psql: Callable[[str], str]) -> int:
+    return int(psql("SELECT portal.fn_god_architect_role_id()"))
+
+
+def grant_god_architect_to_user(psql: Callable[[str], str], user_id: int) -> None:
+    psql(f"SELECT portal.sp_security_meta_grant_god_architect_to_user({user_id})")
 
 
 def grant_organization_admin_nav_tree(psql: Callable[[str], str], scope_id: int) -> None:
@@ -57,6 +88,7 @@ def grant_organization_admin(psql: Callable[[str], str], org_id: int, user_id: i
         )
     )
     grant_organization_admin_nav_tree(psql, scope_id)
+    grant_role_platform_nav_permissions(psql, organization_admin_role_id(psql))
     return int(row)
 
 

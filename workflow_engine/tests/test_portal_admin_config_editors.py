@@ -101,6 +101,7 @@ def author_token(editor_env: dict[str, str]) -> str:
     from workflow_engine.tests.helpers.portal_session_test_helpers import (
         grant_organization_admin,
         grant_role_nav_tree,
+        grant_role_platform_nav_permissions,
         open_session_token,
     )
 
@@ -110,6 +111,7 @@ def author_token(editor_env: dict[str, str]) -> str:
     grant_organization_admin(psql, org_id, user_id)
     role_id = _author_role(env, user_id, scope_id)
     grant_role_nav_tree(psql, role_id, scope_id)
+    grant_role_platform_nav_permissions(psql, role_id)
     return open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
 
 
@@ -118,6 +120,7 @@ def reader_token(editor_env: dict[str, str]) -> str:
     """Role with every /app nav entitlement but no permissions (no platform.model.author)."""
     from workflow_engine.tests.helpers.portal_session_test_helpers import (
         grant_role_nav_tree,
+        grant_role_platform_nav_permissions,
         open_session_token,
     )
 
@@ -137,6 +140,7 @@ def reader_token(editor_env: dict[str, str]) -> str:
         env,
     )
     grant_role_nav_tree(psql, role_id, scope_id)
+    grant_role_platform_nav_permissions(psql, role_id)
     return open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
 
 

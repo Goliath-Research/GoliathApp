@@ -42,7 +42,7 @@ def test_production_env_defaults_fail_closed_without_openbao(monkeypatch: pytest
 
     assert is_production_env({"GOLIATH_ENV": "production"}) is True
     assert is_production_env({"GOLIATH_ENV": "goliath-prod"}) is True
-    assert is_production_env({"GOLIATH_ENV": "omics_production"}) is True
+    assert is_production_env({"GOLIATH_ENV": "tenant_production"}) is True
     assert is_production_env({"NODE_ENV": "production"}) is True
     assert is_production_env({"APP_ENV": "prod"}) is True
     assert is_production_env({"GOLIATH_REAL_DATA_TARGET": "1"}) is True
