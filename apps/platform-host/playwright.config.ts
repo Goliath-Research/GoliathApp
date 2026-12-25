@@ -43,6 +43,7 @@ export default defineConfig({
           ? {
               env: {
                 GOLIATH_PLATFORM_HOST_E2E_INTEGRATION: "1",
+                GOLIATH_PORTAL_RATE_LIMIT_RPS: "0",
                 ...(process.env.PGSSLMODE ? { PGSSLMODE: process.env.PGSSLMODE } : {}),
                 ...(process.env.PGSSLROOTCERT ? { PGSSLROOTCERT: process.env.PGSSLROOTCERT } : {}),
               } as Record<string, string>,

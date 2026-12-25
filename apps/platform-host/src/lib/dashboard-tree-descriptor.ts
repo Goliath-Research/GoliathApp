@@ -187,6 +187,11 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
     async paramSchema(node, childTypeKey) {
       const layout = opts.getLayout();
       const kind = (childTypeKey ?? node?.typeKey ?? "root") as DashboardNodeKind;
+      const initial = node ? findNodeParams(layout, node.key) : {};
+      // Widget/filter dialogs use DashboardWidgetParamForm; skip Meta catalog round-trips that block the tree UI.
+      if (kind.endsWith("_widget") || kind === "filter") {
+        return staticParamSchema(kind, initial);
+      }
       if (opts.catalogResolver && (childTypeKey || node)) {
         try {
           return await metaParamSchema(opts.catalogResolver, kind, childTypeKey ? null : node, layout);
@@ -194,7 +199,6 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
           /* fallback below */
         }
       }
-      const initial = node ? findNodeParams(layout, node.key) : {};
       return staticParamSchema(kind, initial);
     },
     async add(parent, childType, _position, document) {

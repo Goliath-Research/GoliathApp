@@ -390,6 +390,7 @@ def main() -> int:
                 f"GOLIATH_E2E_DENIED_SCOPE_ID={scope_b}",
                 f"GOLIATH_PLATFORM_HOST_DEV_LOGIN=1",
                 f"GOLIATH_PLATFORM_HOST_E2E_INTEGRATION=1",
+                f"GOLIATH_PORTAL_RATE_LIMIT_RPS=0",
                 f"PGSSLMODE={env.get('PGSSLMODE') or 'verify-full'}",
                 *([f"PGSSLROOTCERT={env['PGSSLROOTCERT']}"] if env.get("PGSSLROOTCERT") else []),
                 f"GOLIATH_PLATFORM_HOST_DEV_LOGIN_SECRET={DEV_SECRET}",

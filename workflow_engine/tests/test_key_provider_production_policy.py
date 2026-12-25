@@ -55,6 +55,27 @@ def test_production_env_defaults_fail_closed_without_openbao(monkeypatch: pytest
         secret_provider_from_env({"GOLIATH_ENV": "production"})
 
 
+def test_partial_env_dict_inherits_production_from_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Provider resolution must fail closed when the process is production but env omits GOLIATH_ENV."""
+    kek_file = _write_local_kek(tmp_path / "kek.json")
+    sec_file = tmp_path / "secrets.json"
+    sec_file.write_text("{}", encoding="utf-8")
+    partial = {
+        "GOLIATH_KEY_PROVIDER": "local",
+        "GOLIATH_LOCAL_KEK_FILE": str(kek_file),
+        "GOLIATH_SECRET_PROVIDER": "local",
+        "GOLIATH_LOCAL_SECRET_FILE": str(sec_file),
+    }
+    assert isinstance(key_provider_from_env(partial), LocalKeyProvider)
+    monkeypatch.setenv("GOLIATH_ENV", "production")
+    with pytest.raises(KeyProviderSecurityError, match="not allowed in production"):
+        key_provider_from_env(partial)
+    with pytest.raises(KeyProviderSecurityError, match="not allowed in production"):
+        secret_provider_from_env(partial)
+
+
 def test_local_key_and_secret_providers_are_refused_via_explicit_env(tmp_path: Path) -> None:
     kek_file = _write_local_kek(tmp_path / "kek.json")
     sec_file = tmp_path / "secrets.json"
