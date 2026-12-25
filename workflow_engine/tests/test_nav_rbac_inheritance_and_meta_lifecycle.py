@@ -17,6 +17,7 @@ import subprocess
 import uuid
 from enum import Enum
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import psycopg
@@ -26,6 +27,12 @@ SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
 APPLY_SH = SQL_PG / "apply_schema.sh"
 NAV_SEED = SQL_PG / "seed_platform_nav_tree.sql"
 PORTAL_TEST_PASSWORD = "nav_rbac_lifecycle_test_pw"
+
+
+def _scalar(cur: psycopg.Cursor[Any]) -> Any:
+    row = cur.fetchone()
+    assert row is not None
+    return row[0]
 
 
 def build_portal_conninfo() -> str:
@@ -262,10 +269,12 @@ def test_nav_tree_top_down_inheritance_and_precedence(rbac_env: dict[str, str]) 
     conninfo = build_portal_conninfo()
     with psycopg.connect(conninfo) as conn:
         role_id = int(
-            conn.execute(
-                "SELECT role_id FROM portal.sp_session_create_role(%s, %s)",
-                (admin_tok, f"BranchViewer-{uuid.uuid4().hex[:6]}"),
-            ).fetchone()[0]
+            _scalar(
+                conn.execute(
+                    "SELECT role_id FROM portal.sp_session_create_role(%s, %s)",
+                    (admin_tok, f"BranchViewer-{uuid.uuid4().hex[:6]}"),
+                )
+            )
         )
         # Ensure permission exists and is granted to viewer role.
         read_perm_id = int(
@@ -464,7 +473,7 @@ def test_multi_scope_platform_portal_protection_and_org_isolation(rbac_env: dict
         # 3. Verify Org A custom role is invisible to Org B and cannot be granted by Org B.
         role_a_name = f"AlphaCustomRole_{uuid.uuid4().hex[:6]}"
         role_a_id = int(
-            conn.execute("SELECT role_id FROM portal.sp_session_create_role(%s, %s)", (tok_a, role_a_name)).fetchone()[0]
+            _scalar(conn.execute("SELECT role_id FROM portal.sp_session_create_role(%s, %s)", (tok_a, role_a_name)))
         )
         roles_b = {r[1] for r in conn.execute("SELECT role_id, name FROM portal.sp_session_list_roles(%s)", (tok_b,)).fetchall()}
         assert role_a_name not in roles_b
@@ -538,28 +547,36 @@ def test_meta_delete_policy_inheritance_soft_delete_restore_and_links(rbac_env: 
 
         # Insert objects on child_cls (inherits soft_delete), target_cls, hard_cls.
         child_obj = int(
-            conn.execute(
-                "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-                (tok, child_cls, json.dumps({"Title": "Patient Sample A"})),
-            ).fetchone()[0]
+            _scalar(
+                conn.execute(
+                    "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
+                    (tok, child_cls, json.dumps({"Title": "Patient Sample A"})),
+                )
+            )
         )
         tgt_1 = int(
-            conn.execute(
-                "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-                (tok, target_cls, json.dumps({"Title": "Target 1"})),
-            ).fetchone()[0]
+            _scalar(
+                conn.execute(
+                    "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
+                    (tok, target_cls, json.dumps({"Title": "Target 1"})),
+                )
+            )
         )
         tgt_2 = int(
-            conn.execute(
-                "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-                (tok, target_cls, json.dumps({"Title": "Target 2"})),
-            ).fetchone()[0]
+            _scalar(
+                conn.execute(
+                    "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
+                    (tok, target_cls, json.dumps({"Title": "Target 2"})),
+                )
+            )
         )
         hard_obj = int(
-            conn.execute(
-                "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-                (tok, hard_cls, json.dumps({"Title": "Ephemeral"})),
-            ).fetchone()[0]
+            _scalar(
+                conn.execute(
+                    "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
+                    (tok, hard_cls, json.dumps({"Title": "Ephemeral"})),
+                )
+            )
         )
 
         # Test instance Meta Links CRUD + MaxCard enforcement.
@@ -576,10 +593,12 @@ def test_meta_delete_policy_inheritance_soft_delete_restore_and_links(rbac_env: 
             )
         )
         link_id = int(
-            conn.execute(
-                "SELECT portal.sp_session_meta_link_create(%s, %s, %s, %s)",
-                (tok, child_obj, ml_id, tgt_1),
-            ).fetchone()[0]
+            _scalar(
+                conn.execute(
+                    "SELECT portal.sp_session_meta_link_create(%s, %s, %s, %s)",
+                    (tok, child_obj, ml_id, tgt_1),
+                )
+            )
         )
         links = conn.execute(
             "SELECT link_id, link_name, obj_id2 FROM portal.sp_session_meta_link_list(%s, %s)",
@@ -594,7 +613,9 @@ def test_meta_delete_policy_inheritance_soft_delete_restore_and_links(rbac_env: 
             )
         conn.execute("SELECT portal.sp_session_meta_link_delete(%s, %s)", (tok, link_id))
         assert (
-            conn.execute("SELECT count(*) FROM portal.sp_session_meta_link_list(%s, %s)", (tok, child_obj)).fetchone()[0]
+            _scalar(
+                conn.execute("SELECT count(*) FROM portal.sp_session_meta_link_list(%s, %s)", (tok, child_obj))
+            )
             == 0
         )
 
@@ -684,30 +705,34 @@ def test_meta_delete_policy_inheritance_soft_delete_restore_and_links(rbac_env: 
         # Step-up retention purge physically deletes soft_delete object and refuses no_delete object.
         # Ensure god_architect / security_admin step-up on child2 on parent_cls (soft_delete).
         child2_obj = int(
-            conn.execute(
-                "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-                (tok, parent_cls, json.dumps({"Title": "Purgeable"})),
-            ).fetchone()[0]
+            _scalar(
+                conn.execute(
+                    "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
+                    (tok, parent_cls, json.dumps({"Title": "Purgeable"})),
+                )
+            )
         )
         god_role = int(_psql("SELECT portal.fn_god_architect_role_id()", env))
         _psql("SELECT portal.sp_security_meta_grant_god_architect_to_user(1)", env)
         god_tok = open_session_token(lambda s: _psql(s, env), 1, scope_id=scope_id, role_id=god_role)
         conn.execute("SELECT * FROM portal.sp_session_record_step_up(%s, ARRAY['mfa']::text[], NULL, NULL)", (god_tok,))
         pol_obj = int(
-            conn.execute(
-                "SELECT portal.sp_session_meta_obj_insert(%s, 'platform/RetentionPolicy', %s::jsonb)",
-                (
-                    god_tok,
-                    json.dumps(
-                        {
-                            "Label": f"Ret-{suffix}",
-                            "Scope": "meta.object",
-                            "RetentionDays": 0,
-                            "LegalHold": False,
-                        }
+            _scalar(
+                conn.execute(
+                    "SELECT portal.sp_session_meta_obj_insert(%s, 'platform/RetentionPolicy', %s::jsonb)",
+                    (
+                        god_tok,
+                        json.dumps(
+                            {
+                                "Label": f"Ret-{suffix}",
+                                "Scope": "meta.object",
+                                "RetentionDays": 0,
+                                "LegalHold": False,
+                            }
+                        ),
                     ),
-                ),
-            ).fetchone()[0]
+                )
+            )
         )
         purge_rows = conn.execute(
             "SELECT obj_id, purged, reason FROM portal.sp_session_purge_expired_objects(%s, %s, %s::integer[], 'Retention expiry')",

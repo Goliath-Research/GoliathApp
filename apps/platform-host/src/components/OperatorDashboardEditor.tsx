@@ -520,6 +520,7 @@ export function OperatorDashboardEditor({
           setEditorTab("tree");
           setViewMode(false);
           setDrawerOpen(true);
+          void refreshViews();
         }}
         onView={(d) => {
           setActiveDashboardId(d.dashboardId);
