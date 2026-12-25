@@ -146,6 +146,18 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       if (parent == null) return { types: [] };
       const layout = opts.getLayout();
       const parentKind = resolveDashboardParentKind(parent.typeKey, parent.key);
+      const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
+      if (parent.key === "root") {
+        let rootTypes = filterDashboardChildTypesByCardinality(
+          fallbackDashboardChildTypes("root"),
+          nodeRows,
+          parent.key,
+        );
+        if (rootTypes.length === 0) {
+          rootTypes = fallbackDashboardChildTypes("root");
+        }
+        return { types: rootTypes };
+      }
       const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
       let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parentKind);
       // Prefer local fallback rules so Add child is not blocked on slow meta-tree APIs in CI.
@@ -157,7 +169,6 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
           /* keep empty; handled below */
         }
       }
-      const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
       const rowWidthUsed = parentKind === "row" ? rowWidgetWidthSum(layout.tree.nodes, parent.key) : undefined;
       let filtered = filterDashboardChildTypesByCardinality(types, nodeRows, parent.key);
       if (filtered.length === 0 && types.length > 0) {

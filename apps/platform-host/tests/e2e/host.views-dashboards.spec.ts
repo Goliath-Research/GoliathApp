@@ -58,7 +58,12 @@ test.describe("views and dashboards editors", () => {
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 15_000 });
 
     await page.reload();
+    const widgetsLoad = page.waitForResponse(
+      (r) => r.request().method() === "GET" && /\/api\/portal\/dashboards\/\d+\/widgets$/.test(r.url()) && r.ok(),
+      { timeout: 30_000 },
+    );
     await page.getByRole("button", { name: `Edit ${dashTitle}` }).click();
+    await widgetsLoad;
     await page.getByRole("tab", { name: "Advanced" }).click();
     await expect(page.getByLabel("Widget title")).toHaveCount(1, { timeout: 30_000 });
   });

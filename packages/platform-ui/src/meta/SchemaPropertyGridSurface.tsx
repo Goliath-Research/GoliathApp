@@ -323,11 +323,12 @@ export function SchemaPropertyGridSurface({
       // Flattened schema validates instance documents; bundled JSON Schema uses allOf merges
       // that reject partial UI payloads when links/refs are not expanded in the editor snapshot.
       const validationSchema = schema;
-      const forValidation = { ...initialDocument, ...document };
-      for (const key of Object.keys(forValidation)) {
-        if (forValidation[key] === null) {
-          delete forValidation[key];
-        }
+      const forValidation: Record<string, unknown> = {};
+      const planned = new Set(plans.map((p) => p.fieldName));
+      for (const [key, value] of Object.entries({ ...initialDocument, ...document })) {
+        if (!planned.has(key)) continue;
+        if (value === null) continue;
+        forValidation[key] = value;
       }
       const rootErr = validateSubSchema(validationSchema, forValidation);
       if (rootErr) {
