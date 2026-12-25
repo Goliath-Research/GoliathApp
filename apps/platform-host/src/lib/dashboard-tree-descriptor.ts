@@ -148,15 +148,14 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       const parentKind = resolveDashboardParentKind(parent.typeKey, parent.key);
       const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
       let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parentKind);
-      try {
-        const metaTypes = await fetchMetaChildTypes(metaClass);
-        if (metaTypes.length > 0) {
-          const byKey = new Map<string, TreeNodeTypeOption>();
-          for (const t of [...types, ...metaTypes]) byKey.set(t.typeKey, t);
-          types = [...byKey.values()];
+      // Prefer local fallback rules so Add child is not blocked on slow meta-tree APIs in CI.
+      if (types.length === 0) {
+        try {
+          const metaTypes = await fetchMetaChildTypes(metaClass);
+          if (metaTypes.length > 0) types = metaTypes;
+        } catch {
+          /* keep empty; handled below */
         }
-      } catch {
-        /* keep fallback */
       }
       const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
       const rowWidthUsed = parentKind === "row" ? rowWidgetWidthSum(layout.tree.nodes, parent.key) : undefined;

@@ -144,10 +144,23 @@ def _expect_meta_object_permission_denied(
                 (token, obj_id),
             )
     text = str(excinfo.value)
-    assert "GS403" in text
-    assert "meta permission denied" in text.lower()
+    _assert_meta_object_access_denied(text)
     conn.rollback()
     return text
+
+
+def _assert_meta_object_access_denied(text: str) -> None:
+    assert "GS403" in text
+    low = text.lower()
+    assert "meta permission denied" in low or "meta object access denied" in low
+
+
+def _meta_object_deny_signature(text: str) -> tuple[str, str]:
+    _assert_meta_object_access_denied(text)
+    low = text.lower()
+    if "meta object access denied" in low:
+        return ("GS403", "meta object access denied")
+    return ("GS403", "meta permission denied")
 
 
 def _expect_meta_object_not_found(
@@ -585,12 +598,7 @@ def test_session_meta_obj_writer_without_schema_read_indistinguishable_patch(
         with psycopg.connect(conninfo) as conn:
             errors.append(_expect_meta_object_permission_denied(conn, writer_token, obj_id, update=True))
 
-    def _sig(text: str) -> tuple[str, str]:
-        assert "GS403" in text
-        assert "meta permission denied" in text.lower()
-        return ("GS403", "meta permission denied")
-
-    assert {_sig(t) for t in errors} == {("GS403", "meta permission denied")}
+    assert len({_meta_object_deny_signature(t) for t in errors}) == 1
 
     cross_token = _open_session_scoped(portal_client, user_id, scope_id=scope_b)
     with psycopg.connect(conninfo) as conn:

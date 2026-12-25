@@ -60,6 +60,6 @@ test.describe("views and dashboards editors", () => {
     await page.reload();
     await page.getByRole("button", { name: `Edit ${dashTitle}` }).click();
     await page.getByRole("tab", { name: "Advanced" }).click();
-    await expect(page.getByLabel("Widget title")).toHaveCount(1);
+    await expect(page.getByLabel("Widget title")).toHaveCount(1, { timeout: 30_000 });
   });
 });

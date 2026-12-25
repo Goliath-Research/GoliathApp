@@ -120,7 +120,6 @@ function mergeWorkflowStepParamSchema(
     type: "object",
     properties,
     required: [...required],
-    additionalProperties: false,
   };
   const initialDocument: Record<string, unknown> = {};
   if (node) {
