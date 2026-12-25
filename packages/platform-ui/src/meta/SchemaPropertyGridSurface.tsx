@@ -340,7 +340,6 @@ export function SchemaPropertyGridSurface({
 
   const submitBlockMessage = useMemo((): string | null => {
     if (!onSubmit || disabled) return null;
-    if (buildDocument({ silent: true }) !== null) return null;
     const missing: string[] = [];
     for (const plan of plans) {
       if (!plan.required) continue;
@@ -368,9 +367,8 @@ export function SchemaPropertyGridSurface({
     if (missing.length > 0) {
       return `Fill required fields: ${missing.join(", ")}`;
     }
-    return "Complete all required fields before saving.";
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- buildDocument tracks form state
-  }, [onSubmit, disabled, primitiveValues, objectValues, arrayValues, plans, initialDocument, schema]);
+    return null;
+  }, [onSubmit, disabled, primitiveValues, objectValues, arrayValues, plans]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();

@@ -147,21 +147,10 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       const layout = opts.getLayout();
       const parentKind = resolveDashboardParentKind(parent.typeKey, parent.key);
       const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
-      if (parent.key === "root") {
-        let rootTypes = filterDashboardChildTypesByCardinality(
-          fallbackDashboardChildTypes("root"),
-          nodeRows,
-          parent.key,
-        );
-        if (rootTypes.length === 0) {
-          rootTypes = fallbackDashboardChildTypes("root");
-        }
-        return { types: rootTypes };
-      }
-      const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
+      const rowWidthUsed = parentKind === "row" ? rowWidgetWidthSum(layout.tree.nodes, parent.key) : undefined;
       let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parentKind);
-      // Prefer local fallback rules so Add child is not blocked on slow meta-tree APIs in CI.
       if (types.length === 0) {
+        const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
         try {
           const metaTypes = await fetchMetaChildTypes(metaClass);
           if (metaTypes.length > 0) types = metaTypes;
@@ -169,13 +158,9 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
           /* keep empty; handled below */
         }
       }
-      const rowWidthUsed = parentKind === "row" ? rowWidgetWidthSum(layout.tree.nodes, parent.key) : undefined;
       let filtered = filterDashboardChildTypesByCardinality(types, nodeRows, parent.key);
       if (filtered.length === 0 && types.length > 0) {
         filtered = types;
-      }
-      if (filtered.length === 0) {
-        filtered = fallbackDashboardChildTypes(parentKind);
       }
       if (parentKind === "row" && rowWidthUsed != null && rowWidthUsed >= 12) {
         return {
@@ -188,9 +173,6 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
             rowWidthUsed,
           }),
         };
-      }
-      if (filtered.length === 0 && parent.key === "root") {
-        filtered = fallbackDashboardChildTypes("root");
       }
       if (filtered.length === 0) {
         return {

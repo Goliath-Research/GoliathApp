@@ -125,6 +125,20 @@ def _grant_meta_permissions_scoped(
     return _grant_meta_permissions(env, user_id, permissions, scope_id=scope_id)
 
 
+def _revoke_role_permission(env: dict[str, str], role_id: int, permission: str) -> None:
+    perm = permission.replace("'", "''")
+    _psql(
+        f"""
+        DELETE FROM "RBAC"."Role_Permissions" rp
+        USING "RBAC"."Permissions" p
+        WHERE rp."RoleID" = {role_id}
+          AND rp."PermissionID" = p."ID"
+          AND p."Name" = '{perm}'
+        """,
+        env,
+    )
+
+
 def _expect_meta_object_permission_denied(
     conn: psycopg.Connection,
     token: str,
@@ -584,18 +598,21 @@ def test_session_meta_obj_writer_without_schema_read_indistinguishable_patch(
     )
     conninfo = build_portal_conninfo()
     in_scope_id = _meta_obj_insert(conninfo, admin_token, {"Caption": "InScope", "Seq": 2})
-    _grant_meta_permissions_scoped(
+    role_b = _grant_meta_permissions_scoped(
         portal_meta_env,
         user_id,
         scope_b,
         ("meta.object.write",),
     )
-    _grant_meta_permissions_scoped(
+    role_a = _grant_meta_permissions_scoped(
         portal_meta_env,
         user_id,
         scope_a,
         ("meta.object.write",),
     )
+    for role_id in (role_a, role_b):
+        _revoke_role_permission(portal_meta_env, role_id, "meta.schema.read")
+        _revoke_role_permission(portal_meta_env, role_id, "meta.object.read")
     writer_token = _open_session_scoped(portal_client, user_id, scope_id=scope_a)
     never_allocated_id = int(
         _psql(
