@@ -50,6 +50,14 @@ export function devLoginUserId(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+/** When set, dev-establish pins portal.sp_session_set_active_role for E2E (multi-role principals). */
+export function devLoginActiveRoleId(): number | null {
+  const raw = process.env.GOLIATH_E2E_ACTIVE_ROLE_ID?.trim();
+  if (!raw) return null;
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
 export function devLoginSecret(): string | null {
   const secret = process.env.GOLIATH_PLATFORM_HOST_DEV_LOGIN_SECRET?.trim();
   return secret || null;

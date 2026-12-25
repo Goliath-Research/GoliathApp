@@ -244,12 +244,12 @@ def _grant_organization_admin(env: dict[str, str], org_id: int, user_id: int, sc
         )
     )
     _grant_role_nav_tree(env, org_admin_role, scope_id)
-    nav_perm_ids = _psql(
-        """SELECT string_agg("ID"::text, ',') FROM "RBAC"."Permissions" WHERE "Name" LIKE 'platform.nav%'""",
-        env,
-    )
-    if nav_perm_ids:
-        for perm_id in nav_perm_ids.split(","):
+    for perm in ("meta.schema.read", "meta.object.read", "platform.security.admin", "inv.read"):
+        perm_id = _psql(
+            f"""SELECT "ID" FROM "RBAC"."Permissions" WHERE "Name" = '{perm}' LIMIT 1""",
+            env,
+        )
+        if perm_id:
             _psql(
                 f"""
                 INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
@@ -275,10 +275,6 @@ def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
             env,
         )
     )
-    nav_perm_ids = _psql(
-        """SELECT string_agg("ID"::text, ',') FROM "RBAC"."Permissions" WHERE "Name" LIKE 'platform.nav%'""",
-        env,
-    )
     perms = [
         "meta.schema.read",
         "meta.object.read",
@@ -288,19 +284,6 @@ def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
         "inv.read",
         "core.organization.read",
     ]
-    if nav_perm_ids:
-        for perm_id in nav_perm_ids.split(","):
-            _psql(
-                f"""
-                INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
-                SELECT {role_id}, {perm_id}
-                WHERE NOT EXISTS (
-                  SELECT 1 FROM "RBAC"."Role_Permissions"
-                  WHERE "RoleID" = {role_id} AND "PermissionID" = {perm_id}
-                )
-                """,
-                env,
-            )
     for perm in perms:
         perm_id = _psql(
             f"""SELECT "ID" FROM "RBAC"."Permissions" WHERE "Name" = '{perm}' LIMIT 1""",
@@ -385,6 +368,8 @@ def main() -> int:
     _seed_scope_contract(env, org_a_id, scope_a, org_admin_role)
     e2e_role_id = _grant_scoped(env, user_a, scope_a)
     _psql(f"SELECT portal.sp_security_meta_grant_god_architect_to_user({user_a})", env)
+    god_role_id = int(_psql("SELECT portal.fn_god_architect_role_id()", env))
+    _grant_role_nav_tree(env, god_role_id, scope_a)
     _seed_scope_contract(env, org_a_id, scope_a, e2e_role_id)
 
     email_b = f"e2e-denied-{uuid.uuid4().hex[:8]}@test"
@@ -430,6 +415,7 @@ def main() -> int:
         "\n".join(
             [
                 f"GOLIATH_P1_DEV_LOGIN_USER_ID={user_a}",
+                f"GOLIATH_E2E_ACTIVE_ROLE_ID={god_role_id}",
                 f"GOLIATH_E2E_SCOPE_ID={scope_a}",
                 f"GOLIATH_E2E_DENIED_USER_ID={user_b}",
                 f"GOLIATH_E2E_SCOPE_B_ID={scope_b}",

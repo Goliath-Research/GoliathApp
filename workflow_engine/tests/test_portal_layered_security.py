@@ -159,7 +159,7 @@ def test_class_inheritance_and_session_get(layered_env: dict[str, str]) -> None:
     with psycopg.connect(build_portal_conninfo()) as conn:
         insert_row = conn.execute(
             "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-            (admin_token, layer_root, '{"Label": "LayeredTest"}'),
+            (admin_token, layer_root, "{}"),
         ).fetchone()
         assert insert_row is not None
         obj_id = insert_row[0]
@@ -237,7 +237,7 @@ def test_object_deny_gs403(layered_env: dict[str, str]) -> None:
     with psycopg.connect(build_portal_conninfo()) as conn:
         obj_row = conn.execute(
             "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-            (token, layer_root, '{"Label": "DenyMe"}'),
+            (token, layer_root, "{}"),
         ).fetchone()
         assert obj_row is not None
         obj_id = obj_row[0]

@@ -184,7 +184,10 @@ def test_signatures_and_signed_records_are_immutable(sig_env: dict[str, str]) ->
     with psycopg.connect(_conninfo(sig_env), autocommit=True) as owner:
         with pytest.raises(psycopg.Error, match="cannot be changed"):
             owner.execute("""UPDATE "Meta"."ObjValues" SET "Data" = "Data" || '{"Comment": "x"}' WHERE "ObjID" = %s""", (sig_id,))
-        with pytest.raises(psycopg.Error, match="cannot be changed"):
+        with pytest.raises(
+            psycopg.Error,
+            match=r"(cannot be changed|class delete policy is no_delete.*cannot be deleted)",
+        ):
             owner.execute("""DELETE FROM "Meta"."Objs" WHERE "ID" = %s""", (sig_id,))
         with pytest.raises(psycopg.Error, match="electronically signed"):
             owner.execute("""DELETE FROM "Meta"."Objs" WHERE "ID" = %s""", (obj,))

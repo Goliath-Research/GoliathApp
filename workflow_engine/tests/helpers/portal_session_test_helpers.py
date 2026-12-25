@@ -47,20 +47,33 @@ def grant_role_nav_tree(psql: Callable[[str], str], role_id: int, scope_id: int)
     )
 
 
+_NAV_GATE_PERMISSIONS: tuple[str, ...] = (
+    "meta.schema.read",
+    "meta.object.read",
+    "platform.security.admin",
+    "inv.read",
+)
+
+
+def grant_role_nav_gate_permissions(psql: Callable[[str], str], role_id: int) -> None:
+    """NavTree RequiredReadPermission values from seed_platform_nav_tree.sql (not platform.nav.* labels)."""
+    for perm in _NAV_GATE_PERMISSIONS:
+        psql(
+            f"""
+            INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
+            SELECT {role_id}, p."ID"
+            FROM "RBAC"."Permissions" p
+            WHERE p."Name" = '{perm}'
+              AND NOT EXISTS (
+                SELECT 1 FROM "RBAC"."Role_Permissions" rp
+                WHERE rp."RoleID" = {role_id} AND rp."PermissionID" = p."ID"
+              )
+            """
+        )
+
+
 def grant_role_platform_nav_permissions(psql: Callable[[str], str], role_id: int) -> None:
-    """NavTree Required*Permission gates need platform.nav.* on the active role."""
-    psql(
-        f"""
-        INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
-        SELECT {role_id}, p."ID"
-        FROM "RBAC"."Permissions" p
-        WHERE p."Name" LIKE 'platform.nav%'
-          AND NOT EXISTS (
-            SELECT 1 FROM "RBAC"."Role_Permissions" rp
-            WHERE rp."RoleID" = {role_id} AND rp."PermissionID" = p."ID"
-          )
-        """
-    )
+    grant_role_nav_gate_permissions(psql, role_id)
 
 
 def god_architect_role_id(psql: Callable[[str], str]) -> int:

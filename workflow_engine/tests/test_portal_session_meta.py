@@ -18,7 +18,7 @@ from workflow_engine.tests.helpers.portal_session_test_helpers import (
     god_architect_role_id,
     grant_god_architect_to_user,
     grant_role_nav_tree,
-    grant_role_platform_nav_permissions,
+    grant_role_nav_gate_permissions,
 )
 
 SQL_PG = Path(__file__).resolve().parents[1] / "sql_pg"
@@ -112,7 +112,7 @@ def _grant_meta_permissions(
     if scope_id is not None:
         psql = lambda sql: _psql(sql, env)  # noqa: E731
         grant_role_nav_tree(psql, role_id, scope_id)
-        grant_role_platform_nav_permissions(psql, role_id)
+        grant_role_nav_gate_permissions(psql, role_id)
     return role_id
 
 
@@ -227,7 +227,7 @@ def _open_session_portal_platform_writer(
     grant_god_architect_to_user(psql, user_id)
     god_role = god_architect_role_id(psql)
     grant_role_nav_tree(psql, god_role, scope_id)
-    grant_role_platform_nav_permissions(psql, god_role)
+    grant_role_nav_gate_permissions(psql, god_role)
     return _open_session_scoped(portal_client, user_id, scope_id=scope_id, role_id=god_role)
 
 
@@ -509,11 +509,11 @@ def test_session_meta_obj_cross_scope_read_denied(
     scope_a = _create_org_scope(portal_meta_env, f"MetaScopeA-{user_id}")
     scope_b = _create_org_scope(portal_meta_env, f"MetaScopeB-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_a)
-    _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_b)
+    role_b = _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_b)
     token_a = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_a)
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(conninfo, token_a, {"Caption": "TenantA", "Seq": 9})
-    token_b = _open_session_scoped(portal_client, user_id, scope_id=scope_b)
+    token_b = _open_session_scoped(portal_client, user_id, scope_id=scope_b, role_id=role_b)
     with psycopg.connect(conninfo) as conn:
         _expect_meta_object_not_found(conn, token_b, obj_id)
 
@@ -526,11 +526,11 @@ def test_session_meta_obj_cross_scope_update_denied(
     scope_a = _create_org_scope(portal_meta_env, f"MetaUpdA-{user_id}")
     scope_b = _create_org_scope(portal_meta_env, f"MetaUpdB-{user_id}")
     _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_a)
-    _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_b)
+    role_b = _grant_meta_permissions_scoped(portal_meta_env, user_id, scope_b)
     token_a = _open_session_portal_platform_writer(portal_client, portal_meta_env, user_id, scope_a)
     conninfo = build_portal_conninfo()
     obj_id = _meta_obj_insert(conninfo, token_a, {"Caption": "UpdA", "Seq": 4})
-    token_b = _open_session_scoped(portal_client, user_id, scope_id=scope_b)
+    token_b = _open_session_scoped(portal_client, user_id, scope_id=scope_b, role_id=role_b)
     with psycopg.connect(conninfo) as conn:
         _expect_meta_object_not_found(conn, token_b, obj_id, update=True)
 
