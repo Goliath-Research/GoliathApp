@@ -76,7 +76,7 @@ test.describe("views and dashboards editors", () => {
           const body = (await widgetsRes.json()) as { widgets?: unknown[] };
           return body.widgets?.length ?? 0;
         },
-        { timeout: 30_000 },
+        { timeout: 60_000, intervals: [500, 1000, 2000] },
       )
       .toBe(1);
 

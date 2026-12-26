@@ -15,37 +15,17 @@ async function treeNodeKey(nodeRow: Locator): Promise<string> {
   return testId.slice("dashboard-tree-editor-node-".length);
 }
 
-async function openAddChildSubmenu(tree: Locator, nodeKey: string) {
-  const page = tree.page();
-  const menu = page.getByTestId("dashboard-tree-editor-context-menu");
+/** Open the + menu, expand Add child, and pick a type (matches workflow tree E2E). */
+async function addChildFromTreeRow(page: Page, tree: Locator, nodeKey: string, childType: string) {
   const rowLi = tree.getByTestId(`dashboard-tree-editor-node-${nodeKey}`);
-  const addBtn = rowLi.getByTestId(`dashboard-tree-editor-add-child-${nodeKey}`);
-  const addChild = menu.getByTestId("dashboard-tree-editor-context-menu-add-child");
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await addBtn.scrollIntoViewIfNeeded();
-    await addBtn.click();
-    await expect(menu).toBeVisible();
-    try {
-      await expect(addChild).toBeEnabled({ timeout: 15_000 });
-      await addChild.click();
-      return menu;
-    } catch {
-      await page.keyboard.press("Escape");
-      await expect(menu).toBeHidden({ timeout: 5_000 });
-    }
-  }
-  await addBtn.click();
-  await expect(menu).toBeVisible();
-  await expect(addChild).toBeEnabled({ timeout: 30_000 });
-  await addChild.click();
-  return menu;
-}
-
-async function pickChildType(menu: Locator, typeKey: string) {
-  await expect(menu.getByTestId(`dashboard-tree-editor-context-menu-child-type-${typeKey}`)).toBeVisible({
-    timeout: 15_000,
-  });
-  await menu.getByTestId(`dashboard-tree-editor-context-menu-child-type-${typeKey}`).click();
+  await rowLi.scrollIntoViewIfNeeded();
+  await rowLi.getByTestId(`dashboard-tree-editor-add-child-${nodeKey}`).click();
+  const menu = page.getByTestId("dashboard-tree-editor-context-menu");
+  await expect(menu).toBeVisible({ timeout: 15_000 });
+  await menu.getByTestId("dashboard-tree-editor-context-menu-add-child").click();
+  const childItem = menu.getByTestId(`dashboard-tree-editor-context-menu-child-type-${childType}`);
+  await expect(childItem).toBeVisible({ timeout: 30_000 });
+  await childItem.click();
 }
 
 async function openNewDashboardTreeEditor(page: Page, dashTitle: string) {
@@ -72,7 +52,7 @@ test.describe("dashboard tree editor", () => {
   );
 
   test("dashboard tree: menu, chart widget form, diagram, advanced", async ({ page }, testInfo) => {
-    test.setTimeout(180_000);
+    test.setTimeout(120_000);
     const suffix = `${Date.now().toString(36)}`;
     const viewTitle = `E2E Dash chart view ${suffix}`;
     const dashTitle = `E2E Dash tree ${suffix}`;
@@ -89,12 +69,11 @@ test.describe("dashboard tree editor", () => {
     const tree = page.getByTestId("dashboard-tree-editor");
     const root = tree.getByTestId("dashboard-tree-editor-node-root");
     await expect(root).toBeVisible({ timeout: 15_000 });
-    const menu = await openAddChildSubmenu(tree, "root");
+    await addChildFromTreeRow(page, tree, "root", "row");
     await page.screenshot({
       path: artifactScreenshotPath(testInfo, "operator-dashboard-tree-menu.png"),
       fullPage: false,
     });
-    await pickChildType(menu, "row");
     await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
     const rowHeight = page.getByLabel("Row height");
     if (await rowHeight.count()) {
@@ -107,11 +86,11 @@ test.describe("dashboard tree editor", () => {
     await expect(rowNode).toBeVisible({ timeout: 15_000 });
     const rowKey = await treeNodeKey(rowNode);
 
-    const rowMenu = await openAddChildSubmenu(tree, rowKey);
-    await pickChildType(rowMenu, "chart_widget");
+    await addChildFromTreeRow(page, tree, rowKey, "chart_widget");
     await expect(page.getByTestId("dashboard-tree-editor-dialog")).toBeVisible();
     const picker = page.locator(".dashboard-view-picker");
-    await expect(picker).toBeVisible();
+    await expect(picker).toBeVisible({ timeout: 15_000 });
+    await expect(picker.getByRole("radio", { name: viewTitle })).toBeVisible({ timeout: 30_000 });
     await picker.getByRole("radio", { name: viewTitle }).check();
     await page.getByLabel("Chart type").selectOption("bar");
     const fieldSelects = page.locator(".dashboard-widget-param-form select");
