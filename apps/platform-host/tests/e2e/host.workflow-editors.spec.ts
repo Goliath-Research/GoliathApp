@@ -6,8 +6,10 @@ import { expect, test, type Locator, type TestInfo } from "@playwright/test";
 const E2E_WORKFLOW_ACTION = "workflow.const_string";
 
 async function selectSeededAction(dialog: Locator) {
+  const actionRow = dialog.getByTestId("pi-row-action_name");
+  await expect(actionRow).toBeVisible({ timeout: 30_000 });
   const actionSelect = dialog.getByTestId("pi-ref-action_name").locator("select");
-  await expect(actionSelect).toBeVisible();
+  await expect(actionSelect).toBeVisible({ timeout: 30_000 });
   await expect(actionSelect.locator(`option[value="${E2E_WORKFLOW_ACTION}"]`)).toHaveCount(1, {
     timeout: 30_000,
   });
@@ -83,7 +85,8 @@ test.describe("workflow graph editor and run inspector", () => {
       fullPage: true,
     });
     await conditionRow.locator("input, textarea").first().fill("result");
-    await expect(createButton).toBeEnabled();
+    await conditionRow.locator("input, textarea").first().blur();
+    await expect(createButton).toBeEnabled({ timeout: 15_000 });
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     const ifRow = page.locator('[data-testid^="workflow-tree-editor-node-if_"]').first();

@@ -36,8 +36,8 @@ describe("request-guards", () => {
       checkCsrfOrigin(
         "POST",
         "/api/portal/save",
-        headersOf({ origin: "https://omics.goliathresearch.com", host: "app.goliathresearch.com" }),
-        { GOLIATH_PLATFORM_ALLOWED_ORIGINS: "https://omics.goliathresearch.com" },
+        headersOf({ origin: "https://tenant.goliathresearch.com", host: "app.goliathresearch.com" }),
+        { GOLIATH_PLATFORM_ALLOWED_ORIGINS: "https://tenant.goliathresearch.com" },
       ),
     ).toEqual({ allowed: true });
 

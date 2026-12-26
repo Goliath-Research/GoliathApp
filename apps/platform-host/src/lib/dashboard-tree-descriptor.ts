@@ -35,9 +35,21 @@ export type DashboardTreeDescriptorOptions = {
   fetchViewOutputFields: (viewId: number) => Promise<Array<{ field: string; label: string }>>;
 };
 
+const META_CHILD_TYPES_FETCH_MS = 8_000;
+
 async function fetchMetaChildTypes(metaClass: string): Promise<TreeNodeTypeOption[]> {
   const q = new URLSearchParams({ class: metaClass });
-  const res = await fetch(`/api/portal/meta-tree/child-types?${q}`, { credentials: "same-origin" });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), META_CHILD_TYPES_FETCH_MS);
+  let res: Response;
+  try {
+    res = await fetch(`/api/portal/meta-tree/child-types?${q}`, {
+      credentials: "same-origin",
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   const body = (await res.json().catch(() => ({}))) as {
     types?: Array<{
       className: string;
@@ -134,26 +146,21 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
       if (parent == null) return { types: [] };
       const layout = opts.getLayout();
       const parentKind = resolveDashboardParentKind(parent.typeKey, parent.key);
-      const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
-      let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parentKind);
-      try {
-        const metaTypes = await fetchMetaChildTypes(metaClass);
-        if (metaTypes.length > 0) {
-          const byKey = new Map<string, TreeNodeTypeOption>();
-          for (const t of [...types, ...metaTypes]) byKey.set(t.typeKey, t);
-          types = [...byKey.values()];
-        }
-      } catch {
-        /* keep fallback */
-      }
       const nodeRows = layout.tree.nodes.map((n) => ({ parentKey: n.parentKey, kind: n.kind }));
       const rowWidthUsed = parentKind === "row" ? rowWidgetWidthSum(layout.tree.nodes, parent.key) : undefined;
+      let types: TreeNodeTypeOption[] = fallbackDashboardChildTypes(parentKind);
+      if (types.length === 0) {
+        const metaClass = dashboardKindToMetaClass(parentKind as DashboardNodeKind);
+        try {
+          const metaTypes = await fetchMetaChildTypes(metaClass);
+          if (metaTypes.length > 0) types = metaTypes;
+        } catch {
+          /* keep empty; handled below */
+        }
+      }
       let filtered = filterDashboardChildTypesByCardinality(types, nodeRows, parent.key);
       if (filtered.length === 0 && types.length > 0) {
         filtered = types;
-      }
-      if (filtered.length === 0) {
-        filtered = fallbackDashboardChildTypes(parentKind);
       }
       if (parentKind === "row" && rowWidthUsed != null && rowWidthUsed >= 12) {
         return {
@@ -166,9 +173,6 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
             rowWidthUsed,
           }),
         };
-      }
-      if (filtered.length === 0 && parent.key === "root") {
-        filtered = fallbackDashboardChildTypes("root");
       }
       if (filtered.length === 0) {
         return {
@@ -187,14 +191,21 @@ export function createDashboardTreeDescriptor(opts: DashboardTreeDescriptorOptio
     async paramSchema(node, childTypeKey) {
       const layout = opts.getLayout();
       const kind = (childTypeKey ?? node?.typeKey ?? "root") as DashboardNodeKind;
-      if (opts.catalogResolver && (childTypeKey || node)) {
+      const initial = node ? findNodeParams(layout, node.key) : {};
+      // New nodes use local static schemas so create dialogs are not blocked on Meta catalog loads (CI).
+      if (childTypeKey) {
+        return staticParamSchema(kind, {});
+      }
+      if (kind.endsWith("_widget") || kind === "filter") {
+        return staticParamSchema(kind, initial);
+      }
+      if (opts.catalogResolver && node) {
         try {
-          return await metaParamSchema(opts.catalogResolver, kind, childTypeKey ? null : node, layout);
+          return await metaParamSchema(opts.catalogResolver, kind, node, layout);
         } catch {
           /* fallback below */
         }
       }
-      const initial = node ? findNodeParams(layout, node.key) : {};
       return staticParamSchema(kind, initial);
     },
     async add(parent, childType, _position, document) {

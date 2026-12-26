@@ -31,6 +31,9 @@ class WrappedKeyResult:
     kek_version: str
 
 
+_PRODUCTION_POLICY_VARS = ("GOLIATH_ENV", "NODE_ENV", "APP_ENV", "GOLIATH_REAL_DATA_TARGET")
+
+
 def is_production_env(env: Optional[Mapping[str, str]] = None) -> bool:
     """Return True when production key/secret provider policy must be enforced."""
     source = env if env is not None else os.environ
@@ -40,6 +43,22 @@ def is_production_env(env: Optional[Mapping[str, str]] = None) -> bool:
             return True
     real_data = str(source.get("GOLIATH_REAL_DATA_TARGET", "") or "").strip().lower()
     return real_data in ("1", "true", "yes")
+
+
+def production_policy_env(env: Optional[Mapping[str, str]]) -> Optional[Mapping[str, str]]:
+    """Merge process-environment production markers when a caller passes a partial env mapping.
+
+    Explicit ``env`` values win. An empty mapping ({}) still means "not production" for
+    :func:`is_production_env`, but provider factories must fail closed when the process is
+    production even if the mapping omitted ``GOLIATH_ENV``.
+    """
+    if env is None:
+        return None
+    merged = dict(env)
+    for var in _PRODUCTION_POLICY_VARS:
+        if var not in merged and var in os.environ:
+            merged[var] = os.environ[var]
+    return merged
 
 
 _is_production_env = is_production_env
@@ -94,7 +113,7 @@ class LocalKeyProvider(KeyProvider):
         *,
         env: Optional[Mapping[str, str]] = None,
     ) -> None:
-        if is_production_env(env):
+        if is_production_env(production_policy_env(env)):
             raise KeyProviderSecurityError(
                 "LocalKeyProvider is prohibited in production environments; configure a production KeyProvider"
             )

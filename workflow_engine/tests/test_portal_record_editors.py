@@ -69,7 +69,10 @@ def _author_role(env: dict[str, str], user_id: int, scope_id: int) -> int:
     _psql(
         f"""INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
             SELECT {role_id}, p."ID" FROM "RBAC"."Permissions" p
-            WHERE p."Name" IN ('platform.model.author', 'meta.schema.read', 'meta.object.read', 'meta.object.write')""",
+            WHERE p."Name" IN (
+              'platform.model.author', 'platform.security.admin',
+              'meta.schema.read', 'meta.object.read', 'meta.object.write'
+            )""",
         env,
     )
     _psql(
@@ -101,6 +104,7 @@ def author_token(editor_env: dict[str, str]) -> str:
     from workflow_engine.tests.helpers.portal_session_test_helpers import (
         grant_organization_admin,
         grant_role_nav_tree,
+        grant_role_nav_gate_permissions,
         open_session_token,
     )
 
@@ -110,14 +114,16 @@ def author_token(editor_env: dict[str, str]) -> str:
     grant_organization_admin(psql, org_id, user_id)
     role_id = _author_role(env, user_id, scope_id)
     grant_role_nav_tree(psql, role_id, scope_id)
+    grant_role_nav_gate_permissions(psql, role_id)
     return open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
 
 
 @pytest.fixture(scope="module")
 def reader_token(editor_env: dict[str, str]) -> str:
-    """Role with every /app nav entitlement but no permissions (no platform.model.author)."""
+    """Role with /app nav entitlements and nav gates, but no platform.model.author."""
     from workflow_engine.tests.helpers.portal_session_test_helpers import (
         grant_role_nav_tree,
+        grant_role_nav_gate_permissions,
         open_session_token,
     )
 
@@ -137,6 +143,7 @@ def reader_token(editor_env: dict[str, str]) -> str:
         env,
     )
     grant_role_nav_tree(psql, role_id, scope_id)
+    grant_role_nav_gate_permissions(psql, role_id)
     return open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
 
 

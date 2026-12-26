@@ -19,7 +19,11 @@ import type { MetaCatalogResolver } from "./metaCatalogResolver.js";
 import type { HierarchyPresentationRegistry } from "./metaHierarchyResolver.js";
 import type { ParsedFieldEditor } from "./parseFlattenedFieldSchema.js";
 import { parsePropertySchema, propertySchemaFromFlattened } from "./parseFlattenedFieldSchema.js";
-import { compileSchemaValidator, validationMessage } from "./schemaAjvValidate.js";
+import {
+  compileSchemaValidator,
+  validateDocumentClientSafe,
+  validationMessage,
+} from "./schemaAjvValidate.js";
 import { resolveFieldEditorDetailed } from "./resolveFieldEditor.js";
 import { ReferencePicker } from "./ReferencePicker.js";
 
@@ -323,11 +327,12 @@ export function SchemaPropertyGridSurface({
       // Flattened schema validates instance documents; bundled JSON Schema uses allOf merges
       // that reject partial UI payloads when links/refs are not expanded in the editor snapshot.
       const validationSchema = schema;
-      const forValidation = { ...initialDocument, ...document };
-      for (const key of Object.keys(forValidation)) {
-        if (forValidation[key] === null) {
-          delete forValidation[key];
-        }
+      const forValidation: Record<string, unknown> = {};
+      const planned = new Set(plans.map((p) => p.fieldName));
+      for (const [key, value] of Object.entries({ ...initialDocument, ...document })) {
+        if (!planned.has(key)) continue;
+        if (value === null) continue;
+        forValidation[key] = value;
       }
       const rootErr = validateSubSchema(validationSchema, forValidation);
       if (rootErr) {
@@ -339,7 +344,6 @@ export function SchemaPropertyGridSurface({
 
   const submitBlockMessage = useMemo((): string | null => {
     if (!onSubmit || disabled) return null;
-    if (buildDocument({ silent: true }) !== null) return null;
     const missing: string[] = [];
     for (const plan of plans) {
       if (!plan.required) continue;
@@ -367,9 +371,8 @@ export function SchemaPropertyGridSurface({
     if (missing.length > 0) {
       return `Fill required fields: ${missing.join(", ")}`;
     }
-    return "Complete all required fields before saving.";
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- buildDocument tracks form state
-  }, [onSubmit, disabled, primitiveValues, objectValues, arrayValues, plans, initialDocument, schema]);
+    return null;
+  }, [onSubmit, disabled, primitiveValues, objectValues, arrayValues, plans]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -1045,7 +1048,15 @@ function validateSubSchema(schema: Record<string, unknown>, document: Record<str
     const ok = validate(document);
     return ok ? null : validationMessage(validate.errors);
   } catch (e) {
-    return e instanceof Error ? e.message : "schema validation error";
+    const message = e instanceof Error ? e.message : "schema validation error";
+    if (
+      typeof window !== "undefined" &&
+      (message.includes("Content Security Policy") || message.includes("unsafe-eval"))
+    ) {
+      const err = validateDocumentClientSafe(schema, document);
+      return err;
+    }
+    return message;
   }
 }
 

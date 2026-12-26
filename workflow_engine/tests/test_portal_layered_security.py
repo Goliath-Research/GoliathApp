@@ -14,6 +14,7 @@ from goliath_app.portal.connection import build_portal_conninfo
 from workflow_engine.tests.helpers.portal_session_test_helpers import (
     grant_organization_admin,
     grant_role_nav_tree,
+    grant_role_platform_nav_permissions,
     open_session_token,
 )
 
@@ -92,8 +93,12 @@ def layered_env() -> dict[str, str]:
 def test_class_inheritance_and_session_get(layered_env: dict[str, str]) -> None:
     env = layered_env
     os.environ["GOLIATH_PORTAL_PASSWORD"] = PORTAL_TEST_PASSWORD
+    layer_root = f"your_app/LayerPerson_{uuid.uuid4().hex[:6]}"
     person_id = int(
-        _psql("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Person' LIMIT 1""", env)
+        _psql(
+            f"""INSERT INTO "Meta"."Classes" ("Name") VALUES ('{layer_root}') RETURNING "ID" """,
+            env,
+        )
     )
 
     admin_id = int(
@@ -116,6 +121,15 @@ def test_class_inheritance_and_session_get(layered_env: dict[str, str]) -> None:
         ["platform.security.admin", "meta.schema.read", "meta.object.read", "meta.object.write"],
     )
     grant_role_nav_tree(psql, admin_role_id, scope_id)
+    grant_role_platform_nav_permissions(psql, admin_role_id)
+    _psql(
+        f"""SELECT portal.sp_upsert_class_role_access({scope_id}, {admin_role_id}, {person_id}, 'create', 'allow')""",
+        env,
+    )
+    _psql(
+        f"""SELECT portal.sp_upsert_class_role_access({scope_id}, {admin_role_id}, {person_id}, 'read', 'allow')""",
+        env,
+    )
 
     reader_id = int(
         _psql(
@@ -145,7 +159,7 @@ def test_class_inheritance_and_session_get(layered_env: dict[str, str]) -> None:
     with psycopg.connect(build_portal_conninfo()) as conn:
         insert_row = conn.execute(
             "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-            (admin_token, "platform/Person", '{"Label": "LayeredTest"}'),
+            (admin_token, layer_root, "{}"),
         ).fetchone()
         assert insert_row is not None
         obj_id = insert_row[0]
@@ -165,6 +179,7 @@ def test_class_inheritance_and_session_get(layered_env: dict[str, str]) -> None:
         assert inherit_row[0]
 
     grant_role_nav_tree(psql, restricted_role, scope_id)
+    grant_role_platform_nav_permissions(psql, restricted_role)
     reader_token = open_session_token(psql, reader_id, scope_id=scope_id, role_id=restricted_role)
     with psycopg.connect(build_portal_conninfo()) as conn:
         assert conn.execute(
@@ -199,8 +214,16 @@ def test_object_deny_gs403(layered_env: dict[str, str]) -> None:
     role_id = _scoped_role(
         env, user_id, scope_id, ["meta.schema.read", "meta.object.read", "meta.object.write"]
     )
+    layer_root = f"your_app/DenyPerson_{uuid.uuid4().hex[:6]}"
     person_id = int(
-        _psql("""SELECT "ID" FROM "Meta"."Classes" WHERE "Name" = 'platform/Person' LIMIT 1""", env)
+        _psql(
+            f"""INSERT INTO "Meta"."Classes" ("Name") VALUES ('{layer_root}') RETURNING "ID" """,
+            env,
+        )
+    )
+    _psql(
+        f"""SELECT portal.sp_upsert_class_role_access({scope_id}, {role_id}, {person_id}, 'create', 'allow')""",
+        env,
     )
     _psql(
         f"""SELECT portal.sp_upsert_class_role_access({scope_id}, {role_id}, {person_id}, 'read', 'allow')""",
@@ -209,11 +232,12 @@ def test_object_deny_gs403(layered_env: dict[str, str]) -> None:
     psql = lambda sql: _psql(sql, env)
     subprocess.run(["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(NAV_SEED)], env=env, check=True)
     grant_role_nav_tree(psql, role_id, scope_id)
+    grant_role_platform_nav_permissions(psql, role_id)
     token = open_session_token(psql, user_id, scope_id=scope_id, role_id=role_id)
     with psycopg.connect(build_portal_conninfo()) as conn:
         obj_row = conn.execute(
             "SELECT portal.sp_session_meta_obj_insert(%s, %s, %s::jsonb)",
-            (token, "platform/Person", '{"Label": "DenyMe"}'),
+            (token, layer_root, "{}"),
         ).fetchone()
         assert obj_row is not None
         obj_id = obj_row[0]

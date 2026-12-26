@@ -99,10 +99,13 @@ function mergeWorkflowStepParamSchema(
   const wfProps = (WORKFLOW_NODE_SCHEMA.properties ?? {}) as Record<string, unknown>;
   const flat = workflowNodeSchemaRecord(ctx.flattenedSchema);
   const metaProps = workflowNodeSchemaRecord(flat.properties);
-  const properties: Record<string, unknown> = { ...metaProps, ...wfProps };
+  const properties: Record<string, unknown> = creating ? { ...metaProps } : { ...metaProps, ...wfProps };
   if (creating) {
     delete properties.node_key;
     delete properties.node_type;
+    if (nodeType === "ACTION" && wfProps.action_name) {
+      properties.action_name = wfProps.action_name;
+    }
   }
   const required = new Set<string>();
   for (const field of ctx.fields) {
@@ -115,12 +118,14 @@ function mergeWorkflowStepParamSchema(
       required.add(key);
     }
   }
+  if (creating && nodeType === "ACTION") {
+    required.add("action_name");
+  }
   const flattenedSchema: Record<string, unknown> = {
     ...flat,
     type: "object",
     properties,
     required: [...required],
-    additionalProperties: false,
   };
   const initialDocument: Record<string, unknown> = {};
   if (node) {

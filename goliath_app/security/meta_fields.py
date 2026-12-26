@@ -12,7 +12,7 @@ from .envelope import (
     encrypt_restricted_fields,
     is_encrypted_envelope,
 )
-from .key_providers import KeyProvider, KeyProviderSecurityError, is_production_env
+from .key_providers import KeyProvider, KeyProviderSecurityError, is_production_env, production_policy_env
 from .providers import key_provider_from_env
 
 
@@ -22,7 +22,7 @@ def _assert_key_provider_allowed(
 ) -> None:
     """Fail closed if a local dev KeyProvider is supplied when running in production mode."""
     kind = str(getattr(provider, "provider_kind", "") or "").strip().lower()
-    if is_production_env(env) and kind == "local":
+    if is_production_env(production_policy_env(env)) and kind == "local":
         raise KeyProviderSecurityError(
             "LocalKeyProvider is prohibited in production environments; configure OpenBao "
             "(GOLIATH_KEY_PROVIDER=openbao) or another production-approved KeyProvider"

@@ -96,7 +96,7 @@ export function OperatorDashboardEditor({
   viewMode: initialViewMode,
 }: Props) {
   const [dashboards, setDashboards] = useState(initialDashboards);
-  const [views] = useState(initialViews);
+  const [views, setViews] = useState(initialViews);
   const [activeDashboardId, setActiveDashboardId] = useState<number | null>(
     selectedDashboardId ?? initialDashboards[0]?.dashboardId ?? null,
   );
@@ -132,6 +132,31 @@ export function OperatorDashboardEditor({
       })),
     );
   }, []);
+
+  const refreshViews = useCallback(async () => {
+    const res = await fetch("/api/portal/views", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const body = (await res.json()) as {
+      views: Array<{
+        viewId: number;
+        title: string;
+        semanticRequestCode: string | null;
+        metaClassName: string | null;
+      }>;
+    };
+    setViews(
+      body.views.map((v) => ({
+        viewId: v.viewId,
+        title: v.title,
+        semanticRequestCode: v.semanticRequestCode,
+        metaClassName: v.metaClassName,
+      })),
+    );
+  }, []);
+
+  useEffect(() => {
+    void refreshViews();
+  }, [refreshViews]);
 
   const loadDashboard = useCallback(async (dashboardId: number) => {
     const dashRes = await fetch(`/api/portal/dashboards/${dashboardId}`, { credentials: "same-origin" });
@@ -495,6 +520,7 @@ export function OperatorDashboardEditor({
           setEditorTab("tree");
           setViewMode(false);
           setDrawerOpen(true);
+          void refreshViews();
         }}
         onView={(d) => {
           setActiveDashboardId(d.dashboardId);

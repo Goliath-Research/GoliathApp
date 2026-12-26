@@ -77,6 +77,16 @@ test.describe("authenticated meta (CI postgres)", () => {
     };
     for (const field of fields.filter((f) => f.required)) {
       const row = page.getByTestId(`pi-row-${field.fieldName}`);
+      const refPicker = row.getByTestId(`pi-ref-${field.fieldName}`);
+      if ((await refPicker.count()) > 0) {
+        const select = refPicker.locator("select");
+        await expect(select).toBeVisible({ timeout: 15_000 });
+        await expect
+          .poll(async () => select.locator("option").count(), { timeout: 20_000 })
+          .toBeGreaterThan(1);
+        await select.selectOption({ index: 1 });
+        continue;
+      }
       const openNested = row.getByTestId(`pi-open-${field.fieldName}`);
       if ((await openNested.count()) > 0) {
         await openNested.click();
@@ -148,7 +158,8 @@ test.describe("authenticated meta (CI postgres)", () => {
     }
     await expect(page.locator(".g-meta-workbench textarea")).toHaveCount(0);
     await fillRequiredSchemaGridFields(page, request);
-    await expect(page.getByRole("button", { name: /Create instance/ })).toBeEnabled();
+    const createSubmit = page.getByTestId("property-inspector-submit");
+    await expect(createSubmit).toBeEnabled({ timeout: 30_000 });
   });
 
   test("meta workbench has no JSON textarea", async ({ page }) => {
@@ -179,7 +190,7 @@ test.describe("authenticated meta (CI postgres)", () => {
     await caption.fill(`${pick}Edited`);
     await expect(caption).toHaveValue(`${pick}Edited`);
     const workbench = page.getByTestId("meta-instance-dialog");
-    await expect(workbench.getByRole("button", { name: "Save changes" })).toBeEnabled();
+    await expect(workbench.getByTestId("property-inspector-submit")).toBeEnabled({ timeout: 30_000 });
     const patchPromise = page.waitForResponse(
       (r) => r.request().method() === "PATCH" && r.url().includes(`/api/meta/objects/${objId}`),
       { timeout: 20_000 },

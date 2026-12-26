@@ -26,7 +26,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from .key_providers import KeyProvider, KeyProviderSecurityError, is_production_env
+from .key_providers import KeyProvider, KeyProviderSecurityError, is_production_env, production_policy_env
 
 KEY_PROVIDER_ENTRY_POINT = "goliath.key_providers"
 SECRET_PROVIDER_ENTRY_POINT = "goliath.secret_providers"
@@ -115,7 +115,7 @@ class LocalSecretProvider(SecretProvider):
         *,
         env: Optional[Mapping[str, str]] = None,
     ) -> None:
-        if is_production_env(env):
+        if is_production_env(production_policy_env(env)):
             raise SecretProviderError(
                 "LocalSecretProvider is prohibited in production environments; configure OpenBao"
             )
@@ -255,7 +255,8 @@ def enforce_provider_policy(
     env: Optional[Mapping[str, str]] = None,
 ) -> None:
     """G8: production refuses providers that are not production-approved (always ``local``)."""
-    if is_production_env(env) and not registration.production_allowed:
+    policy_env = production_policy_env(env) if env is not None else env
+    if is_production_env(policy_env) and not registration.production_allowed:
         raise KeyProviderSecurityError(
             f"provider {registration.kind!r} is not allowed in production; configure OpenBao "
             "(GOLIATH_KEY_PROVIDER=openbao) or another production-approved provider"
@@ -296,11 +297,11 @@ def _required(env: Mapping[str, str], name: str) -> str:
 def _local_key_factory(env: Mapping[str, str]) -> KeyProvider:
     from .key_providers import LocalKeyProvider
 
-    return LocalKeyProvider(_required(env, "GOLIATH_LOCAL_KEK_FILE"), env=env)
+    return LocalKeyProvider(_required(env, "GOLIATH_LOCAL_KEK_FILE"), env=production_policy_env(env))
 
 
 def _local_secret_factory(env: Mapping[str, str]) -> SecretProvider:
-    return LocalSecretProvider(_required(env, "GOLIATH_LOCAL_SECRET_FILE"), env=env)
+    return LocalSecretProvider(_required(env, "GOLIATH_LOCAL_SECRET_FILE"), env=production_policy_env(env))
 
 
 def _openbao_key_factory(env: Mapping[str, str]) -> KeyProvider:

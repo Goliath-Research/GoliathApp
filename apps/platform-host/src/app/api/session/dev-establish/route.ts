@@ -2,12 +2,14 @@ import { NextResponse } from "next/server";
 import {
   devLoginAllowed,
   devLoginSecret,
+  resolveDevEstablishActiveRoleId,
   resolveDevEstablishUserId,
 } from "@/server/portal/env";
 import {
   isPortalBridgeConfigured,
   portalAutoSelectActiveRole,
   portalSessionOpen,
+  portalSetActiveRole,
 } from "@/server/portal/bridge";
 import { buildSessionSetCookie } from "@/server/session/cookies";
 import { jsonError } from "@/server/http/errors";
@@ -45,7 +47,12 @@ export async function POST(request: Request) {
 
   const opened = await portalSessionOpen(userId, activeScopeId);
   if (activeScopeId != null) {
-    await portalAutoSelectActiveRole(opened.sessionToken);
+    const activeRoleId = resolveDevEstablishActiveRoleId(userId);
+    if (activeRoleId != null) {
+      await portalSetActiveRole(opened.sessionToken, activeRoleId);
+    } else {
+      await portalAutoSelectActiveRole(opened.sessionToken);
+    }
   }
   const response = NextResponse.json({
     ok: true,

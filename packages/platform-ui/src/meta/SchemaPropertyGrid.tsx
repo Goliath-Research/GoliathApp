@@ -82,10 +82,26 @@ export function SchemaPropertyGrid({
     }));
   }, [fields, flattenedSchema, rootSchema, documentClassFqn]);
 
+  const editorFlattenedSchema = useMemo(() => {
+    if (!isSchemaRecord(flattenedSchema) || resolvedFields.length === 0) return flattenedSchema;
+    const names = new Set(resolvedFields.map((f) => f.fieldName));
+    const props = flattenedSchema.properties;
+    const nextProps =
+      props && typeof props === "object" && !Array.isArray(props)
+        ? Object.fromEntries(
+            Object.entries(props as Record<string, unknown>).filter(([key]) => names.has(key)),
+          )
+        : props;
+    const required = Array.isArray(flattenedSchema.required)
+      ? flattenedSchema.required.filter((key): key is string => typeof key === "string" && names.has(key))
+      : flattenedSchema.required;
+    return { ...flattenedSchema, properties: nextProps, required };
+  }, [flattenedSchema, resolvedFields]);
+
   return (
     <SchemaPropertyGridSurface
       fields={resolvedFields}
-      schema={flattenedSchema}
+      schema={editorFlattenedSchema}
       rootSchema={rootSchema}
       bundledSchema={bundledSchema}
       registry={registry}

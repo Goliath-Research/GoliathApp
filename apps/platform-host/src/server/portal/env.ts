@@ -50,6 +50,39 @@ export function devLoginUserId(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+function readPositiveIntEnv(name: string): number | null {
+  const raw = process.env[name]?.trim();
+  if (!raw) return null;
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** Primary E2E user: pin God Architect when multiple scoped roles would block auto-select. */
+export function devLoginActiveRoleId(): number | null {
+  return readPositiveIntEnv("GOLIATH_E2E_ACTIVE_ROLE_ID");
+}
+
+export function devLoginDeniedUserId(): number | null {
+  return readPositiveIntEnv("GOLIATH_E2E_DENIED_USER_ID");
+}
+
+export function devLoginDeniedActiveRoleId(): number | null {
+  return readPositiveIntEnv("GOLIATH_E2E_DENIED_ROLE_ID");
+}
+
+/** Per-user active role for dev-establish (integration / E2E only). */
+export function resolveDevEstablishActiveRoleId(userId: number): number | null {
+  const primary = devLoginUserId();
+  if (primary != null && userId === primary) {
+    return devLoginActiveRoleId();
+  }
+  const denied = devLoginDeniedUserId();
+  if (denied != null && userId === denied) {
+    return devLoginDeniedActiveRoleId();
+  }
+  return null;
+}
+
 export function devLoginSecret(): string | null {
   const secret = process.env.GOLIATH_PLATFORM_HOST_DEV_LOGIN_SECRET?.trim();
   return secret || null;

@@ -173,7 +173,14 @@ def _grant_role_nav_tree(env: dict[str, str], role_id: int, scope_id: int) -> No
           FOR v_node IN
             SELECT n."ID" FROM portal."NavTree" n WHERE n."NodePath" LIKE '/app%'
           LOOP
-            PERFORM portal.sp_grant_role_nav_node({role_id}, v_node, {scope_id});
+            PERFORM portal.sp_set_role_nav_access(
+              {role_id},
+              v_node,
+              {scope_id},
+              'write'::portal.nav_access_level,
+              'allow'::portal.access_effect,
+              true
+            );
           END LOOP;
         END $grant$;
         """,
@@ -230,11 +237,30 @@ def _seed_scope_contract(env: dict[str, str], org_id: int, scope_id: int, role_i
 
 def _grant_organization_admin(env: dict[str, str], org_id: int, user_id: int, scope_id: int) -> None:
     _psql(f"SELECT grant_id FROM portal.sp_organization_set_admin({org_id}, {user_id})", env)
-    org_admin_role = _psql(
-        """SELECT "ID" FROM "RBAC"."Roles" WHERE "Name" = 'organization_admin' LIMIT 1""",
-        env,
+    org_admin_role = int(
+        _psql(
+            """SELECT "ID" FROM "RBAC"."Roles" WHERE "Name" = 'organization_admin' LIMIT 1""",
+            env,
+        )
     )
-    _grant_role_nav_tree(env, int(org_admin_role), scope_id)
+    _grant_role_nav_tree(env, org_admin_role, scope_id)
+    for perm in ("meta.schema.read", "meta.object.read", "platform.security.admin", "inv.read"):
+        perm_id = _psql(
+            f"""SELECT "ID" FROM "RBAC"."Permissions" WHERE "Name" = '{perm}' LIMIT 1""",
+            env,
+        )
+        if perm_id:
+            _psql(
+                f"""
+                INSERT INTO "RBAC"."Role_Permissions" ("RoleID", "PermissionID")
+                SELECT {org_admin_role}, {perm_id}
+                WHERE NOT EXISTS (
+                  SELECT 1 FROM "RBAC"."Role_Permissions"
+                  WHERE "RoleID" = {org_admin_role} AND "PermissionID" = {perm_id}
+                )
+                """,
+                env,
+            )
 
 
 def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
@@ -249,7 +275,7 @@ def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
             env,
         )
     )
-    for perm in (
+    perms = [
         "meta.schema.read",
         "meta.object.read",
         "meta.object.write",
@@ -257,7 +283,8 @@ def _grant_scoped(env: dict[str, str], user_id: int, scope_id: int) -> int:
         "platform.security.admin",
         "inv.read",
         "core.organization.read",
-    ):
+    ]
+    for perm in perms:
         perm_id = _psql(
             f"""SELECT "ID" FROM "RBAC"."Permissions" WHERE "Name" = '{perm}' LIMIT 1""",
             env,
@@ -333,12 +360,16 @@ def main() -> int:
     org_a_id = int(org_a.split("|")[0])
     scope_a = int(org_a.split("|")[1])
     subprocess.run(["psql", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(NAV_SEED)], env=env, check=True)
+    _psql("SELECT portal.sp_sync_god_architect_operator_entitlements()", env)
     org_admin_role = int(
         _psql("""SELECT "ID" FROM "RBAC"."Roles" WHERE "Name" = 'organization_admin' LIMIT 1""", env)
     )
     _seed_scope_provider(env, scope_a)
     _seed_scope_contract(env, org_a_id, scope_a, org_admin_role)
     e2e_role_id = _grant_scoped(env, user_a, scope_a)
+    _psql(f"SELECT portal.sp_security_meta_grant_god_architect_to_user({user_a})", env)
+    god_role_id = int(_psql("SELECT portal.fn_god_architect_role_id()", env))
+    _grant_role_nav_tree(env, god_role_id, scope_a)
     _seed_scope_contract(env, org_a_id, scope_a, e2e_role_id)
 
     email_b = f"e2e-denied-{uuid.uuid4().hex[:8]}@test"
@@ -377,6 +408,8 @@ def main() -> int:
     _grant_role_nav_tree(env, denied_role, scope_b)
     _grant_scoped(env, user_a, scope_b)
 
+    denied_role_id = denied_role
+
     out_dir = REPO / "apps" / "platform-host" / ".e2e"
     out_dir.mkdir(parents=True, exist_ok=True)
     env_file = out_dir / "ci.env"
@@ -384,12 +417,15 @@ def main() -> int:
         "\n".join(
             [
                 f"GOLIATH_P1_DEV_LOGIN_USER_ID={user_a}",
+                f"GOLIATH_E2E_ACTIVE_ROLE_ID={god_role_id}",
                 f"GOLIATH_E2E_SCOPE_ID={scope_a}",
                 f"GOLIATH_E2E_DENIED_USER_ID={user_b}",
+                f"GOLIATH_E2E_DENIED_ROLE_ID={denied_role_id}",
                 f"GOLIATH_E2E_SCOPE_B_ID={scope_b}",
                 f"GOLIATH_E2E_DENIED_SCOPE_ID={scope_b}",
                 f"GOLIATH_PLATFORM_HOST_DEV_LOGIN=1",
                 f"GOLIATH_PLATFORM_HOST_E2E_INTEGRATION=1",
+                f"GOLIATH_PORTAL_RATE_LIMIT_RPS=0",
                 f"PGSSLMODE={env.get('PGSSLMODE') or 'verify-full'}",
                 *([f"PGSSLROOTCERT={env['PGSSLROOTCERT']}"] if env.get("PGSSLROOTCERT") else []),
                 f"GOLIATH_PLATFORM_HOST_DEV_LOGIN_SECRET={DEV_SECRET}",

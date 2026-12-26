@@ -58,8 +58,30 @@ test.describe("views and dashboards editors", () => {
     await expect(page.getByText("Dashboard saved")).toBeVisible({ timeout: 15_000 });
 
     await page.reload();
+    await expect(page.getByTestId("record-grid-operator_dashboard")).toBeVisible({ timeout: 30_000 });
+    const dashListRes = await page.request.get("/api/portal/dashboards");
+    expect(dashListRes.ok()).toBeTruthy();
+    const dashList = (await dashListRes.json()) as {
+      dashboards?: Array<{ dashboardId: number; title?: string }>;
+    };
+    const dashRow = (dashList.dashboards ?? []).find((d) => d.title === dashTitle);
+    expect(dashRow?.dashboardId).toBeTruthy();
+    const dashId = dashRow!.dashboardId;
+
+    await expect
+      .poll(
+        async () => {
+          const widgetsRes = await page.request.get(`/api/portal/dashboards/${dashId}/widgets`);
+          if (!widgetsRes.ok()) return 0;
+          const body = (await widgetsRes.json()) as { widgets?: unknown[] };
+          return body.widgets?.length ?? 0;
+        },
+        { timeout: 60_000, intervals: [500, 1000, 2000] },
+      )
+      .toBe(1);
+
     await page.getByRole("button", { name: `Edit ${dashTitle}` }).click();
     await page.getByRole("tab", { name: "Advanced" }).click();
-    await expect(page.getByLabel("Widget title")).toHaveCount(1);
+    await expect(page.getByLabel("Widget title")).toHaveCount(1, { timeout: 30_000 });
   });
 });

@@ -16,7 +16,7 @@ describe("security-headers", () => {
     expect(a).not.toEqual(b);
   });
 
-  it("enforces CSP by default in production and honors explicit opt-out", () => {
+  it("emits report-only CSP by default and enforces when opted in", () => {
     const prev = process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE;
     delete process.env.GOLIATH_PLATFORM_HOST_CSP_ENFORCE;
     try {

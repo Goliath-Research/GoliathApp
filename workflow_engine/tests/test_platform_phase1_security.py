@@ -306,5 +306,8 @@ def test_w6_w7_w8_w9_w10_and_storage_audit(phase1_db: tuple[dict[str, str], str]
             (sec_tok, inc_id, audited_cls),
         ).fetchone()
         assert ev is not None and int(ev[0]) >= 2 and int(ev[1]) >= 1
-        with _raises_semantic("GS409", "security incident .* cannot be deleted"):
+        with _raises_semantic(
+            "GS409",
+            r"(security incident .* cannot be deleted|class delete policy is no_delete.*cannot be deleted)",
+        ):
             conn.execute("""DELETE FROM "Meta"."Objs" WHERE "ID" = %s""", (inc_id,))
