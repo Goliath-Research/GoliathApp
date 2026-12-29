@@ -253,7 +253,7 @@ jobs:
         with:
           python-version: "3.14"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
 
@@ -293,7 +293,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: "22"
           cache: npm
@@ -366,7 +366,7 @@ jobs:
 
       - name: Upload authenticated E2E screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: platform-host-e2e-screenshots-pg${{ matrix.postgres }}
           path: playwright-artifacts/
