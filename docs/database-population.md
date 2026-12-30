@@ -75,7 +75,7 @@ psql -v ON_ERROR_STOP=1 -c "SELECT current_user, version();"
 bash workflow_engine/sql_pg/apply_schema.sh
 ```
 
-**Compatibility:** Scripts target **PostgreSQL 15+**; **17+** is recommended where noted ([schema-apply.md](schema-apply.md)). Hosted providers (including **Neon**) must expose a compatible server and TLS; use **`sslmode=verify-full`** and set `PGSSLROOTCERT` to the provider CA or your OS bundle ([platform.md](platform.md)).
+**Compatibility:** **PostgreSQL 19** is the primary CI and production target (PostgreSQL 18 is supported as a fallback; scripts remain compatible with **PostgreSQL 15+** / **17+** where noted, see [schema-apply.md](schema-apply.md)). Hosted providers (including **Neon**) must expose a compatible server and TLS; use **`sslmode=verify-full`** and set `PGSSLROOTCERT` to the provider CA or your OS bundle ([platform.md](platform.md)).
 
 ## Platform seeds (Python, not raw SQL)
 

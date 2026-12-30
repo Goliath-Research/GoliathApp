@@ -1,6 +1,6 @@
 # PostgreSQL engine (`sql_pg/`)
 
-PostgreSQL 15+ scripts for the workflow engine (17+ recommended for SQL/JSON). `00_schema.sql` uses `pg_catalog.sha256` and does not require `pgcrypto`.
+**PostgreSQL 19** is the primary target (PostgreSQL 18 supported fallback). PostgreSQL 15+ scripts for the workflow engine (17+ recommended for SQL/JSON). `00_schema.sql` uses `pg_catalog.sha256` and does not require `pgcrypto`.
 
 Apply order, defaults, and which files are re-runnable are documented in [`docs/schema-apply.md`](../../docs/schema-apply.md). The ordered list is the `SCRIPTS` array in [`apply_schema.sh`](apply_schema.sh). Run that script to apply every file. It is safe to run again on a database that already has the objects. One invocation always applies the whole list. There is no skip-if-applied marker.
 

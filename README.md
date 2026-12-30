@@ -26,6 +26,11 @@ Repository layout: [docs/workspace-index.md](docs/workspace-index.md). A catalog
 | PostgreSQL deploy script | [workflow_engine/sql_pg/README.md](workflow_engine/sql_pg/README.md) |
 | HTTP contract | [contracts/openapi.yaml](contracts/openapi.yaml) |
 | Worker protocol | [workers/WORKER_PROTOCOL.md](workers/WORKER_PROTOCOL.md) |
+| OpenBao runbook | [docs/security/openbao-runbook.md](docs/security/openbao-runbook.md) |
+| Layered security model | [docs/platform-layered-security.md](docs/platform-layered-security.md) |
+| Security groundwork plan (G1–G8) | [docs/security/enterprise-security-groundwork-plan.md](docs/security/enterprise-security-groundwork-plan.md) |
+| Platform UI host (`apps/platform-host`) | [docs/deploy/platform-host.md](docs/deploy/platform-host.md) |
+| Training course (Goliath Research Academy) | [GoliathApp: Enterprise Application Concepts](https://goliath-research.github.io/GoliathApp-Enterprise-Concepts/) |
 
 The MkDocs Material site is built from `docs/` (`mkdocs.yml`) and published to <https://goliath-research.github.io/GoliathApp/> on every push to `main`. Pull requests build the site and do not deploy it.
 
@@ -54,7 +59,7 @@ The shared worker HTTP client is `goliath_worker/` (stdlib only). It claims and 
 
 ## Databases
 
-PostgreSQL objects are applied by [`workflow_engine/sql_pg/apply_schema.sh`](workflow_engine/sql_pg/apply_schema.sh). Set `PGHOST`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD` (or `PGPASSFILE`) before running. The Python gateway reads the same libpq-style variables (or `POSTGRES_*` aliases); see [`workflow_engine/rest/connection.py`](workflow_engine/rest/connection.py).
+PostgreSQL **19** is the primary CI and production target (PostgreSQL 18 is supported as a fallback; scripts remain compatible with PostgreSQL 15+). Objects are applied by [`workflow_engine/sql_pg/apply_schema.sh`](workflow_engine/sql_pg/apply_schema.sh). Set `PGHOST`, `PGDATABASE`, `PGUSER`, and `PGPASSWORD` (or `PGPASSFILE`) before running. The Python gateway reads the same libpq-style variables (or `POSTGRES_*` aliases); see [`workflow_engine/rest/connection.py`](workflow_engine/rest/connection.py).
 
 ## Type checking
 

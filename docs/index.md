@@ -28,6 +28,9 @@ The live GoliathApp platform host is [https://app.goliathresearch.com](https://a
 - [Workers](workers.md) — enrollment, claim, and fleet control
 - [RBAC](rbac.md) — users, roles, scopes, and the portal façade
 - [Security groundwork plan](security/enterprise-security-groundwork-plan.md) — HIPAA 45 CFR 164.312 technical safeguards and enterprise hardening (Phases 0–4, `W1–W19`, plus cloud-storage access auditing) implemented for every child app
+- [OpenBao runbook](security/openbao-runbook.md) — Raft Vault setup, AppRole, dynamic PostgreSQL credentials, and Transit KEKs
+- [Layered security model](platform-layered-security.md) — platform defense-in-depth, G1–G8, and Row-Level Security
+- [Training course (Goliath Research Academy)](https://goliath-research.github.io/GoliathApp-Enterprise-Concepts/) — self-paced 14-module course and local PostgreSQL 19 lab
 - [Backup and restore runbook](security/backup-and-restore-runbook.md) — disaster recovery procedure, shred-ledger replay, ledger verification, and automated restore drills (`platform/RestoreDrill`)
 - [Meta model](meta-model.md) — inheritance, links, JSON Schema, trees
 - [Catalogs as Meta classes](meta-catalogs.md) — semantic, workflow and cfg catalogs as Meta objects (Meta authoritative, tables as the read surface)

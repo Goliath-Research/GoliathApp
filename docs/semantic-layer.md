@@ -6,7 +6,7 @@ Customers need a **stable vocabulary**—Study, Sample, Contract—not raw schem
 
 This document describes a target architecture: **semantic definitions and requests live in the `portal` schema**, execution stays in **PostgreSQL** (with existing RBAC and Meta integration), and **Exograph** optional provides GraphQL and MCP as a façade—not as the sole definition store.
 
-The database may be hosted on any PostgreSQL 15+ instance; nothing here assumes a specific cloud vendor.
+**PostgreSQL 19** is the primary target (PostgreSQL 18 supported fallback). The database may be hosted on any PostgreSQL 15+ instance; nothing here assumes a specific cloud vendor.
 
 ## Goals
 
